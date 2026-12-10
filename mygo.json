@@ -1,0 +1,13 @@
+{
+  "name": "DubMan",
+  "identifier": "com.example.DubMan",
+  "version": "0.1.0",
+  "out": "build",
+  "macos": {
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "录制文字朗读，作为克隆声音的样本。"
+    }
+  },
+  "ios": { "minimumSystemVersion": "17.0" },
+  "android": { "minSdk": 26 }
+}

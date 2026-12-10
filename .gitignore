@@ -1,0 +1,46 @@
+# If you prefer the allow list template instead of the deny list, see community template:
+# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
+#
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Code coverage profiles and other test artifacts
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+
+# Dependency directories (remove the comment below to include it)
+# vendor/
+
+# Go workspace file
+go.work
+go.work.sum
+
+# env file
+.env
+
+# mygo 开发构建产物与 native 模块缓存
+.mygo/
+
+# macOS
+.DS_Store
+
+# 语音引擎二进制不入库：用 go run ./cmd/fetch-engine -target <target> 获取，
+# 或手动放到 resources/<target>/audiocpp/（详见 doc/architecture.md）。
+resources/darwin-arm64/audiocpp/
+resources/windows-amd64/audiocpp/
+audio-v*-bin-*/
+
+# Editor/IDE
+# .idea/
+# .vscode/
+
+.loop-state.json

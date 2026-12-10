@@ -1,0 +1,752 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"DubMan/internal/engine"
+	"DubMan/internal/media"
+	"DubMan/internal/model"
+	"DubMan/internal/store"
+
+	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/ui"
+)
+
+func mount(t *testing.T) (*app, *ui.Tester) {
+	t.Helper()
+	a := newApp()
+	tt := ui.NewTester(a.view, 1240, 800)
+	tt.Frame()
+	if untracked := tt.Untracked(); len(untracked) > 0 {
+		t.Errorf("view has untracked signal reads: %v", untracked)
+	}
+	return a, tt
+}
+
+func testProject() project {
+	speakers := []speaker{{ID: "s1", Name: "测试说话人"}}
+	return project{
+		ID: "p-test", Name: "测试项目", Video: "test.mp4", Duration: 12,
+		Speakers: speakers,
+		Lines:    []line{{ID: 1, SpeakerID: "s1", Text: "这是一句测试台词。", Start: 1, End: 3, Status: takePending}},
+	}
+}
+
+func mountWithProject(t *testing.T) (*app, *ui.Tester) {
+	t.Helper()
+	a := newApp()
+	a.projects.Set([]project{testProject()})
+	tt := ui.NewTester(a.view, 1240, 800)
+	tt.Frame()
+	if untracked := tt.Untracked(); len(untracked) > 0 {
+		t.Errorf("view has untracked signal reads: %v", untracked)
+	}
+	return a, tt
+}
+
+func TestEmptyProjectsPage(t *testing.T) {
+	_, tt := mount(t)
+	for _, want := range []string{"项目", "最近项目", "导入视频", "0 个项目"} {
+		if !tt.HasText(want) {
+			t.Errorf("empty projects page lacks %q: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("示例项目") {
+		t.Fatal("empty installation displays sample projects")
+	}
+}
+
+func TestProjectsAndWorkspaceRender(t *testing.T) {
+	a, tt := mountWithProject(t)
+	for _, want := range []string{"项目", "最近项目", "导入视频", "测试项目"} {
+		if !tt.HasText(want) {
+			t.Errorf("projects page lacks %q: %q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("测试项目"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.openID.Peek() != "p-test" {
+		t.Fatalf("opened project = %q", a.openID.Peek())
+	}
+	for _, want := range []string{"说话人", "时间线", "添加台词", "手动管理"} {
+		if !tt.HasText(want) {
+			t.Errorf("workspace lacks %q: %q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("台词 1：这是一句测试台词。"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("开始时间（秒）") || !tt.HasText("结束时间（秒）") || !tt.HasText("台词内容") {
+		t.Fatalf("line inspector lacks manual editing controls: %q", tt.Texts())
+	}
+	if untracked := tt.Untracked(); len(untracked) > 0 {
+		t.Errorf("workspace has untracked signal reads: %v", untracked)
+	}
+}
+
+func TestAppStartsWithoutProjectsOrVoices(t *testing.T) {
+	a := newApp()
+	if len(a.projects.Peek()) != 0 || len(a.voices.Peek()) != 0 {
+		t.Fatalf("new app has preloaded projects or voices: %d projects, %d voices", len(a.projects.Peek()), len(a.voices.Peek()))
+	}
+}
+
+func TestManualLineCreation(t *testing.T) {
+	a, tt := mountWithProject(t)
+	if err := tt.Click("测试项目"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	before := len(a.currentPeek().Lines)
+	if err := tt.Click("添加台词"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := len(a.currentPeek().Lines); got != before+1 {
+		t.Fatalf("line count = %d, want %d", got, before+1)
+	}
+	ln, _ := a.currentPeek().LineByID(before + 1)
+	if ln.Status != takePending || ln.Text != "" || ln.TakePath != "" {
+		t.Fatalf("new line contains invented/generated data: %#v", ln)
+	}
+}
+
+func TestCloneWizardRequiresUploadedSample(t *testing.T) {
+	_, tt := mount(t)
+	if err := tt.Click("声音库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("克隆新声音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("上传音频或视频样本") {
+		t.Fatalf("clone wizard missing upload step: %q", tt.Texts())
+	}
+	if tt.HasText("用示例样本") {
+		t.Fatal("clone wizard exposes a fabricated sample")
+	}
+	if info, ok := tt.AccessNamed("下一步"); ok && !info.Disabled {
+		t.Fatal("clone wizard allows continuing without a sample")
+	}
+}
+
+func TestCloneWizardIsModal(t *testing.T) {
+	a, tt := mount(t)
+	if err := tt.Click("声音库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("克隆新声音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.cloneOpen.Peek() || !tt.HasText("上传音频或视频样本") {
+		t.Fatalf("clone wizard did not open: %q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: 60, Y: 60})
+	tt.Frame()
+	if !a.cloneOpen.Peek() || !tt.HasText("上传音频或视频样本") {
+		t.Fatalf("a press outside closed the modal clone wizard: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !a.cloneOpen.Peek() || !tt.HasText("上传音频或视频样本") {
+		t.Fatalf("Escape closed the modal clone wizard")
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10 && (a.cloneOpen.Peek() || tt.HasText("上传音频或视频样本")); i++ {
+		tt.Frame()
+	}
+	if a.cloneOpen.Peek() {
+		t.Fatal("the wizard's own cancel button did not close it")
+	}
+}
+
+func TestCloneWizardTwoStepsSavesVoice(t *testing.T) {
+	dir := t.TempDir()
+	var wav bytes.Buffer
+	if err := audio.NewSound(16000, 1, make([]float32, 16000)).WriteWAV(&wav); err != nil {
+		t.Fatal(err)
+	}
+	refPath := filepath.Join(dir, "reference.wav")
+	if err := os.WriteFile(refPath, wav.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp()
+	defer a.Close()
+	a.userData = dir
+	tt := ui.NewTester(a.view, 1240, 800)
+	tt.Frame()
+	if err := tt.Click("声音库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("克隆新声音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("3 · 保存") {
+		t.Fatalf("clone wizard still shows a separate save step: %q", tt.Texts())
+	}
+	a.samplePath.Set(refPath)
+	a.cloneSample.Set("reference.wav")
+	a.samplePeaks.Set([]model.Peak{{Min: 0.2, Max: 0.8}})
+	tt.Frame()
+	if err := tt.Click("下一步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("给声音起个名字") || !tt.HasText("生成试听") {
+		t.Fatalf("second step lacks the form and preview: %q", tt.Texts())
+	}
+	if info, ok := tt.AccessNamed("保存到声音库"); !ok || !info.Disabled {
+		t.Fatal("saving is enabled without a name")
+	}
+	if !tt.HasText("请先给声音起个名字") {
+		t.Fatalf("empty name lacks an inline hint: %q", tt.Texts())
+	}
+	a.cloneName.Set("测试声音")
+	tt.Frame()
+	if err := tt.Click("保存到声音库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.cloneOpen.Peek() {
+		t.Fatal("wizard stayed open after saving")
+	}
+	list := a.voices.Peek()
+	if len(list) != 1 || list[0].Name != "测试声音" {
+		t.Fatalf("voice not saved: %#v", list)
+	}
+	if list[0].Desc != "我的克隆 · 中文" {
+		t.Fatalf("default desc = %q", list[0].Desc)
+	}
+	if len(list[0].Peaks) == 0 {
+		t.Fatal("saved voice has no waveform data")
+	}
+	data, err := os.ReadFile(list[0].SamplePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := media.ValidateWAV(data); err != nil {
+		t.Fatalf("saved sample is invalid: %v", err)
+	}
+}
+
+func TestCloneWizardAssignsToSpeaker(t *testing.T) {
+	dir := t.TempDir()
+	var wav bytes.Buffer
+	if err := audio.NewSound(16000, 1, make([]float32, 16000)).WriteWAV(&wav); err != nil {
+		t.Fatal(err)
+	}
+	refPath := filepath.Join(dir, "reference.wav")
+	if err := os.WriteFile(refPath, wav.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp()
+	defer a.Close()
+	a.userData = dir
+	a.projects.Set([]project{testProject()})
+	tt := ui.NewTester(a.view, 1240, 800)
+	tt.Frame()
+	if err := tt.Click("测试项目"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("测试说话人"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("克隆新声音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	a.samplePath.Set(refPath)
+	a.cloneSample.Set("reference.wav")
+	tt.Frame()
+	if err := tt.Click("下一步"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("保存后立即分配给这位说话人") {
+		t.Fatalf("assign checkbox missing: %q", tt.Texts())
+	}
+	a.cloneName.Set("旁白声音")
+	a.cloneLang.Set("粤语")
+	tt.Frame()
+	if err := tt.Click("保存到声音库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	list := a.voices.Peek()
+	if len(list) != 1 {
+		t.Fatalf("voice not saved: %#v", list)
+	}
+	if a.speakerGet("s1").VoiceID != list[0].ID {
+		t.Fatalf("voice was not assigned to the speaker: voice %q, speaker %#v", list[0].ID, a.speakerGet("s1"))
+	}
+}
+
+func TestVoiceDetailEditsAndDeleteConfirm(t *testing.T) {
+	a := newApp()
+	defer a.Close()
+	a.voices.Set([]voice{{ID: "v1", Name: "旧名字", Desc: "我的克隆 · 中文", Lang: "中文"}})
+	tt := ui.NewTester(a.view, 1240, 800)
+	tt.Frame()
+	v := a.voices.Peek()[0]
+	a.voiceDetail.Set(&v)
+	tt.Frame()
+	for _, want := range []string{"名字", "风格描述", "样本语言", "样本台词", "克隆试听", "删除声音"} {
+		if !tt.HasText(want) {
+			t.Fatalf("voice detail lacks %q: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("所有项目里对它的引用会被清除") {
+		t.Fatal("delete confirm shows before asking")
+	}
+	if err := tt.Click("删除声音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("所有项目里对它的引用会被清除") {
+		t.Fatalf("delete confirm missing: %q", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.voices.Peek()) != 1 {
+		t.Fatal("voice deleted after cancelling the confirm")
+	}
+	// 再问一次，这次确认删除。
+	if err := tt.Click("删除声音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("所有项目里对它的引用会被清除") {
+		t.Fatal("delete confirm did not reopen")
+	}
+	if err := tt.Click("删除声音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.voices.Peek()) != 0 {
+		t.Fatal("voice was not deleted")
+	}
+	if a.voiceDetail.Peek() != nil {
+		t.Fatal("detail stayed open after delete")
+	}
+}
+
+func TestVoiceDetailGeneratesClonePreview(t *testing.T) {
+	dir := t.TempDir()
+	var wav bytes.Buffer
+	if err := audio.NewSound(16000, 1, make([]float32, 16000)).WriteWAV(&wav); err != nil {
+		t.Fatal(err)
+	}
+	modelPath, refPath := filepath.Join(dir, "model.gguf"), filepath.Join(dir, "ref.wav")
+	if err := os.WriteFile(modelPath, []byte("model fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(refPath, wav.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp()
+	defer a.Close()
+	a.userData = dir
+	a.media = media.New()
+	fake := &fakeEngine{wav: wav.Bytes(), requests: make(chan engine.Synthesis, 1)}
+	a.engine = fake
+	a.modelPath.Set(modelPath)
+	a.modelAvailable.Set(true)
+	a.voices.Set([]voice{{ID: "v1", Name: "测试声音", Desc: "我的克隆 · 中文", Lang: "中文", SamplePath: refPath, SampleText: "参考一句话"}})
+	tt := ui.NewTester(a.view, 1240, 800)
+	tt.Frame()
+	v := a.voices.Peek()[0]
+	a.voiceDetail.Set(&v)
+	tt.Frame()
+	if !tt.HasText("克隆试听") || !tt.HasText("生成试听") {
+		t.Fatalf("voice detail lacks the preview block: %q", tt.Texts())
+	}
+	if err := tt.Click("生成试听"); err != nil {
+		t.Fatal(err)
+	}
+	var request engine.Synthesis
+	received := false
+	for i := 0; i < 1000; i++ {
+		select {
+		case request = <-fake.requests:
+			received = true
+		default:
+		}
+		if received {
+			break
+		}
+		tt.Frame()
+		runtime.Gosched()
+	}
+	if !received {
+		t.Fatal("voice preview did not invoke the engine")
+	}
+	if request.ReferencePath != refPath || request.ReferenceText != "参考一句话" || request.Language != "zh" || request.Text == "" {
+		t.Fatalf("unexpected voice preview request: %#v", request)
+	}
+	for i := 0; i < 1000; i++ {
+		tt.Frame()
+		if path := a.voicePreviewPath.Peek(); path != "" {
+			if a.audioPlayer.Peek() == nil {
+				t.Fatal("voice preview did not auto-play")
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := media.ValidateWAV(data); err != nil {
+				t.Fatalf("voice preview is invalid: %v", err)
+			}
+			return
+		}
+		runtime.Gosched()
+	}
+	t.Fatal("voice preview was not saved")
+}
+
+func TestVoicesLoadWithEmptyPeaksGetWaveforms(t *testing.T) {
+	dir := t.TempDir()
+	var wav bytes.Buffer
+	if err := audio.NewSound(16000, 1, make([]float32, 16000)).WriteWAV(&wav); err != nil {
+		t.Fatal(err)
+	}
+	refPath := filepath.Join(dir, "voices", "v1", "ref.wav")
+	if err := os.MkdirAll(filepath.Dir(refPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(refPath, wav.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a0, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a0.voices.Set([]voice{{ID: "v1", Name: "旧声音", SamplePath: refPath}})
+	a0.persist()
+	if err := a0.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	tt := ui.NewTester(a.view, 1240, 800)
+	tt.Frame()
+	for i := 0; i < 200; i++ {
+		got := a.voices.Peek()
+		if len(got) == 1 && len(got[0].Peaks) > 0 {
+			return
+		}
+		tt.Frame()
+		runtime.Gosched()
+	}
+	t.Fatalf("voice peaks were not hydrated: %#v", a.voices.Peek())
+}
+
+func TestSettingsShowRealEngineAndModelChoices(t *testing.T) {
+	_, tt := mount(t)
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, want := range []string{
+		"本地语音引擎", "语音模型", "CosyVoice3", "Qwen3-TTS", "Ming 3.0",
+		"模型与用途", "下载大小", "建议图形内存", "操作", "下载此模型", "选择并下载",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("settings lack %q: %q", want, tt.Texts())
+		}
+	}
+}
+
+func TestSettingsModelChoicesAlignWithHeader(t *testing.T) {
+	_, tt := mount(t)
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	rect := func(s string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("settings lack %q: %q", s, tt.Texts())
+		}
+		return r
+	}
+	name, size, memory := rect("CosyVoice3 Q8_0"), rect("2.26 GB"), rect("4 GB")
+	action := rect("下载此模型")
+	headName, headSize, headMemory, headAction := rect("模型与用途"), rect("下载大小"), rect("建议图形内存"), rect("操作")
+	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	right := func(r ui.Rect) float32 { return r.X + r.W }
+	roughly := func(a, b float32) bool { a -= b; return a < 2 && a > -2 }
+	if !roughly(centerY(size), centerY(memory)) || !roughly(centerY(size), centerY(action)) {
+		t.Fatalf("size, memory and action are not on one line: %v, %v, %v", size, memory, action)
+	}
+	if !roughly(right(size), right(headSize)) || !roughly(right(memory), right(headMemory)) || !roughly(right(action), right(headAction)) {
+		t.Fatalf("columns do not align with the header: size %v vs %v, memory %v vs %v, action %v vs %v",
+			size, headSize, memory, headMemory, action, headAction)
+	}
+	if !roughly(name.X, headName.X) {
+		t.Fatalf("the name column is not left-aligned with the header: name %v vs header %v", name, headName)
+	}
+	if name.X >= size.X || size.X >= memory.X || memory.X >= action.X {
+		t.Fatalf("columns are out of order: name %v, size %v, memory %v, action %v", name, size, memory, action)
+	}
+}
+
+func TestPersistentStateRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	a, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.projects.Set([]project{testProject()})
+	a.openID.Set("p-test")
+	a.updateSpeaker("s1", func(sp *speaker) { sp.Name = "持久化说话人" })
+	if err := a.store.SetSetting("model_id", "ming_3_0_tts_0_5b_q8_0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	persisted, ok := findProject(reopened.projects.Peek(), "p-test")
+	if !ok || persisted.Speakers[0].Name != "持久化说话人" {
+		got := ""
+		if ok {
+			got = persisted.Speakers[0].Name
+		}
+		t.Fatalf("speaker name after restart = %q", got)
+	}
+	if got := reopened.modelID.Peek(); got != "ming_3_0_tts_0_5b_q8_0" {
+		t.Fatalf("model selection after restart = %q", got)
+	}
+}
+
+type fakeEngine struct {
+	wav      []byte
+	err      error
+	requests chan engine.Synthesis
+}
+
+func (f *fakeEngine) Probe(context.Context) ([]engine.Device, string, error) {
+	return []engine.Device{{Backend: "cpu", Name: "CPU", Type: "cpu"}}, "cpu", nil
+}
+func (*fakeEngine) SetModel(string, string, string) {}
+func (*fakeEngine) Start(context.Context) error     { return nil }
+func (f *fakeEngine) Synthesize(_ context.Context, req engine.Synthesis) ([]byte, error) {
+	f.requests <- req
+	return f.wav, f.err
+}
+func (*fakeEngine) Close() {}
+
+func TestGenerationUsesEngineAndPersistsRealWAV(t *testing.T) {
+	dir := t.TempDir()
+	var wav bytes.Buffer
+	if err := audio.NewSound(16000, 1, make([]float32, 16000)).WriteWAV(&wav); err != nil {
+		t.Fatal(err)
+	}
+	modelPath := filepath.Join(dir, "model.gguf")
+	if err := os.WriteFile(modelPath, []byte("model fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refPath := filepath.Join(dir, "ref.wav")
+	if err := os.WriteFile(refPath, wav.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp()
+	defer a.Close()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.store = st
+	a.userData = dir
+	a.media = media.New()
+	fake := &fakeEngine{wav: wav.Bytes(), requests: make(chan engine.Synthesis, 1)}
+	a.engine = fake
+	a.modelPath.Set(modelPath)
+	a.modelAvailable.Set(true)
+	a.voices.Set([]voice{{ID: "v1", Name: "本地样本", Lang: "中文", SamplePath: refPath}})
+	a.projects.Set([]project{testProject()})
+	projects := append([]project(nil), a.projects.Peek()...)
+	projects[0].Speakers[0].VoiceID = "v1"
+	a.projects.Set(projects)
+	tt := ui.NewTester(a.view, 1240, 800)
+	tt.Frame()
+	if err := tt.Click("测试项目"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("台词 1：这是一句测试台词。"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("生成这一句"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	var request engine.Synthesis
+	received := false
+	for i := 0; i < 1000; i++ {
+		select {
+		case request = <-fake.requests:
+			received = true
+		default:
+		}
+		if received {
+			break
+		}
+		tt.Frame()
+		runtime.Gosched()
+	}
+	if !received {
+		t.Fatal("fake engine was not called")
+	}
+	if request.ReferencePath != refPath || request.Language != "zh" || request.Text == "" {
+		t.Fatalf("unexpected synthesis request: %#v", request)
+	}
+	for i := 0; i < 1000; i++ {
+		tt.Frame()
+		if got, _ := a.currentPeek().LineByID(1); got.Status == takeReady {
+			if got.TakePath == "" {
+				t.Fatal("ready line has no take path")
+			}
+			data, err := os.ReadFile(got.TakePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := media.ValidateWAV(data); err != nil {
+				t.Fatalf("stored take is invalid: %v", err)
+			}
+			persisted, _, err := a.store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if persisted[0].Lines[0].TakePath != got.TakePath {
+				t.Fatalf("take path was not persisted: %#v", persisted[0].Lines[0])
+			}
+			return
+		}
+		runtime.Gosched()
+	}
+	t.Fatal("generation did not finish")
+}
+
+func TestGenerationFailureIsVisibleAndRetryable(t *testing.T) {
+	dir := t.TempDir()
+	var wav bytes.Buffer
+	if err := audio.NewSound(16000, 1, make([]float32, 16000)).WriteWAV(&wav); err != nil {
+		t.Fatal(err)
+	}
+	modelPath, refPath := filepath.Join(dir, "model.gguf"), filepath.Join(dir, "ref.wav")
+	if err := os.WriteFile(modelPath, []byte("model fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(refPath, wav.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp()
+	defer a.Close()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.store, a.userData, a.media = st, dir, media.New()
+	fake := &fakeEngine{err: errors.New("inference failed"), requests: make(chan engine.Synthesis, 1)}
+	a.engine, a.modelPath = fake, ui.NewSignal(modelPath)
+	a.modelAvailable.Set(true)
+	a.projects.Set([]project{testProject()})
+	projects := append([]project(nil), a.projects.Peek()...)
+	projects[0].Speakers[0].VoiceID = "v1"
+	a.projects.Set(projects)
+	a.voices.Set([]voice{{ID: "v1", Name: "样本声音", Lang: "中文", SamplePath: refPath}})
+	tt := ui.NewTester(a.view, 1240, 800)
+	tt.Frame()
+	if err := tt.Click("测试项目"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("台词 1：这是一句测试台词。"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("生成这一句"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	requested := false
+	for i := 0; i < 1000; i++ {
+		select {
+		case <-fake.requests:
+			requested = true
+		default:
+		}
+		if requested {
+			break
+		}
+		tt.Frame()
+		runtime.Gosched()
+	}
+	if !requested {
+		t.Fatal("fake engine was not called")
+	}
+	for i := 0; i < 1000; i++ {
+		tt.Frame()
+		got, _ := a.currentPeek().LineByID(1)
+		if got.Status == takeFailed {
+			if got.TakeError == "" || !tt.HasText("重试生成") || !tt.HasText("inference failed") {
+				t.Fatalf("failed take is not actionable: %#v; UI=%q", got, tt.Texts())
+			}
+			if err := tt.Click("重试生成"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			retried := false
+			for i := 0; i < 1000; i++ {
+				select {
+				case <-fake.requests:
+					retried = true
+				default:
+				}
+				if retried {
+					break
+				}
+				tt.Frame()
+				runtime.Gosched()
+			}
+			if !retried {
+				t.Fatal("retry did not call the engine")
+			}
+			return
+		}
+		runtime.Gosched()
+	}
+	t.Fatal("generation failure did not reach the UI")
+}
