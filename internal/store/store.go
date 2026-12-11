@@ -52,6 +52,7 @@ func Open(userData string) (*Store, error) {
 		ddl   string
 	}{
 		{"projects", "export_path", `TEXT NOT NULL DEFAULT ''`},
+		{"projects", "audio_tracks", `TEXT NOT NULL DEFAULT '[]'`},
 		{"voices", "peaks", `TEXT NOT NULL DEFAULT '[]'`},
 	} {
 		if err := ensureColumn(db, column.table, column.name, column.ddl); err != nil {
@@ -146,7 +147,7 @@ func (s *Store) loadVoices(ctx context.Context) ([]model.Voice, error) {
 }
 
 func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,video,video_path,duration,updated,exported,export_path FROM projects ORDER BY position`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,video,video_path,duration,updated,exported,export_path,audio_tracks FROM projects ORDER BY position`)
 	if err != nil {
 		return nil, err
 	}
@@ -154,8 +155,12 @@ func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
 	var out []model.Project
 	for rows.Next() {
 		var p model.Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Video, &p.VideoPath, &p.Duration, &p.Updated, &p.Exported, &p.ExportPath); err != nil {
+		var tracks string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Video, &p.VideoPath, &p.Duration, &p.Updated, &p.Exported, &p.ExportPath, &tracks); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal([]byte(tracks), &p.AudioTracks); err != nil {
+			return nil, fmt.Errorf("decode audio tracks for project %s: %w", p.ID, err)
 		}
 		out = append(out, p)
 	}
@@ -232,8 +237,12 @@ func (s *Store) Save(projects []model.Project, voices []model.Voice) error {
 		}
 	}
 	for i, p := range projects {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name,video,video_path,duration,updated,exported,export_path,position) VALUES(?,?,?,?,?,?,?,?,?)`,
-			p.ID, p.Name, p.Video, p.VideoPath, p.Duration, p.Updated, p.Exported, p.ExportPath, i); err != nil {
+		tracks, err := json.Marshal(p.AudioTracks)
+		if err != nil {
+			return fmt.Errorf("save audio tracks for %s: %w", p.ID, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name,video,video_path,duration,updated,exported,export_path,position,audio_tracks) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			p.ID, p.Name, p.Video, p.VideoPath, p.Duration, p.Updated, p.Exported, p.ExportPath, i, string(tracks)); err != nil {
 			return fmt.Errorf("save project %s: %w", p.ID, err)
 		}
 		for _, sp := range p.Speakers {

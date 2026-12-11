@@ -1,0 +1,224 @@
+package app
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"DubMan/internal/media"
+	"DubMan/internal/model"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// 多音轨：每次生成完成，都会把当时的配音合成一条新的音轨版本，保留下来。
+// 播放视频时可以选「原声」或任何一条配音音轨；不需要的版本可以删除。
+
+const audioTrackOriginal = "original"
+
+type audioTrack struct {
+	ID    string // original 或 model.AudioTrack.ID
+	Name  string
+	Model *model.AudioTrack
+}
+
+// audioTrackPillsGet 返回当前项目的配音音轨（不含原声——原声就是上面的台词行），
+// 用被追踪的读取，供 ui.For 的数据源使用。
+func (a *app) audioTrackPillsGet() []audioTrack {
+	tracks := []audioTrack{}
+	for i := range a.currentGet().AudioTracks {
+		tracks = append(tracks, audioTrack{
+			ID:    a.currentGet().AudioTracks[i].ID,
+			Name:  a.currentGet().AudioTracks[i].Name,
+			Model: &a.currentGet().AudioTracks[i],
+		})
+	}
+	return tracks
+}
+
+// toggleAudioTrack 勾选/取消勾选一条配音音轨：再点一次已选中的就取消，回到原声。
+func (a *app) toggleAudioTrack(id string) {
+	if a.audioTrackSel.Peek() == id {
+		a.audioTrackSel.Set(audioTrackOriginal)
+	} else {
+		a.audioTrackSel.Set(id)
+	}
+	a.syncDubPlayback(a.positionPeek())
+}
+
+// selectedTrackFile 返回选中音轨的 WAV 路径；原声或文件缺失时返回空。
+func (a *app) selectedTrackFile() string {
+	id := a.audioTrackSel.Peek()
+	if id == audioTrackOriginal {
+		return ""
+	}
+	for _, t := range a.currentPeek().AudioTracks {
+		if t.ID != id {
+			continue
+		}
+		if _, err := os.Stat(t.File); err != nil {
+			return ""
+		}
+		return t.File
+	}
+	return ""
+}
+
+// buildTrackFromTakes 把已生成的配音按角色合成音轨，追加到项目。
+// 每次生成都产生新版本；onlySpeaker 非空时只为该角色出音轨。
+// 音轨命名为「说话人x-[声音名]」，声音名是生成时该角色绑定的声音。
+func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
+	cur, ok := findProject(a.projects.Peek(), projectID)
+	if !ok {
+		return
+	}
+	if a.media == nil {
+		return
+	}
+	voices := a.voices.Peek()
+	build := func(sp speaker) {
+		clips := make([]media.TakeClip, 0, len(cur.Lines))
+		for _, ln := range cur.Lines {
+			if ln.Status == takeReady && ln.TakePath != "" && ln.SpeakerID == sp.ID {
+				clips = append(clips, media.TakeClip{Path: ln.TakePath, Start: ln.Start})
+			}
+		}
+		if len(clips) == 0 {
+			return
+		}
+		voiceName := "未命名声音"
+		if v, ok := findVoiceIn(voices, sp.VoiceID); ok {
+			voiceName = v.Name
+		}
+		// 同一个声音可以配不同模型反复生成，名字带序号区分先后：
+		// 说话人1-[大气女声]-1、说话人1-[大气女声]-2 …
+		base := fmt.Sprintf("%s-[%s]", sp.Name, voiceName)
+		seq := 0
+		for _, t := range cur.AudioTracks {
+			if t.Name == base || strings.HasPrefix(t.Name, base+"-") {
+				seq++
+			}
+		}
+		name := fmt.Sprintf("%s-%d", base, seq+1)
+		id := fmt.Sprintf("t%d", time.Now().UnixNano())
+		file := filepath.Join(a.userData, "tracks", cur.ID, id+".wav")
+		c := ui.Current()
+		go func() {
+			if err := a.media.MixTakes(clips, cur.Duration, file); err != nil {
+				c.Post(func() {
+					ui.Current().Toast("配音音轨合成失败：" + err.Error())
+				})
+				return
+			}
+			c.Post(func() {
+				a.update(func(p *project) {
+					p.AudioTracks = append(p.AudioTracks, model.AudioTrack{
+						ID: id, Name: name, File: file,
+						Created: time.Now().Format("15:04"), SpeakerID: sp.ID,
+					})
+				})
+			})
+		}()
+	}
+	for _, sp := range cur.Speakers {
+		if onlySpeaker != "" && sp.ID != onlySpeaker {
+			continue
+		}
+		build(sp)
+	}
+}
+
+// deleteAudioTrack 删除一条配音音轨：从项目移除并删掉混音文件；
+// 如果删的是正在播放的那条，切回原声。
+func (a *app) deleteAudioTrack(id string) {
+	var removed model.AudioTrack
+	found := false
+	a.update(func(p *project) {
+		for i, t := range p.AudioTracks {
+			if t.ID == id {
+				removed = t
+				p.AudioTracks = append(p.AudioTracks[:i], p.AudioTracks[i+1:]...)
+				found = true
+				return
+			}
+		}
+	})
+	if !found {
+		return
+	}
+	_ = os.Remove(removed.File)
+	a.persist()
+	if a.audioTrackSel.Peek() == id {
+		a.audioTrackSel.Set(audioTrackOriginal)
+		a.syncDubPlayback(a.positionPeek())
+	}
+	ui.Current().Toast("已删除 " + removed.Name)
+}
+
+// syncDubPlayback 让选中的音轨和视频播放状态保持同步：选了配音音轨时静音原声
+// （暂停时也保持静音，避免恢复播放的瞬间原声冒出来）；播放中音轨跟随视频，
+// 暂停/换轨/切回原声时停掉音轨。
+// pos 是当前视频位置（调用方传入，避免在响应式回调里做未追踪读取）。
+func (a *app) syncDubPlayback(pos float64) {
+	p := a.player.Peek()
+	playing := p != nil && p.Playing()
+	sel := a.audioTrackSel.Peek()
+	file := a.selectedTrackFile()
+	if p != nil {
+		p.SetMuted(file != "")
+	}
+	useDub := playing && file != ""
+	if !useDub {
+		a.stopDubPlayer()
+		return
+	}
+	if a.dubPlayer == nil || a.dubPlayerTrack != sel {
+		a.stopDubPlayer()
+		player, err := a.media.Play(file)
+		if err != nil {
+			p.SetMuted(false)
+			return
+		}
+		player.Seek(time.Duration(pos * float64(time.Second)))
+		player.Play()
+		a.dubPlayer = player
+		a.dubPlayerTrack = sel
+		return
+	}
+	// 漂移校正：音轨和视频差得太多就对齐。
+	dubPos := a.dubPlayer.Position().Seconds()
+	if math.Abs(dubPos-pos) > 0.3 {
+		a.dubPlayer.Seek(time.Duration(pos * float64(time.Second)))
+	}
+	// 音轨播完（比视频短）就让它安静地停着——绝不能从头重放，
+	// 否则同一时刻视频里是两句不同位置的声音叠在一起。
+}
+
+// positionPeek 读取当前播放位置，不做被追踪的信号读取（事件回调里用）。
+func (a *app) positionPeek() float64 {
+	if p := a.player.Peek(); p != nil {
+		return p.Position().Seconds()
+	}
+	return a.playhead.Peek()
+}
+
+// tempDir 在数据目录的 runtime 子目录里建临时目录：
+// 绿色软件，临时文件也不出数据目录。调用方负责用完删除。
+func (a *app) tempDir(prefix string) (string, error) {
+	dir := filepath.Join(a.userData, "runtime", prefix+"-"+time.Now().Format("150405.000000000"))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func (a *app) stopDubPlayer() {
+	if a.dubPlayer != nil {
+		a.dubPlayer.Close()
+		a.dubPlayer = nil
+	}
+	a.dubPlayerTrack = ""
+}

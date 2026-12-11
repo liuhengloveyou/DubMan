@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"DubMan/internal/download"
 	"DubMan/internal/engine"
 	"DubMan/internal/media"
 
@@ -18,7 +19,7 @@ import (
 
 func (a *app) voicesPage() {
 	ui.Column().Style(fill).Children(func() {
-		a.pageHeader(1180, "声音库", func() {
+		a.pageHeader("声音库", func() {
 			primaryWithIcon("克隆新声音", icoMic, func() { a.startClone("") })
 		})
 
@@ -26,7 +27,7 @@ func (a *app) voicesPage() {
 
 		// 工具条单独成一条浮条，和下面的卡片网格同一套语言；
 		// 之前它直接漂在灰底上，看上去像无主的输入框。
-		ui.Row().Style(s.Padding(18, 36, 0, 36), s.NoShrink(true)).Children(func() {
+		ui.Column().Style(s.Padding(18, 36, 0, 36), s.NoShrink(true)).Children(func() {
 			ui.Row().
 				Style(
 					s.Width(s.Fill), s.MaxWidth(1180), s.AlignSelf(s.Center),
@@ -80,7 +81,7 @@ func (a *app) onboardingStrip() {
 	ui.Show(func() bool {
 		return len(a.voices.Get()) == 0 && len(a.projects.Get()) == 0 && len(a.modelAvailableIDs.Get()) == 0
 	}, func() {
-		ui.Row().Style(s.Padding(18, 36, 0, 36), s.NoShrink(true)).Children(func() {
+		ui.Column().Style(s.Padding(18, 36, 0, 36), s.NoShrink(true)).Children(func() {
 			ui.Column().Style(cardStyle, s.Padding(14), s.Gap(10), s.Width(s.Fill), s.MaxWidth(1180), s.AlignSelf(s.Center)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Icon(icoSpark).Style(s.Width(15), s.Height(15), s.TextColor(accent))
@@ -88,7 +89,7 @@ func (a *app) onboardingStrip() {
 				})
 				ui.Box().Style(s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(12)).Children(func() {
 					a.onboardingStep("1", "克隆一个声音", "上传样本或朗读录音", "去克隆", func() { a.startClone("") })
-					a.onboardingStep("2", "下载语音模型", "选一个模型并等它下载完", "去下载", func() { a.modelDialogOpen.Set(true) })
+					a.onboardingStep("2", "下载语音模型", "选一个模型并等它下载完", "去下载", func() { a.openModelDialog("tts") })
 					a.onboardingStep("3", "选一种用法", "读文字，或直接换视频音色", "转语音", func() { a.goPage(pageTTS) })
 				})
 			})
@@ -221,9 +222,46 @@ func (a *app) voiceDetailDialog() {
 		desc := ui.NewSignal(v.Desc)
 		lang := ui.NewSignal(v.Lang)
 		sampleText := ui.NewSignal(v.SampleText)
-		panel.Style(s.Width(470), s.Padding(20), s.Gap(12), s.Radius(16), s.Background(card))
+		// 自动识别样本台词（本弹窗内的局部状态，弹窗每次打开重建）。
+		asrRunning := ui.NewSignal(false)
+		asrErr := ui.NewSignal("")
+		runASR := func() {
+			// 显式动作：点「自动识别」重新转写并覆盖现有文本。
+			if asrRunning.Peek() || v.SamplePath == "" {
+				return
+			}
+			if !a.asrModelAvailable() {
+				asrErr.Set("先下载「自动识别」模型，才能自动识别样本台词。")
+				return
+			}
+			asrRunning.Set(true)
+			asrErr.Set("")
+			sample := v.SamplePath
+			c := ui.Current()
+			go func() {
+				text, err := a.transcribeSampleText(sample)
+				c.Post(func() {
+					asrRunning.Set(false)
+					if err != nil {
+						asrErr.Set(err.Error())
+						return
+					}
+					if text != "" {
+						sampleText.Set(text)
+					} else {
+						asrErr.Set("没有识别出台词；样本里可能没有人声。")
+					}
+				})
+			}()
+		}
 
-		ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+		panel.Style(
+			s.Width(470), s.MaxHeight(740), s.Padding(0), s.Gap(0),
+			s.Radius(16), s.Background(card), s.Overflow(s.Clip),
+		)
+
+		// 固定头部：头像 + 名字 + 关闭。
+		ui.Row().Style(s.Padding(14, 20, 10, 20), s.Gap(12), s.Align(s.Center)).Children(func() {
 			ui.Box().
 				Style(
 					s.Width(50), s.Height(50), s.Radius(14),
@@ -237,7 +275,6 @@ func (a *app) voiceDetailDialog() {
 				ui.Text(func() string { return name.Peek() }).
 					Style(s.FontSize(fsDialog), s.FontWeight(s.Bold), s.TextColor(ink))
 				ui.Text(func() string {
-					// 与保存时的默认描述规则一致，编辑时头部实时跟随。
 					if d := strings.TrimSpace(desc.Peek()); d != "" {
 						return d
 					}
@@ -247,127 +284,257 @@ func (a *app) voiceDetailDialog() {
 			ghostIconButton("关闭", icoClose, func() { a.voiceDetail.Set(nil) })
 		})
 
-		ui.Box().
-			Style(s.Height(72), s.Width(s.Fill), s.Radius(10), s.Background(surfaceSubtle), s.Padding(10, 12)).
-			Draw(func(pt *ui.Painter, r ui.Rect) {
-				drawAudioPeaks(pt, r, v.Peaks, speakerColor(v.Color).Alpha(0.9), s.RGBA(25, 28, 35, 0.12))
-			})
+		// 中间内容可滚动；下面按功能分块，每块一张卡。
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Padding(0, 20, 14, 20), s.Gap(8), s.Width(s.Fill)).Children(func() {
 
-		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			secondaryWithIcon("试听", icoPlay, func() {
-				a.playAudio(v.SamplePath, "声音样本")
-			})
-			ui.Text(fmt.Sprintf("已用于 %d 个项目", a.voiceUsage(v.ID))).
-				Style(s.FontSize(fsCaption), s.TextColor(ink3))
-		})
+				// ── 卡 1：样本（波形 + 试听/停止 + 用途）──
+				ui.Column().Style(cardStyle, s.Padding(10), s.Gap(7), s.Background(card)).Children(func() {
+					ui.Text("声音样本").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink))
+					ui.Box().
+						Style(s.Height(44), s.Width(s.Fill), s.Radius(9), s.Background(surfaceSubtle), s.Padding(8, 10)).
+						Draw(func(pt *ui.Painter, r ui.Rect) {
+							drawAudioPeaks(pt, r, v.Peaks, speakerColor(v.Color).Alpha(0.9), s.RGBA(25, 28, 35, 0.12))
+						})
+					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+						playing := func() bool { return a.audioPlayingLabel.Get() == "声音样本" }
+						ui.Row().
+							Role(ui.RoleButton).
+							Focusable().
+							Label(func() string {
+								if playing() {
+									return "停止"
+								}
+								return "试听"
+							}).
+							Tooltip("播放这条声音样本，播放中点同一按钮停止").
+							OnClick(func() {
+								if playing() {
+									a.closeAudioPlayer()
+									return
+								}
+								a.playAudio(v.SamplePath, "声音样本")
+							}).
+							Style(
+								s.PaddingX(13), s.PaddingY(7), s.Radius(9), s.Gap(7),
+								s.FontSize(fsCaption), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
+								s.Dynamic(func() s.Attr {
+									if playing() {
+										return s.Of(s.Background(badSurface), s.BorderWidth(1), s.BorderColor(s.Transparent), s.TextColor(badCol))
+									}
+									return s.Of(s.Background(card), s.BorderWidth(1), s.BorderColor(rule), s.TextColor(ink))
+								}),
+							).
+							Children(func() {
+								ui.Icon(func() *ui.SVG {
+									if playing() {
+										return icoPause
+									}
+									return icoPlay
+								}()).Style(s.Width(13), s.Height(13),
+									s.Dynamic(func() s.Attr {
+										if playing() {
+											return s.TextColor(badCol)
+										}
+										return s.TextColor(ink2)
+									}))
+								ui.Text(func() string {
+									if playing() {
+										return "停止"
+									}
+									return "试听"
+								}).Style(s.NoWrap(true))
+							})
+						ui.Text(fmt.Sprintf("已用于 %d 个项目", a.voiceUsage(v.ID))).
+							Style(s.FontSize(fsCaption), s.TextColor(ink3))
+					})
+				})
 
-		ui.Divider().Style(s.Background(rule))
+				// ── 卡 2：基本信息（名字、风格描述并排）──
+				ui.Column().Style(cardStyle, s.Padding(10), s.Gap(7), s.Background(card)).Children(func() {
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Column().Style(s.Gap(5), s.Width(s.Fill)).Children(func() {
+							ui.Text("名字").Style(label)
+							ui.TextInput(name).
+								Placeholder("给这个声音起个名字").
+								Label("声音名字").
+								Style(s.Width(s.Fill), s.FontSize(fsCaption), s.Padding(7, 9), s.Radius(8), s.BorderWidth(1), s.BorderColor(rule))
+						})
+						ui.Column().Style(s.Gap(5), s.Width(s.Fill)).Children(func() {
+							ui.Text("风格描述").Style(label)
+							ui.TextInput(desc).
+								Placeholder("例如：温和男声").
+								Label("风格描述").
+								Style(s.Width(s.Fill), s.FontSize(fsCaption), s.Padding(7, 9), s.Radius(8), s.BorderWidth(1), s.BorderColor(rule))
+						})
+					})
+				})
 
-		ui.Column().Style(s.Gap(10)).Children(func() {
-			ui.Column().Style(s.Gap(5)).Children(func() {
-				ui.Text("名字").Style(label)
-				ui.TextInput(name).
-					Placeholder("给这个声音起个名字").
-					Label("声音名字").
-					Style(s.Width(s.Fill), s.FontSize(fsCaption), s.Padding(7, 9), s.Radius(8), s.BorderWidth(1), s.BorderColor(rule))
-			})
-			ui.Column().Style(s.Gap(5)).Children(func() {
-				ui.Text("风格描述").Style(label)
-				ui.TextInput(desc).
-					Placeholder("例如：适合日常 vlog 的温和男声").
-					Label("风格描述").
-					Style(s.Width(s.Fill), s.FontSize(fsCaption), s.Padding(7, 9), s.Radius(8), s.BorderWidth(1), s.BorderColor(rule))
-			})
-		})
+				// ── 卡 3：样本台词（语言 + 台词 + 自动识别）──
+				ui.Column().Style(cardStyle, s.Padding(10), s.Gap(7), s.Background(card)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text("样本台词").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink))
+						ui.Select(lang, cloneLangs).
+							Label("样本语言").
+							Style(s.Width(112), s.FontSize(fsMicro), s.NoShrink(true))
+						ui.Box().Style(s.Grow(1))
+						ui.Show(func() bool { return asrRunning.Get() }, func() {
+							ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+								ui.Spinner().Style(s.Width(11), s.Height(11))
+								ui.Text("识别中…").Style(s.FontSize(fsMicro), s.TextColor(ink3))
+							})
+						}, func() {
+							ui.Show(func() bool { return a.asrModelAvailable() && v.SamplePath != "" }, func() {
+								ui.Button("").
+									Label("自动识别").
+									Tooltip("用「自动识别」模型转写样本音频，识别结果会覆盖现有内容").
+									OnClick(runASR).
+									Style(s.PaddingX(8), s.PaddingY(3), s.Radius(7), s.Gap(5), s.FontSize(fsMicro),
+										s.Background(accentSoft), s.BorderWidth(0), s.TextColor(accentInk), s.NoShrink(true)).
+									Children(func() {
+										ui.Icon(icoSpark).Style(s.Width(11), s.Height(11), s.TextColor(accentInk))
+										ui.Text("自动识别").Style(s.NoWrap(true))
+									})
+							})
+						})
+					})
+					ui.Show(func() bool {
+						return sampleTextRequiredForFamily(familyFor(a.modelID.Peek()))
+					}, func() {
+						ui.Text("这个模型需要样本台词：填参考音频里说的那句话，克隆才会对上文案。").
+							Style(s.FontSize(fsMicro), s.TextColor(warnInk), s.LineHeight(1.45))
+					})
+					ui.TextArea(sampleText).Lines(2, 3).
+						Placeholder("样本里念的那句话，例如：大家好，欢迎来到我的频道。").
+						Label("声音样本的对应台词").
+						Style(s.Width(s.Fill), s.FontSize(fsMicro), s.LineHeight(1.4), s.Padding(6, 8), s.Radius(8), s.BorderWidth(1), s.BorderColor(rule))
+					ui.Show(func() bool { return asrErr.Get() != "" }, func() {
+						ui.Text(func() string { return asrErr.Get() }).
+							Style(s.FontSize(fsMicro), s.TextColor(badCol), s.LineHeight(1.4))
+					})
+				})
 
-		ui.Divider().Style(s.Background(rule))
-
-		// 样本模块：样本语言、样本台词和克隆试听都是围绕这段样本的，
-		// 放在同一张卡片里，中间用细线分隔设置与试听。
-		ui.Column().Style(s.Padding(12), s.Gap(10), s.Radius(10), s.Background(canvas)).Children(func() {
-			ui.Column().Style(s.Gap(5)).Children(func() {
-				ui.Text("样本语言").Style(label)
-				ui.Select(lang, cloneLangs).
-					Label("声音样本的语言").
-					Style(s.Width(s.Fill), s.FontSize(fsCaption))
-			})
-			ui.Column().Style(s.Gap(5)).Children(func() {
-				ui.Text("样本台词").Style(label)
-				ui.TextArea(sampleText).Lines(2, 3).
-					Placeholder("样本里念的那句话，例如：大家好，欢迎来到我的频道。").
-					Label("声音样本的对应台词").
-					Style(s.Width(s.Fill), s.FontSize(fsMicro), s.LineHeight(1.45), s.Padding(8), s.Radius(8), s.BorderWidth(1), s.BorderColor(rule))
-				ui.Text("引擎用这句原文对照样本音频，填了克隆效果更准。").Style(s.FontSize(fsMicro), s.TextColor(ink3))
-			})
-
-			ui.Divider().Style(s.Background(rule))
-
-			// 克隆试听（可选）：用这个声音的样本现场生成一句，完成后自动播放。
-			ui.Column().Style(s.Gap(6)).Children(func() {
-				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.Text("克隆试听").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink))
-					pill("可选", ink3, line2)
-					ui.Box().Style(s.Grow(1))
+				// ── 卡 4：克隆试听（选模型 + 生成/停止）──
+				ui.Column().Style(cardStyle, s.Padding(10), s.Gap(7), s.Background(card)).Children(func() {
 					genLabel := func() string {
 						if a.voicePreviewPath.Get() != "" {
 							return "再生成一次"
 						}
 						return "生成试听"
 					}
-					ui.Button("").
-						Label(genLabel).
-						Disabled(func() bool {
-							return !a.modelAvailable.Get() || a.voicePreviewID.Get() != ""
-						}).
-						OnClick(func() { a.generateVoicePreview(v.ID, lang.Peek(), sampleText.Peek()) }).
-						Style(
-							s.PaddingX(13), s.PaddingY(7), s.Radius(9), s.Gap(7),
-							s.FontSize(fsCaption), s.FontWeight(s.Medium),
-							s.Background(accentSoft), s.BorderWidth(1), s.BorderColor(s.Transparent),
-							s.TextColor(accentInk),
-						).
-						Children(func() {
-							ui.Icon(icoSpark).Style(s.Width(15), s.Height(15), s.TextColor(accent))
-							ui.Text(genLabel).Style(s.NoWrap(true))
-						})
-				})
-				ui.Text(func() string {
-					said := "试听会念「" + clonePreviewText(lang.Get()) + "」"
-					if strings.TrimSpace(sampleText.Get()) != "" {
-						return said + "，音色来自上面的样本和台词。"
-					}
-					return said + "，音色来自上面的样本。"
-				}).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.LineHeight(1.5))
-				ui.Show(func() bool { return a.voicePreviewID.Get() != "" }, func() {
-					ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
-						ui.Spinner().Style(s.Width(12), s.Height(12))
-						ui.Text("正在生成试听，完成后自动播放。").Style(s.FontSize(fsMicro), s.TextColor(ink2))
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text("克隆试听").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink), s.NoWrap(true), s.NoShrink(true))
 						ui.Box().Style(s.Grow(1))
-						ui.Button("取消").OnClick(a.cancelVoicePreview).
-							Style(s.Padding(4, 7), s.FontSize(fsMicro))
-					})
-				}, func() {
-					ui.Show(func() bool { return a.voicePreviewPath.Get() != "" }, func() {
-						ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
-							secondaryWithIcon("再听一次", icoPlay, a.playVoicePreview)
-							ui.Show(func() bool { return a.audioPlayer.Get() != nil }, func() {
-								ui.Text("正在播放：克隆效果").Style(s.FontSize(fsMicro), s.TextColor(ink2))
+						ui.Button("").
+							Label("选择模型").
+							Tooltip(func() string {
+								return "试听用 " + a.modelName(a.modelID.Peek())
+							}).
+							OnClick(func() { a.openModelDialog("tts") }).
+							Style(s.PaddingX(9), s.PaddingY(4), s.Radius(8), s.Gap(5), s.FontSize(fsMicro),
+								s.Background(card), s.BorderWidth(1), s.BorderColor(ruleStrong),
+								s.TextColor(ink), s.NoShrink(true)).
+							Children(func() {
+								ui.Icon(icoWave).Style(s.Width(11), s.Height(11), s.TextColor(ink2))
+								ui.Text(func() string { return a.modelName(a.modelID.Peek()) }).
+									Style(s.NoWrap(true), s.MaxLines(1), s.Ellipsis("…"))
 							})
+						ui.Button("").
+							Label(genLabel).
+							Disabled(func() bool {
+								return a.voicePreviewID.Get() != "" || len(a.downloadedTTSModelNames()) == 0
+							}).
+							OnClick(func() { a.generateVoicePreview(v.ID, lang.Peek(), sampleText.Peek()) }).
+							Style(
+								s.PaddingX(13), s.PaddingY(7), s.Radius(9), s.Gap(7),
+								s.FontSize(fsCaption), s.FontWeight(s.Medium), s.NoShrink(true),
+								s.Background(accentSoft), s.BorderWidth(1), s.BorderColor(s.Transparent),
+								s.TextColor(accentInk),
+							).
+							Children(func() {
+								ui.Icon(icoSpark).Style(s.Width(15), s.Height(15), s.TextColor(accent))
+								ui.Text(genLabel).Style(s.NoWrap(true))
+							})
+					})
+					ui.Show(func() bool { return len(a.downloadedTTSModelNames()) == 0 }, func() {
+						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Text("还没下载语音模型，下载后才能在这里生成试听。").
+								Style(s.FontSize(fsMicro), s.TextColor(warnCol), s.LineHeight(1.4), s.Grow(1))
+							ui.Button("去设置").OnClick(func() { a.goPage(pageSettings) }).
+								Style(s.PaddingX(9), s.PaddingY(4), s.FontSize(fsMicro), s.TextColor(accentInk))
 						})
 					})
-				})
-				ui.Show(func() bool { return !a.modelAvailable.Get() }, func() {
-					ui.Text("需先在“设置 → 语音模型”下载模型，才能在这里生成试听。").
-						Style(s.FontSize(fsMicro), s.TextColor(warnCol), s.LineHeight(1.5))
-				})
-				ui.Show(func() bool { return a.voicePreviewErr.Get() != "" }, func() {
-					ui.Text(func() string { return a.voicePreviewErr.Get() }).
-						Style(s.FontSize(fsMicro), s.TextColor(badCol), s.LineHeight(1.5))
+					ui.Show(func() bool { return a.voicePreviewID.Get() != "" }, func() {
+						ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+							ui.Spinner().Style(s.Width(12), s.Height(12))
+							ui.Text("正在生成试听，完成后自动播放。").Style(s.FontSize(fsMicro), s.TextColor(ink2))
+							ui.Box().Style(s.Grow(1))
+							ui.Button("取消").OnClick(a.cancelVoicePreview).
+								Style(s.Padding(4, 7), s.FontSize(fsMicro))
+						})
+					}, func() {
+						ui.Show(func() bool { return a.voicePreviewPath.Get() != "" }, func() {
+							previewPlaying := func() bool { return a.audioPlayingLabel.Get() == "克隆试听" }
+							ui.Row().
+								Role(ui.RoleButton).
+								Focusable().
+								Label(func() string {
+									if previewPlaying() {
+										return "停止"
+									}
+									return "再听一次"
+								}).
+								OnClick(func() {
+									if previewPlaying() {
+										a.closeAudioPlayer()
+										return
+									}
+									a.playVoicePreview()
+								}).
+								Style(
+									s.PaddingX(13), s.PaddingY(7), s.Radius(9), s.Gap(7),
+									s.FontSize(fsCaption), s.FontWeight(s.Medium), s.Cursor(s.CursorPointer),
+									s.Background(card), s.BorderWidth(1), s.BorderColor(rule),
+									s.Dynamic(func() s.Attr {
+										if previewPlaying() {
+											return s.Of(s.Background(badSurface), s.BorderColor(s.Transparent), s.TextColor(badCol))
+										}
+										return s.Attr{}
+									}),
+								).
+								Children(func() {
+									ui.Icon(func() *ui.SVG {
+										if previewPlaying() {
+											return icoPause
+										}
+										return icoPlay
+									}()).Style(s.Width(13), s.Height(13),
+										s.Dynamic(func() s.Attr {
+											if previewPlaying() {
+												return s.TextColor(badCol)
+											}
+											return s.TextColor(ink2)
+										}))
+									ui.Text(func() string {
+										if previewPlaying() {
+											return "停止"
+										}
+										return "再听一次"
+									}).Style(s.NoWrap(true))
+								})
+						})
+					})
+					ui.Show(func() bool { return a.voicePreviewErr.Get() != "" }, func() {
+						ui.Text(func() string { return a.voicePreviewErr.Get() }).
+							Style(s.FontSize(fsMicro), s.TextColor(badCol), s.LineHeight(1.4))
+					})
 				})
 			})
 		})
 
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		// 固定在弹窗底部的操作行：删除 / 取消 / 保存。
+		ui.Row().Style(s.Padding(12, 20, 16, 20), s.Gap(8), s.Align(s.Center),
+			s.BorderWidth(1, 0, 0, 0), s.BorderColor(rule)).Children(func() {
 			ui.Button("删除声音").
 				Style(s.Background(s.Transparent), s.BorderWidth(0), s.FontSize(fsMicro), s.TextColor(badCol), s.Padding(6, 8)).
 				OnClick(func() {
@@ -397,6 +564,38 @@ func (a *app) voiceDetailDialog() {
 			})
 		})
 	})
+}
+
+// modelName 返回模型 ID 的展示名；未知 ID 原样返回。
+func (a *app) modelName(id string) string {
+	for _, m := range download.Models {
+		if m.ID == id {
+			return m.Name
+		}
+	}
+	return id
+}
+
+// downloadedTTSModelNames 返回已下载的转语音模型名，供试听选择。
+func (a *app) downloadedTTSModelNames() []string {
+	names := make([]string, 0, 4)
+	for _, m := range download.Models {
+		if m.Task != "tts" || !a.modelIsAvailable(m.ID) {
+			continue
+		}
+		names = append(names, m.Name)
+	}
+	return names
+}
+
+// ttsModelIDByName 按展示名找转语音模型 ID；找不到返回空。
+func (a *app) ttsModelIDByName(name string) string {
+	for _, m := range download.Models {
+		if m.Task == "tts" && m.Name == name {
+			return m.ID
+		}
+	}
+	return ""
 }
 
 func (a *app) updateVoice(id string, fn func(v *voice)) {
@@ -454,7 +653,26 @@ func (a *app) hydrateVoicePeaks() {
 			list[i].Peaks = peaks
 		}
 		c.Post(func() {
-			a.voices.Set(list)
+			// 补算波形可能花好几秒，期间用户可能增删改过声音：
+			// 只把波形按 ID 合并进当前列表，绝不整表覆盖（会丢掉新数据）。
+			changed := false
+			current := append([]voice(nil), a.voices.Peek()...)
+			for i := range current {
+				if len(current[i].Peaks) > 0 {
+					continue
+				}
+				for j := range list {
+					if list[j].ID == current[i].ID && len(list[j].Peaks) > 0 {
+						current[i].Peaks = list[j].Peaks
+						changed = true
+						break
+					}
+				}
+			}
+			if !changed {
+				return
+			}
+			a.voices.Set(current)
 			a.persist()
 		})
 	}()
@@ -471,8 +689,8 @@ func (a *app) generateVoicePreview(id, language, referenceText string) {
 		return
 	}
 	referenceText = strings.TrimSpace(referenceText)
-	if !a.modelAvailable.Peek() {
-		a.voicePreviewErr.Set("尚未下载语音模型，无法生成试听。")
+	if !a.modelAvailable.Peek() && len(a.downloadedTTSModelNames()) == 0 {
+		a.voicePreviewErr.Set("还没下载语音模型，下载后才能在这里生成试听。")
 		return
 	}
 	if !a.prepareEngine() {
@@ -489,14 +707,13 @@ func (a *app) generateVoicePreview(id, language, referenceText string) {
 	a.voicePreviewCancel = cancel
 	a.voicePreviewJob++
 	job := a.voicePreviewJob
-	family := familyFor(a.modelID.Peek())
 	text := clonePreviewText(language)
 	outputPath := filepath.Join(a.userData, "runtime", fmt.Sprintf("voice-preview-%s-%d.wav", v.ID, time.Now().UnixNano()))
 	c := ui.Current()
 	go func() {
 		data, err := a.engine.Synthesize(ctx, engine.Synthesis{
 			Text: text, ReferencePath: v.SamplePath, ReferenceText: referenceText,
-			Language: languageCode(language), ModelFamily: family, ModelID: "DubMan",
+			Language: languageCode(language), ModelFamily: familyFor(a.modelID.Peek()), ModelID: "DubMan",
 		})
 		if err == nil {
 			err = media.ValidateWAV(data)

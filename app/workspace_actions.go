@@ -11,13 +11,13 @@ func (a *app) changeVoiceButton(sid string) ui.Element {
 	btn := ui.Button("").
 		Label(func() string {
 			if a.speakerGet(sid).VoiceID == "" {
-				return "选择已有声音"
+				return "选择声音"
 			}
 			return "更换声音"
 		}).
 		OnClick(func() { open.Set(true) }).
 		Style(
-			s.Width(s.Fill), s.PaddingY(7), s.Radius(8), s.Gap(6),
+			s.PaddingX(10), s.PaddingY(6), s.Radius(8), s.Gap(6), s.NoShrink(true),
 			s.Background(card), s.BorderWidth(1), s.BorderColor(rule),
 			s.FontSize(fsMicro), s.TextColor(ink),
 		).
@@ -25,7 +25,7 @@ func (a *app) changeVoiceButton(sid string) ui.Element {
 			ui.Icon(icoWave).Style(s.Width(13), s.Height(13), s.TextColor(ink2))
 			ui.Text(func() string {
 				if a.speakerGet(sid).VoiceID == "" {
-					return "选择已有声音"
+					return "选择声音"
 				}
 				return "更换声音"
 			}).Style(s.NoWrap(true))

@@ -64,13 +64,42 @@ type Conversion struct {
 	ModelFamily   string
 }
 
+// Transcription 是一段待识别的音频请求。音频是服务器进程同机可读的 WAV 路径。
+type Transcription struct {
+	AudioPath string
+}
+
+// Transcript 是自动识别结果：segments 是带时间的句子，
+// turns 是带说话人的时间段；MOSS 一类模型两者都会给出。
+type Transcript struct {
+	Text     string
+	Language string
+	Segments []TranscriptSegment
+	Turns    []TranscriptTurn
+}
+
+type TranscriptSegment struct {
+	Start float64
+	End   float64
+	Text  string
+}
+
+type TranscriptTurn struct {
+	Start     float64
+	End       float64
+	SpeakerID string
+	Text      string
+}
+
 type Service interface {
 	Probe(context.Context) ([]Device, string, error)
 	SetModel(path, family, id string)
 	SetConversionModel(path, family, id string)
+	SetTranscribeModel(path, family string)
 	Start(context.Context) error
 	Synthesize(context.Context, Synthesis) ([]byte, error)
 	Convert(context.Context, Conversion) ([]byte, error)
+	Transcribe(context.Context, Transcription) (Transcript, error)
 	Close()
 }
 
@@ -89,6 +118,8 @@ type Manager struct {
 	ttsID     string
 	vcPath    string
 	vcFamily  string
+	asrPath   string
+	asrFamily string
 	lastCfg   string
 
 	device   Device
@@ -128,6 +159,15 @@ func (m *Manager) SetConversionModel(path, family, id string) {
 	m.mu.Unlock()
 }
 
+// SetTranscribeModel 注册自动识别（asr）模型，用于从视频音轨转写台词与说话人。
+func (m *Manager) SetTranscribeModel(path, family string) {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	m.mu.Lock()
+	m.asrPath, m.asrFamily = path, family
+	m.mu.Unlock()
+}
+
 // Entry 描述 config 里一个模型注册项。
 type Entry struct {
 	ID     string `json:"id"`
@@ -147,10 +187,11 @@ type serverConfig struct {
 const (
 	ttsEntryID = "dubman-tts"
 	vcEntryID  = "dubman-vc"
+	asrEntryID = "dubman-asr"
 )
 
 // buildConfig 依据当前注册且文件确实存在的模型生成服务器配置。
-// 两个任务都没准备好时返回 nil。
+// 三个任务都没准备好时返回 nil。
 func (m *Manager) buildConfig() *serverConfig {
 	var entries []Entry
 	if m.ttsPath != "" && fileExists(m.ttsPath) {
@@ -163,6 +204,12 @@ func (m *Manager) buildConfig() *serverConfig {
 		entries = append(entries, Entry{
 			ID: vcEntryID, Family: m.vcFamily, Path: m.vcPath,
 			Task: "vc", Mode: "offline",
+		})
+	}
+	if m.asrPath != "" && fileExists(m.asrPath) {
+		entries = append(entries, Entry{
+			ID: asrEntryID, Family: m.asrFamily, Path: m.asrPath,
+			Task: "asr", Mode: "offline",
 		})
 	}
 	if len(entries) == 0 {
@@ -581,6 +628,102 @@ func (m *Manager) Convert(ctx context.Context, req Conversion) ([]byte, error) {
 		return nil, ErrInvalidAudio
 	}
 	return audio, nil
+}
+
+func (m *Manager) Transcribe(ctx context.Context, req Transcription) (Transcript, error) {
+	if err := m.Start(ctx); err != nil {
+		return Transcript{}, err
+	}
+	m.mu.Lock()
+	asrReady := m.asrPath != "" && fileExists(m.asrPath)
+	url := m.baseURL + "/v1/audio/transcriptions/details"
+	m.mu.Unlock()
+	if !asrReady {
+		return Transcript{}, ErrModelMissing
+	}
+	body := map[string]any{"model": asrEntryID, "audio": req.AudioPath}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return Transcript{}, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return Transcript{}, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := m.client.Do(httpReq)
+	if err != nil {
+		return Transcript{}, fmt.Errorf("%w: %v", ErrEngineFailed, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return Transcript{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return Transcript{}, fmt.Errorf("%w: HTTP %s: %s", ErrEngineFailed, resp.Status, strings.TrimSpace(string(data)))
+	}
+	result, err := parseTranscriptDetails(data)
+	if err != nil {
+		return Transcript{}, fmt.Errorf("%w: 识别结果无法解析: %v", ErrEngineFailed, err)
+	}
+	return result, nil
+}
+
+type transcriptDetails struct {
+	Text       string `json:"text"`
+	Language   string `json:"language"`
+	SampleRate int    `json:"sample_rate"`
+	Segments   []struct {
+		StartSample int64   `json:"start_sample"`
+		EndSample   int64   `json:"end_sample"`
+		Confidence  float64 `json:"confidence"`
+		Text        string  `json:"text"`
+	} `json:"segments"`
+	SpeakerTurns []struct {
+		StartSample int64   `json:"start_sample"`
+		EndSample   int64   `json:"end_sample"`
+		SpeakerID   string  `json:"speaker_id"`
+		Confidence  float64 `json:"confidence"`
+		Text        string  `json:"text"`
+	} `json:"speaker_turns"`
+}
+
+// parseTranscriptDetails 把 /v1/audio/transcriptions/details 的采样点偏移
+// 换算成秒。服务端只有给出数组时才返回 sample_rate，所以数组存在而采样率
+// 缺失时按 16 kHz 处理。
+func parseTranscriptDetails(data []byte) (Transcript, error) {
+	var raw transcriptDetails
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return Transcript{}, err
+	}
+	rate := float64(raw.SampleRate)
+	if rate <= 0 {
+		rate = 16000
+	}
+	toSeconds := func(sample int64) float64 {
+		if sample <= 0 {
+			return 0
+		}
+		return float64(sample) / rate
+	}
+	out := Transcript{Text: strings.TrimSpace(raw.Text), Language: raw.Language}
+	for _, seg := range raw.Segments {
+		out.Segments = append(out.Segments, TranscriptSegment{
+			Start: toSeconds(seg.StartSample),
+			End:   toSeconds(seg.EndSample),
+			Text:  strings.TrimSpace(seg.Text),
+		})
+	}
+	for _, turn := range raw.SpeakerTurns {
+		out.Turns = append(out.Turns, TranscriptTurn{
+			Start:     toSeconds(turn.StartSample),
+			End:       toSeconds(turn.EndSample),
+			SpeakerID: strings.TrimSpace(turn.SpeakerID),
+			Text:      strings.TrimSpace(turn.Text),
+		})
+	}
+	return out, nil
 }
 
 func decodeBase64WAV(value string) ([]byte, error) {

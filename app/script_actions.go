@@ -50,10 +50,14 @@ func nextLineID(lines []line) int {
 }
 
 // resetTake 把一句台词的生成结果清空：改动文字、时间或角色后，
-// 原来的配音已经不能代表这一句。
+// 原来的配音已经不能代表这一句。作废的音频文件一并删掉。
 func resetTake(ln *line) {
+	oldTake := ln.TakePath
 	ln.Status = takePending
-	ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeError = "", "", 0, ""
+	ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = "", "", 0, "", ""
+	if oldTake != "" {
+		_ = os.Remove(oldTake)
+	}
 }
 
 // insertLineAfter 在 id 这句之后插入一句同角色的空白台词，

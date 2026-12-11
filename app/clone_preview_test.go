@@ -17,7 +17,7 @@ import (
 func TestCloneWizardGeneratesARealPreviewFromReference(t *testing.T) {
 	dir := t.TempDir()
 	var wav bytes.Buffer
-	if err := audio.NewSound(16000, 1, make([]float32, 16000)).WriteWAV(&wav); err != nil {
+	if err := audio.NewSound(16000, 1, make([]float32, 16000*3)).WriteWAV(&wav); err != nil {
 		t.Fatal(err)
 	}
 	modelPath, refPath := filepath.Join(dir, "model.gguf"), filepath.Join(dir, "reference.wav")

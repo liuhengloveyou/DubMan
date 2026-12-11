@@ -30,6 +30,7 @@ func (a *app) view() {
 
 		a.cloneDialog()
 		a.modelDialog()
+		a.recognizeDialog()
 		a.voiceDetailDialog()
 		a.voiceDeleteDialog()
 		a.hydrateVoicePeaks()
@@ -105,7 +106,7 @@ func (a *app) rail() {
 				a.navItem(pageVoices, icoWave, "声音库")
 				a.navItem(pageTTS, icoText, "文本转语音")
 				a.navItem(pageDub, icoVoiceSwap, "视频改音色")
-				a.navItem(pageProjects, icoFilm, "配音项目")
+				a.navItem(pageProjects, icoFilm, "视频配音")
 
 				ui.Box().Style(s.Grow(1))
 				ui.Box().Style(s.Width(44), s.Height(1), s.Background(railEdge), s.NoShrink(true))
@@ -172,8 +173,8 @@ func (a *app) navItem(idx int, svg *ui.SVG, label string) {
 // pageHeader 是所有页面统一的页头：只有大标题 + 右侧操作，不放描述行。
 // 描述会让标题带变高一截，跟左上角红绿灯错位，也让整页看起来多了一层 header。
 // 页头同时是窗口拖动区（其中的按钮仍然可点）。
-func (a *app) pageHeader(maxWidth float32, title string, right func()) {
-	a.pageHeaderEl(maxWidth, func() {
+func (a *app) pageHeader(title string, right func()) {
+	a.pageHeaderEl(func() {
 		ui.Text(title).Style(h1)
 	}, right)
 }
@@ -181,8 +182,10 @@ func (a *app) pageHeader(maxWidth float32, title string, right func()) {
 // pageHeaderEl 的标题由调用方给，用于带标签（如 BETA）的页头。
 // 页头是独立的一条白带：白底 + 底部分隔线，把「标题区」和下面的「内容画布」分开，
 // 避免整页看上去是一整块灰。整条同时是窗口拖动区（里面的按钮仍然可点）。
+// 这条 Row 撑满白带宽度：标题贴左、右侧操作贴右，窗口再宽也靠边；
+// 不做 MaxWidth 居中（宽窗口下会把标题漂到中间、按钮推离右缘）。
 // 顶部不需要给标题栏留白：红绿灯只在左侧导航栏上方，内容区从窗口顶端就能用。
-func (a *app) pageHeaderEl(maxWidth float32, title func(), right func()) {
+func (a *app) pageHeaderEl(title func(), right func()) {
 	ui.Box().
 		Style(
 			s.Width(s.Fill), s.NoShrink(true),
@@ -193,10 +196,10 @@ func (a *app) pageHeaderEl(maxWidth float32, title func(), right func()) {
 		Children(func() {
 			ui.Row().
 				Style(
-					s.Width(s.Fill), s.MaxWidth(maxWidth),
+					s.Width(s.Fill),
 					s.Padding(13, 36, 12, 36),
 					s.Align(s.Center), s.Justify(s.SpaceBetween),
-					s.Gap(20), s.AlignSelf(s.Center),
+					s.Gap(20),
 				).
 				Children(func() {
 					ui.Row().Style(s.Gap(9), s.Align(s.Center), s.Grow(1)).Children(title)

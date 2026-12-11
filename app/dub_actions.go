@@ -62,13 +62,15 @@ func (a *app) syncDubModel() {
 func (a *app) currentDub() *model.Dub { return a.dub.Get() }
 
 // updateDub 修改当前任务并持久化；没有任务时不做任何事。
-// 注意发布副本：原地改结构体再 Set 同一个指针不会触发界面刷新。
+// 注意发布副本：原地改结构体再 Set 同一个指针不会触发界面刷新；
+// Segments 也要深拷贝——后台 goroutine 持有旧快照在读同一个数组。
 func (a *app) updateDub(fn func(*model.Dub)) {
 	dub := a.dub.Peek()
 	if dub == nil {
 		return
 	}
 	clone := *dub
+	clone.Segments = append([]model.DubSegment(nil), dub.Segments...)
 	fn(&clone)
 	clone.Updated = "刚刚"
 	a.dub.Set(&clone)
@@ -128,6 +130,9 @@ func (a *app) setupDub(path string) {
 		return
 	}
 	if old := a.dub.Peek(); old != nil && old.ID != "" {
+		// 旧任务可能有正在播放的段/整轨：先停掉所有播放器再删文件。
+		a.stopDubPlayer()
+		a.closeAudioPlayer()
 		_ = os.RemoveAll(filepath.Join(a.dubDir(), old.ID))
 	}
 	voiceID := a.dubVoiceID.Peek()
@@ -256,6 +261,9 @@ func (a *app) startDub() {
 	go func() {
 		// 1) 还没有段就先切段。
 		snapshot := *dub
+		// 深拷贝段列表：UI 线程的 updateDub 会写自己的副本，
+		// 这里只读快照，两边不能共享底层数组。
+		snapshot.Segments = append([]model.DubSegment(nil), dub.Segments...)
 		if len(dub.Segments) == 0 {
 			c.Post(func() {
 				a.dubStage.Set("splitting")
@@ -353,6 +361,9 @@ func (a *app) startDub() {
 				if firstErr == nil {
 					firstErr = fmt.Errorf("第 %d 段换声失败：%w", seg.ID, err)
 				}
+				// doneCount 只在 goroutine 里累加；进度随发布闭包带上快照值。
+				doneCount++
+				done := doneCount
 				c.Post(func() {
 					a.dubErrorIndex = segID
 					a.updateDub(func(d *model.Dub) {
@@ -363,12 +374,14 @@ func (a *app) startDub() {
 							}
 						}
 					})
-					doneCount++
+					a.dubProgress.Set(fmt.Sprintf("已换声 %d / %d 段", done, total))
+					a.dubRatio.Set(0.05 + 0.85*float64(done)/float64(total))
 				})
 				continue
 			}
 			doneCount++
 			convParts = append(convParts, media.TrackPart{Start: seg.Start, Path: convPath})
+			done := doneCount
 			c.Post(func() {
 				a.updateDub(func(d *model.Dub) {
 					for i := range d.Segments {
@@ -379,8 +392,8 @@ func (a *app) startDub() {
 						}
 					}
 				})
-				a.dubProgress.Set(fmt.Sprintf("已换声 %d / %d 段", doneCount, total))
-				a.dubRatio.Set(0.05 + 0.85*float64(doneCount)/float64(total))
+				a.dubProgress.Set(fmt.Sprintf("已换声 %d / %d 段", done, total))
+				a.dubRatio.Set(0.05 + 0.85*float64(done)/float64(total))
 			})
 		}
 		if firstErr != nil {
@@ -512,10 +525,16 @@ func (a *app) retryDubSegment(id int) {
 	for i := range dub.Segments {
 		if dub.Segments[i].ID == id {
 			a.removeSegmentFile(dub.Segments[i].TakePath)
-			dub.Segments[i].Status = takePending
-			dub.Segments[i].TakePath = ""
-			dub.Segments[i].TakeDuration = 0
-			dub.Segments[i].TakeError = ""
+			a.updateDub(func(d *model.Dub) {
+				for j := range d.Segments {
+					if d.Segments[j].ID == id {
+						d.Segments[j].Status = takePending
+						d.Segments[j].TakePath = ""
+						d.Segments[j].TakeDuration = 0
+						d.Segments[j].TakeError = ""
+					}
+				}
+			})
 			break
 		}
 	}

@@ -63,6 +63,10 @@ func TestVCModelDownloadIsNotSkippedByInstalledTTSModel(t *testing.T) {
 	tt := ui.NewTester(a.view, 1240, 2600) // 高窗口：让 Seed-VC 行完整可见
 	a.page.Set(2)                          // 设置页：模型列表常驻
 	tt.Frame()
+	if err := tt.Click("改音色"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("选择并下载"); err != nil {
 		t.Fatal(err)
 	}

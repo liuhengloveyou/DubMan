@@ -180,9 +180,18 @@ func drawRuler(p *ui.Painter, r ui.Rect, duration float64) {
 	} else if duration > 45 {
 		step = 10
 	}
-	for t := 0.0; t <= duration; t += step {
+	// 大刻度每 4 个一档，画得更高，小刻度矮一截，读起来有节奏。
+	for i := 0; ; i++ {
+		t := float64(i) * step
+		if t > duration {
+			break
+		}
 		x := r.X + r.W*float32(t/duration)
-		p.Line(x, r.Y+r.H-5, x, r.Y+r.H, 1, ruleStrong)
+		h := float32(4)
+		if i%4 == 0 {
+			h = 9
+		}
+		p.Line(x, r.Y+r.H-h, x, r.Y+r.H, 1, ruleStrong)
 	}
 }
 

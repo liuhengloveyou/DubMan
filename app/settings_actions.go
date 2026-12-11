@@ -4,16 +4,27 @@ import (
 	"DubMan/internal/download"
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// openModelDialog 打开模型选择弹窗，并把列表预选到指定用途的标签页。
+func (a *app) openModelDialog(tab string) {
+	a.modelListTab.Set(tab)
+	a.modelDialogOpen.Set(true)
+}
 
 func (a *app) selectModel(id string) {
 	if a.modelProgress.Peek() != "" {
 		return
 	}
-	if download.ModelTask(id) == "vc" {
+	switch download.ModelTask(id) {
+	case "vc":
 		a.selectDubModel(id)
+		return
+	case "asr":
+		a.selectASRModel(id)
 		return
 	}
 	a.modelID.Set(id)
@@ -48,6 +59,14 @@ func (a *app) modelIsAvailable(id string) bool {
 	for _, installed := range a.modelAvailableIDs.Get() {
 		if installed == id {
 			return true
+		}
+	}
+	// 内存列表是启动时扫的；文件后来才出现（手动挪入、迁移）也能被认出来。
+	if a.downloader != nil {
+		if path := a.downloader.Path(id); path != "" {
+			if st, err := os.Stat(path); err == nil && !st.IsDir() && st.Size() > 0 {
+				return true
+			}
 		}
 	}
 	return false
@@ -87,6 +106,7 @@ func (a *app) downloadModelFor(id string) {
 			a.downloadModelID.Set("")
 			if err != nil {
 				a.modelProgressRatio.Set(0)
+				a.recognizeAfterDownload = false
 				if ctx.Err() != nil {
 					ui.Current().Toast("已取消模型下载，未完成文件已保留")
 					return
@@ -97,7 +117,6 @@ func (a *app) downloadModelFor(id string) {
 				return
 			}
 			a.modelProgressRatio.Set(1)
-			a.modelPath.Set(path)
 			installed := append([]string(nil), a.modelAvailableIDs.Peek()...)
 			found := false
 			for _, modelID := range installed {
@@ -111,12 +130,29 @@ func (a *app) downloadModelFor(id string) {
 				a.modelAvailableIDs.Set(installed)
 			}
 			a.modelError.Set("")
-			if download.ModelTask(id) == "vc" {
+			switch download.ModelTask(id) {
+			case "vc":
 				a.syncDubModel()
-			} else {
-				a.modelAvailable.Set(true)
-				if family, ok := download.ModelFamily(id); ok {
-					a.engine.SetModel(path, family, "DubMan")
+			case "asr":
+				if a.asrModelID.Peek() == id {
+					a.asrModelPath.Set(path)
+					a.syncASRModel()
+				}
+				ui.Current().Toast("识别模型下载完成")
+				if a.recognizeAfterDownload {
+					a.recognizeAfterDownload = false
+					a.startRecognition()
+				}
+				return
+			default:
+				// 只有下载的就是当前选中的转语音模型时才更新引擎状态；
+				// 否则只标记可用（见上面 modelAvailableIDs），避免路径张冠李戴。
+				if id == a.modelID.Peek() {
+					a.modelPath.Set(path)
+					a.modelAvailable.Set(true)
+					if family, ok := download.ModelFamily(id); ok {
+						a.engine.SetModel(path, family, "DubMan")
+					}
 				}
 			}
 			ui.Current().Toast("模型下载完成")

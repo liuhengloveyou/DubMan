@@ -28,15 +28,17 @@ type Model struct {
 }
 
 var Models = []Model{
-	{ID: "cosyvoice3_q8_0", Name: "CosyVoice3 Q8_0", Description: "成熟中文合成对照，适合中文、粤语声音克隆", Memory: "4 GB", Family: "cosyvoice3", Repo: "audio-cpp/audio.cpp-gguf", File: "CosyVoice3-GGUF/cosyvoice3-q8_0.gguf", Bytes: 2257658336, Size: "2.26 GB", Task: "tts"},
-	{ID: "qwen3_tts_1_7b_base_q8_0", Name: "Qwen3-TTS 1.7B Base Q8_0", Description: "中文声音克隆基准，可不填写样本文本", Memory: "5 GB", Family: "qwen3_tts", Repo: "audio-cpp/audio.cpp-gguf", File: "Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", Bytes: 2695186240, Size: "2.70 GB", Task: "tts"},
-	{ID: "index_tts2_5_q8_0", Name: "IndexTTS2.5 Q8_0", Description: "中文音色还原与情绪表达", Memory: "8 GB", Family: "index_tts2", Repo: "audio-cpp/audio.cpp-gguf", File: "IndexTTS2.5-GGUF/index-tts2_5-q8_0.gguf", Bytes: 3502960096, Size: "3.50 GB", Task: "tts"},
-	{ID: "fish_audio_s2_pro_q8_0", Name: "Fish Audio S2 Pro Q8_0", Description: "自然度与表现力", Memory: "10 GB", Family: "fish_audio", Repo: "audio-cpp/audio.cpp-gguf", File: "Fish-Audio-S2-Pro-GGUF/fish-audio-s2-pro-q8_0.gguf", Bytes: 6317915552, Size: "6.32 GB", Task: "tts"},
-	{ID: "fireredtts3_base_q8_0", Name: "FireRedTTS3 Base Q8_0", Description: "中文及方言表现", Memory: "8 GB", Family: "fireredtts3", Repo: "audio-cpp/audio.cpp-gguf", File: "FireRedTTS3-Base-GGUF/fireredtts3-base-q8_0.gguf", Bytes: 4180336192, Size: "4.18 GB", Task: "tts"},
-	{ID: "voxcpm2_q8_0", Name: "VoxCPM2 Q8_0", Description: "多语言声音克隆", Memory: "6 GB", Family: "voxcpm2", Repo: "audio-cpp/audio.cpp-gguf", File: "VoxCPM2-GGUF/voxcpm2-q8_0.gguf", Bytes: 2955007488, Size: "2.96 GB", Task: "tts"},
-	{ID: "ming_3_0_tts_0_5b_q8_0", Name: "Ming 3.0 TTS 0.5B Q8_0", Description: "体积较小，适合配置有限的电脑", Memory: "3 GB", Family: "ming3_tts", Repo: "audio-cpp/Ming-3.0-TTS-0.5B-GGUF", File: "ming-3.0-tts-0.5b-q8_0.gguf", Bytes: 1742280896, Size: "1.74 GB", Task: "tts"},
-	{ID: "seed_vc_mlx_q8_0", Name: "Seed-VC Q8_0", Description: "视频改音色效果最好；保留台词与节奏，只换音色", Memory: "5 GB", Family: "seed_vc", Repo: "audio-cpp/audio.cpp-gguf", File: "SeedVC-MLX-GGUF/seed-vc-mlx-q8_0.gguf", Bytes: 3120809440, Size: "2.91 GB", Task: "vc"},
-	{ID: "meanvc2_120ms_40ms_q4_k", Name: "MeanVC2 Q4_K", Description: "轻量快速的改音色模型，适合显存有限的电脑", Memory: "2 GB", Family: "meanvc2", Repo: "audio-cpp/audio.cpp-gguf", File: "MeanVC2-GGUF/meanvc2-120ms-40ms-q4_k.gguf", Bytes: 342368032, Size: "0.32 GB", Task: "vc"},
+	{ID: "cosyvoice3_q8_0", Name: "CosyVoice3", Description: "成熟中文合成对照，适合中文、粤语声音克隆", Memory: "4 GB", Family: "cosyvoice3", Repo: "audio-cpp/audio.cpp-gguf", File: "CosyVoice3-GGUF/cosyvoice3-q8_0.gguf", Bytes: 2257658336, Size: "2.26 GB", Task: "tts"},
+	{ID: "qwen3_tts_1_7b_base_q8_0", Name: "Qwen3-TTS 1.7B Base", Description: "中文声音克隆基准，可不填写样本文本", Memory: "5 GB", Family: "qwen3_tts", Repo: "audio-cpp/audio.cpp-gguf", File: "Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", Bytes: 2695186240, Size: "2.70 GB", Task: "tts"},
+	{ID: "index_tts2_5_q8_0", Name: "IndexTTS2.5", Description: "中文音色还原与情绪表达", Memory: "8 GB", Family: "index_tts2", Repo: "audio-cpp/audio.cpp-gguf", File: "IndexTTS2.5-GGUF/index-tts2_5-q8_0.gguf", Bytes: 3502960096, Size: "3.50 GB", Task: "tts"},
+	{ID: "fish_audio_s2_pro_q8_0", Name: "Fish Audio S2 Pro", Description: "自然度与表现力", Memory: "10 GB", Family: "fish_audio", Repo: "audio-cpp/audio.cpp-gguf", File: "Fish-Audio-S2-Pro-GGUF/fish-audio-s2-pro-q8_0.gguf", Bytes: 6317915552, Size: "6.32 GB", Task: "tts"},
+	{ID: "fireredtts3_base_q8_0", Name: "FireRedTTS3 Base", Description: "中文及方言表现", Memory: "8 GB", Family: "fireredtts3", Repo: "audio-cpp/audio.cpp-gguf", File: "FireRedTTS3-Base-GGUF/fireredtts3-base-q8_0.gguf", Bytes: 4180336192, Size: "4.18 GB", Task: "tts"},
+	{ID: "voxcpm2_q8_0", Name: "VoxCPM2", Description: "多语言声音克隆", Memory: "6 GB", Family: "voxcpm2", Repo: "audio-cpp/audio.cpp-gguf", File: "VoxCPM2-GGUF/voxcpm2-q8_0.gguf", Bytes: 2955007488, Size: "2.96 GB", Task: "tts"},
+	{ID: "ming_3_0_tts_0_5b_q8_0", Name: "Ming 3.0 TTS 0.5B", Description: "体积较小，适合配置有限的电脑", Memory: "3 GB", Family: "ming3_tts", Repo: "audio-cpp/Ming-3.0-TTS-0.5B-GGUF", File: "ming-3.0-tts-0.5b-q8_0.gguf", Bytes: 1742280896, Size: "1.74 GB", Task: "tts"},
+	{ID: "seed_vc_mlx_q8_0", Name: "Seed-VC", Description: "视频改音色效果最好；保留台词与节奏，只换音色", Memory: "5 GB", Family: "seed_vc", Repo: "audio-cpp/audio.cpp-gguf", File: "SeedVC-MLX-GGUF/seed-vc-mlx-q8_0.gguf", Bytes: 3120809440, Size: "2.91 GB", Task: "vc"},
+	{ID: "meanvc2_120ms_40ms_q4_k", Name: "MeanVC2", Description: "轻量快速的改音色模型，适合显存有限的电脑", Memory: "2 GB", Family: "meanvc2", Repo: "audio-cpp/audio.cpp-gguf", File: "MeanVC2-GGUF/meanvc2-120ms-40ms-q4_k.gguf", Bytes: 342368032, Size: "0.32 GB", Task: "vc"},
+	// ASR 模型：一次完成台词转写、时间戳和说话人分离，用来给导入的视频自动填台词与角色。
+	{ID: "moss_transcribe_diarize_q8_0", Name: "MOSS-Transcribe-Diarize", Description: "自动识别台词、时间戳与说话人；支持中文等 50+ 语言", Memory: "3 GB", Family: "moss_transcribe_diarize", Repo: "audio-cpp/audio.cpp-gguf", File: "MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-q8_0.gguf", Bytes: 1132110560, Size: "1.13 GB", Task: "asr"},
 }
 
 // ModelTask 返回模型的用途；未知模型返回空。
@@ -58,6 +60,16 @@ func ModelsByTask(task string) []Model {
 		}
 	}
 	return out
+}
+
+// DefaultModelID 返回某类用途里的第一个模型 ID；没有时返回空。
+func DefaultModelID(task string) string {
+	for _, model := range Models {
+		if model.Task == task {
+			return model.ID
+		}
+	}
+	return ""
 }
 
 func ModelFamily(id string) (string, bool) {
@@ -228,8 +240,21 @@ func (d *Downloader) downloadFrom(ctx context.Context, model Model, source strin
 		return err
 	}
 	defer f.Close()
-	written, err := io.Copy(f, &progressReader{ctx: ctx, r: resp.Body, n: offset, initial: offset, total: total, callback: progress, started: time.Now()})
+	// 看门狗：30 秒没收到任何字节就取消这次请求（走断点续传重试），
+	// 避免服务器半路挂起时下载永远停在最后一个进度上。
+	dlCtx, dlCancel := context.WithCancel(ctx)
+	defer dlCancel()
+	watchdog := time.AfterFunc(30*time.Second, dlCancel)
+	defer watchdog.Stop()
+	written, err := io.Copy(f, &progressReader{
+		ctx: dlCtx, r: resp.Body, n: offset, initial: offset, total: total,
+		callback: progress, kick: func() { watchdog.Reset(30 * time.Second) },
+		started: time.Now(),
+	})
 	if err != nil {
+		if ctx.Err() == nil && dlCtx.Err() != nil {
+			return errors.New("连接中断：超过 30 秒没有收到数据")
+		}
 		return err
 	}
 	if offset+written != total {
@@ -264,6 +289,7 @@ type progressReader struct {
 	initial  int64
 	total    int64
 	callback func(Progress)
+	kick     func() // 每次读到数据时喂看门狗（下载卡死检测）
 	last     time.Time
 	started  time.Time
 }
@@ -274,6 +300,9 @@ func (r *progressReader) Read(p []byte) (int, error) {
 	}
 	n, err := r.r.Read(p)
 	r.n += int64(n)
+	if n > 0 && r.kick != nil {
+		r.kick() // 有数据进来，喂一下看门狗。
+	}
 	if r.callback != nil && (time.Since(r.last) > 250*time.Millisecond || err != nil) {
 		elapsed := time.Since(r.started).Seconds()
 		var speed int64

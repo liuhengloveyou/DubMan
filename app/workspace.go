@@ -44,6 +44,11 @@ func (a *app) workspace() {
 		}
 	})
 
+	// 选中音轨与视频保持同步：位置变化时校正漂移，暂停/换轨时跟随。
+	ui.Watch(func() float64 { return a.position() }, func(pos, _ float64) {
+		a.syncDubPlayback(pos)
+	})
+
 	ui.Column().Style(fill).Children(func() {
 		a.workspaceTop()
 		a.engineBanner()
@@ -51,6 +56,8 @@ func (a *app) workspace() {
 			a.stage()
 			a.scriptPanel()
 		})
+		// 剪辑式时间线固定在窗口最底部，横贯全宽。
+		a.timeline()
 	})
 
 	ui.Shortcut(0, ui.KeyEscape, func() {
@@ -67,7 +74,12 @@ func (a *app) workspace() {
 			a.moveLineSelection(1)
 		}
 	})
-	ui.Shortcut(0, ui.KeySpace, a.togglePlay)
+	ui.Shortcut(0, ui.KeySpace, func() {
+		// 台词文本域里按空格是在打字，不能顺便触发播放。
+		if !ui.Current().FocusTakesText() {
+			a.togglePlay()
+		}
+	})
 }
 
 // ---------- 顶栏与步骤 ----------
@@ -102,33 +114,29 @@ func (a *app) workspaceTop() {
 			ui.Box().Style(s.Grow(1))
 
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Show(func() bool { return a.generating.Get() }, func() {
-					ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
-						ui.Spinner().Style(s.Width(13), s.Height(13))
-						ui.Text("正在生成").Style(s.FontSize(fsMicro), s.TextColor(ink2))
-						ui.Button("取消").OnClick(a.cancelGeneration).
-							Style(s.Padding(5, 8), s.FontSize(fsMicro), s.TextColor(badCol))
+				// 导出视频：把勾选的配音音轨封装进成片；导出中显示进度和取消。
+				ui.Show(a.exportWorking.Get, func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(func() string {
+							return fmt.Sprintf("正在导出 %d%%", int(a.exportRatio.Get()*100))
+						}).Style(s.FontSize(fsMicro), s.FontWeight(s.Medium), s.TextColor(accentInk), s.NoShrink(true))
+						ui.ProgressBar(func() float64 { return a.exportRatio.Get() }).
+							Style(s.Width(120), s.Height(5), s.MinWidth(60))
+						ui.Button("取消").OnClick(func() { a.exportCancel() }).
+							Style(s.Padding(5, 8), s.FontSize(fsMicro), s.TextColor(badCol), s.NoShrink(true))
 					})
+				}, func() {
+					ui.PrimaryButton("").
+						Label("导出视频").
+						Disabled(a.exportDisabled).
+						Tooltip(a.exportTooltip).
+						OnClick(a.exportDubVideo).
+						Style(s.PaddingX(15), s.PaddingY(8), s.Radius(9), s.Gap(7), s.FontSize(fsBody), s.FontWeight(s.Semibold)).
+						Children(func() {
+							ui.Icon(icoExport).Style(s.Width(15), s.Height(15))
+							ui.Text("导出视频").Style(s.NoWrap(true))
+						})
 				})
-				ui.PrimaryButton("").
-					Label("记录导出位置").
-					Disabled(func() bool { return !a.currentGet().AllReady() || a.generating.Get() }).
-					Tooltip(func() string {
-						p := a.currentGet()
-						if p.AllReady() {
-							return "只记录选择的路径，不会混音或生成视频文件"
-						}
-						if len(p.Lines) == 0 {
-							return "先添加台词并生成配音"
-						}
-						return fmt.Sprintf("还有 %d 句没有生成", len(p.Lines)-p.ReadyLines())
-					}).
-					OnClick(a.exportVideo).
-					Style(s.PaddingX(15), s.PaddingY(8), s.Radius(9), s.Gap(7), s.FontSize(fsBody), s.FontWeight(s.Semibold)).
-					Children(func() {
-						ui.Icon(icoExport).Style(s.Width(15), s.Height(15))
-						ui.Text("记录导出位置").Style(s.NoWrap(true))
-					})
 			})
 		})
 }
@@ -164,7 +172,7 @@ func (a *app) stepBar() {
 			return 3
 		}
 	}
-	labels := []string{"添加台词", "选声音", "生成", "记录路径"}
+	labels := []string{"添加台词", "选声音", "生成", "导出"}
 
 	ui.Row().Style(s.Align(s.Center), s.Gap(0)).Children(func() {
 		for i, label := range labels {

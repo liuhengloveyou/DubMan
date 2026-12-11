@@ -78,6 +78,7 @@ func (s *Service) SplitTrack(src, dir string, segLen float64, onProgress func(do
 		}
 		if _, err := f.Write(make([]byte, 44)); err != nil {
 			_ = f.Close()
+			_ = os.Remove(outPath + ".partial")
 			return err
 		}
 		out, segFramesWritten, segDataBytes = f, 0, 0
@@ -421,9 +422,4 @@ func wavRate(path string) (int, error) {
 		return 0, errors.New("音频没有有效采样率")
 	}
 	return d.SampleRate(), nil
-}
-
-type trackData struct {
-	Start   float64
-	Samples []float32
 }

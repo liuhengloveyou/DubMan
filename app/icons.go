@@ -8,7 +8,9 @@ const svgOpen = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fil
 const svgEnd = `</svg>`
 
 var (
-	icoBrand     = mustSVG(svgOpen + `<path d="M4 7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3z"/><path d="M9 9.5v5l4.5-2.5z"/><path d="M4 7h16"/></svg>`)
+	// 品牌标记：与 resources/icon.png 的声波图形同构（32 格坐标按 24 格缩放，
+	// 实心五条圆角条），rail 品牌块与 Dock 图标保持一致。
+	icoBrand     = mustSVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="3.75" y="8.25" width="2.25" height="7.5" rx="1.125"/><rect x="7.5" y="5.25" width="2.25" height="13.5" rx="1.125"/><rect x="11.25" y="3" width="2.25" height="18" rx="1.125"/><rect x="15" y="6.75" width="2.25" height="10.5" rx="1.125"/><rect x="18.75" y="9" width="2.25" height="6" rx="1.125"/></svg>`)
 	icoFilm      = mustSVG(svgOpen + `<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 4v16M16.5 4v16M3 8.5h4.5M3 15.5h4.5M16.5 8.5H21M16.5 15.5H21"/></svg>`)
 	icoMic       = mustSVG(svgOpen + `<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>`)
 	icoWave      = mustSVG(svgOpen + `<path d="M3 12h1.5M7 8.5v7M10.5 5v14M14 9.5v5M17.5 7v10M21 11v2"/></svg>`)

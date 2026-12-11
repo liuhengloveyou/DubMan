@@ -99,6 +99,9 @@ func (f *FFmpeg) Mux(ctx context.Context, video, audio, out string, totalSeconds
 	tail := trackProgress(pr, totalSeconds, onProgress)
 	if err := cmd.Wait(); err != nil {
 		if ctx.Err() != nil {
+			// 先等读端 goroutine 走完（拿到 EOF）再关管道：
+			// 并发的 Close+Read 不安全，可能卡死或 panic。
+			_ = tail()
 			_ = pr.Close()
 			return ctx.Err()
 		}

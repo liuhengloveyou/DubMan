@@ -99,17 +99,21 @@ func (a *app) stopCloneRecording() {
 	}
 	source, text := a.recordPath, strings.TrimSpace(a.cloneRecordText.Peek())
 	a.recordPath = ""
+	c := ui.Current()
 	// 录音本身就是 WAV，直接作为样本使用，不转码；参考 WAV 按需再生成。
 	info := ""
 	if duration, err := a.media.Duration(source); err == nil {
 		info = model.FmtDuration(duration.Seconds())
 	}
 	info += " · 麦克风录音"
-	peaks, _ := a.media.PeaksSegment(source, cloneSamplePreviewSeconds)
+	peaks, perr := a.media.PeaksSegment(source, cloneSamplePreviewSeconds)
 	if peaks == nil {
 		peaks = []media.Peak{}
 	}
-	c := ui.Current()
+	if perr != nil {
+		// 录音自己生成的 WAV 一般不会坏；解不出来就在界面上提醒。
+		c.Post(func() { a.cloneUploadError.Set("录音波形解析失败：" + perr.Error()) })
+	}
 	c.Post(func() {
 		a.releaseSample()
 		a.cloneSample.Set("麦克风录音")
@@ -121,6 +125,7 @@ func (a *app) stopCloneRecording() {
 		a.recordError.Set("")
 		a.recordSeconds.Set(0)
 		a.recordLevel.Set(0)
+		a.autoTranscribeCloneSample()
 	})
 }
 

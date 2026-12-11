@@ -26,7 +26,7 @@ func (a *app) modelDialog() {
 
 		ui.Row().Style(s.Padding(12, 20), s.Gap(8), s.Align(s.Center),
 			s.BorderWidth(1, 0, 0, 0), s.BorderColor(line2)).Children(func() {
-			ui.Text("带「改音色」标签的是视频改音色模型；其余用于转语音。").
+			ui.Text("顶部标签按用途分组：转语音 / 改音色 / 自动识别，各自独立选择互不影响。").
 				Style(s.Grow(1), s.FontSize(fsMicro), s.TextColor(ink3))
 			ui.PrimaryButton("完成").
 				OnClick(func() { a.modelDialogOpen.Set(false) }).

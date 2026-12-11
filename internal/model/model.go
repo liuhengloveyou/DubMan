@@ -51,6 +51,7 @@ type Line struct {
 	TakePath     string
 	TakeDuration float64
 	TakeError    string
+	TakeSig      string // 生成这条音频时的输入签名（文本+声音+模型）；没变的句子可以复用
 }
 
 type Project struct {
@@ -64,6 +65,18 @@ type Project struct {
 	Lines      []Line
 	Exported   bool
 	ExportPath string
+	// AudioTracks 是每次生成后合成的配音音轨版本；原声不算在内。
+	// File 是与项目时长相同的混音 WAV 路径，可整条试听或删除。
+	AudioTracks []AudioTrack
+}
+
+// AudioTrack 是一条已合成的配音音轨：一次生成产生一条新版本。
+type AudioTrack struct {
+	ID        string
+	Name      string
+	File      string
+	Created   string
+	SpeakerID string // 这条音轨属于哪个说话人；旧的没有这个字段
 }
 
 func (p Project) Speaker(id string) (Speaker, bool) {

@@ -12,7 +12,7 @@ import (
 func (a *app) ttsPage() {
 	a.watchTTS()
 	ui.Column().Style(fill).Children(func() {
-		a.pageHeader(1252, "文本转语音", func() {
+		a.pageHeader("文本转语音", func() {
 			secondaryWithIcon("声音库", icoWave, func() { a.goPage(pageVoices) })
 		})
 
@@ -113,7 +113,7 @@ func (a *app) ttsVoicePanel() {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				ui.Button("选择模型").
 					Tooltip("选择并下载语音模型").
-					OnClick(func() { a.modelDialogOpen.Set(true) }).
+					OnClick(func() { a.openModelDialog("tts") }).
 					Style(s.Padding(8, 12), s.FontSize(fsMicro), s.FontWeight(s.Medium), s.Radius(9),
 						s.Background(card), s.BorderWidth(1), s.BorderColor(rule), s.TextColor(ink2))
 				ui.Box().Style(s.Grow(1))
@@ -140,7 +140,7 @@ func (a *app) ttsVoicePanel() {
 					ui.Show(func() bool {
 						return a.ttsBlockReason() == "需先选择并下载模型后才能生成"
 					}, func() {
-						ui.Button("选择模型").OnClick(func() { a.modelDialogOpen.Set(true) }).
+						ui.Button("选择模型").OnClick(func() { a.openModelDialog("tts") }).
 							Style(s.Padding(3, 6), s.FontSize(fsMicro), s.Background(accentSoft),
 								s.BorderWidth(0), s.TextColor(accentInk), s.Radius(7))
 					})

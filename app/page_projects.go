@@ -12,7 +12,7 @@ import (
 func (a *app) projectsPage() {
 	ui.Column().Style(fill).Children(func() {
 		// 顶栏
-		a.pageHeaderEl(1180, func() {
+		a.pageHeaderEl(func() {
 			ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
 				ui.Text("项目").Style(h1)
 				pill("BETA", accentInk, accentSoft)
@@ -31,44 +31,64 @@ func (a *app) projectsPage() {
 		})
 
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
-			ui.Column().
-				Style(
-					s.Padding(20, 36, 40, 36),
-					s.Gap(16),
-					s.Width(s.Fill), s.MaxWidth(1180), s.AlignSelf(s.Center),
-				).
-				Children(func() {
-					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-						ui.Text("最近项目").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink2))
-						ui.Box().Style(s.Grow(1))
-						ui.Text("按最近更新排序").Style(s.FontSize(fsMicro), s.TextColor(ink3))
-					})
-
-					ui.Box().
-						Style(s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(18)).
-						Children(func() {
-							a.importCard()
-							ui.For(
-								func() []project { return a.projects.Get() },
-								func(p project) string { return p.ID },
-								func(p project) { a.projectCard(p) },
-							)
+			ui.Show(func() bool { return len(a.projects.Get()) > 0 }, func() {
+				// 有项目：网格视图
+				ui.Column().
+					Style(
+						s.Padding(20, 36, 40, 36),
+						s.Gap(16),
+						s.Width(s.Fill), s.MaxWidth(1180), s.AlignSelf(s.Center),
+					).
+					Children(func() {
+						ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+							ui.Text("最近项目").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink2))
+							ui.Box().Style(s.Grow(1))
+							ui.Text("按最近更新排序").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 						})
 
-					ui.Show(func() bool { return len(a.projects.Get()) == 0 }, func() {
-						ui.Column().Style(cardStyle, s.Padding(24), s.Gap(8), s.Align(s.Center)).Children(func() {
-							ui.Icon(icoFilm).Style(s.Width(26), s.Height(26), s.TextColor(ink3))
-							ui.Text("还没有项目").Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink2))
-							ui.Text("点击上面的「导入视频」开始；不需要逐句控制的话，直接去「改音色」更快。").
-								Style(s.FontSize(fsCaption), s.TextColor(ink3), s.Align(s.Center))
-						})
-					})
+						ui.Box().
+							Style(s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(18)).
+							Children(func() {
+								a.importCard()
+								ui.For(
+									func() []project { return a.projects.Get() },
+									func(p project) string { return p.ID },
+									func(p project) { a.projectCard(p) },
+								)
+							})
 
-					ui.Box().Style(s.Height(8))
-					a.tipStrip()
-				})
+						ui.Box().Style(s.Height(8))
+						a.tipStrip()
+					})
+			}, func() {
+				// 没有项目：一屏居中的引导，替代「导入卡 + 空态卡 + 提示条」三块冗余。
+				a.projectsEmptyHero()
+			})
 		})
 	})
+}
+
+// projectsEmptyHero 是项目页的空态：一个居中的引导，直接给导入入口。
+func (a *app) projectsEmptyHero() {
+	ui.Column().
+		Style(s.Padding(72, 36), s.Gap(14), s.Width(s.Fill), s.Align(s.Center)).
+		Children(func() {
+			ui.Box().
+				Style(s.Width(64), s.Height(64), s.Radius(20), s.Background(accentSoft), s.Align(s.Center), s.Justify(s.Center)).
+				Children(func() {
+					ui.Icon(icoFilm).Style(s.Width(28), s.Height(28), s.TextColor(accent))
+				})
+			ui.Text("从一段视频开始配音").
+				Style(s.FontSize(21), s.FontWeight(s.Bold), s.TextColor(ink), s.TextAlign(s.Center))
+			ui.Text("导入 MP4 / MOV，点「自动识别」转写台词、时间与说话人；给每个角色选好声音，一键生成整条配音音轨。").
+				Style(s.FontSize(fsCaption), s.TextColor(ink3), s.TextAlign(s.Center), s.LineHeight(1.55), s.MaxWidth(460))
+			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.PaddingTop(6)).Children(func() {
+				primaryWithIcon("导入视频", icoUpload, a.importVideo).
+					Style(s.PaddingX(14), s.PaddingY(8))
+				secondaryWithIcon("去改音色", icoWave, func() { a.goPage(pageDub) }).
+					Style(s.PaddingX(14), s.PaddingY(8))
+			})
+		})
 }
 
 // importCard 是网格里的第一张卡：导入新视频。
@@ -99,7 +119,7 @@ func (a *app) importCard() {
 					ui.Icon(icoPlus).Style(s.Width(20), s.Height(20), s.TextColor(accent))
 				})
 			ui.Text("导入视频，开始配音").Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink))
-			ui.Text("MP4 / MOV · 手动添加台词").Style(s.FontSize(fsMicro), s.TextColor(ink3))
+			ui.Text("MP4 / MOV · 导入后可自动识别台词").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 		})
 }
 
@@ -142,7 +162,7 @@ func (a *app) projectCard(p project) {
 					statusText, fg, bg := "待配音", s.RGB(255, 255, 255), s.RGBA(255, 255, 255, 0.16)
 					switch {
 					case p.Exported:
-						statusText, fg, bg = "已记录路径", s.RGB(255, 255, 255), s.RGBA(0, 0, 0, 0.35)
+						statusText, fg, bg = "已导出", s.RGB(255, 255, 255), s.RGBA(0, 0, 0, 0.35)
 					case p.AllReady():
 						statusText, fg, bg = "待导出", s.RGB(255, 255, 255), s.RGBA(0, 0, 0, 0.35)
 					case p.Progress() > 0:

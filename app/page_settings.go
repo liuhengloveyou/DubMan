@@ -27,7 +27,7 @@ func (a *app) settingsPage() {
 	}
 
 	ui.Column().Style(fill).Children(func() {
-		a.pageHeader(820, "应用设置", func() {
+		a.pageHeader("应用设置", func() {
 			pill("本地处理", okCol, okSurface)
 		})
 
@@ -124,12 +124,18 @@ func (a *app) modelSettingsCard() {
 }
 
 // modelList 是设置页与模型弹窗共用的模型卡片列表。
-// compact 用于更窄的模型弹窗：隐藏「建议GPU内存」列，其余列按宽度自适应。
+// 顶部按用途分了标签页（转语音 / 改音色 / 自动识别），点标签切换；
+// compact 用于更窄的模型弹窗：隐藏「建议GPU内存」列。
 func (a *app) modelList(compact bool) {
 	sizeW, memW, actW := float32(70), float32(115), float32(132)
 	if compact {
 		sizeW, memW, actW = 60, 0, 108
 	}
+	ui.Row().Style(s.Gap(6), s.NoWrap(true), s.Padding(0, 10, 9, 10)).Children(func() {
+		a.modelTab("tts", "转语音", compact)
+		a.modelTab("vc", "改音色", compact)
+		a.modelTab("asr", "自动识别", compact)
+	})
 	ui.Row().Style(s.Gap(10), s.Align(s.Center), s.PaddingX(10), s.PaddingBottom(3)).Children(func() {
 		ui.Box().Style(s.Width(24), s.NoShrink(true))
 		ui.Text("模型与用途").Style(s.Grow(1), s.FontSize(fsMicro), s.TextColor(ink3))
@@ -146,13 +152,58 @@ func (a *app) modelList(compact bool) {
 		})
 	})
 	ui.Column().Style(s.Gap(7)).Children(func() {
-		for _, model := range download.Models {
-			a.modelChoice(model, sizeW, memW, actW)
-		}
+		// DynamicOn 按选中的用途过滤模型；弹窗在响应式 flush 里重建时
+		// 这里不做直接的信号读取，避免未追踪读取。
+		ui.DynamicOn(a.modelListTab.Get, func(tab string) {
+			for _, model := range download.Models {
+				if download.ModelTask(model.ID) != tab {
+					continue
+				}
+				a.modelChoice(model, sizeW, memW, actW)
+			}
+		})
 	})
 
 	ui.Text("下载中断后可续传；失败时可重试。").
 		Style(s.FontSize(fsMicro), s.TextColor(ink3))
+}
+
+// modelTab 是模型列表顶部的用途标签页。
+func (a *app) modelTab(id, name string, compact bool) {
+	active := func() bool { return a.modelListTab.Get() == id }
+	hover := ui.NewSignal(false)
+	ui.Row().
+		Role(ui.RoleButton).
+		Focusable().
+		Label(name).
+		OnHover(func(in bool) { hover.Set(in) }).
+		OnClick(func() { a.modelListTab.Set(id) }).
+		Style(
+			s.PaddingX(10), s.PaddingY(5), s.Radius(999), s.Gap(5),
+			s.Align(s.Center), s.Cursor(s.CursorPointer), s.NoShrink(true),
+			s.Dynamic(func() s.Attr {
+				switch {
+				case active():
+					return s.Of(s.Background(accent), s.BorderWidth(0))
+				case hover.Get():
+					return s.Of(s.Background(surfaceSubtle), s.BorderWidth(1), s.BorderColor(ruleStrong))
+				default:
+					return s.Of(s.Background(card), s.BorderWidth(1), s.BorderColor(rule))
+				}
+			}),
+		).
+		Children(func() {
+			ui.Text(name).
+				Style(
+					s.FontSize(fsMicro), s.NoWrap(true),
+					s.Dynamic(func() s.Attr {
+						if a.modelListTab.Get() == id {
+							return s.TextColor(s.RGB(255, 255, 255))
+						}
+						return s.TextColor(ink2)
+					}),
+				)
+		})
 }
 
 func (a *app) modelChoice(model download.Model, sizeW, memW, actW float32) {
@@ -161,8 +212,11 @@ func (a *app) modelChoice(model download.Model, sizeW, memW, actW float32) {
 		progressW = 115
 	}
 	selected := func() bool {
-		if download.ModelTask(model.ID) == "vc" {
+		switch download.ModelTask(model.ID) {
+		case "vc":
 			return a.dubModelID.Get() == model.ID
+		case "asr":
+			return a.asrModelID.Get() == model.ID
 		}
 		return a.modelID.Get() == model.ID
 	}
@@ -209,6 +263,9 @@ func (a *app) modelChoice(model download.Model, sizeW, memW, actW float32) {
 									ui.Text(model.Name).Style(s.FontSize(fsMicro), s.FontWeight(s.Semibold), s.TextColor(ink))
 									ui.Show(func() bool { return download.ModelTask(model.ID) == "vc" }, func() {
 										pill("改音色", accentInk, accentSoft)
+									})
+									ui.Show(func() bool { return download.ModelTask(model.ID) == "asr" }, func() {
+										pill("自动识别", infoInk, infoSurface)
 									})
 								})
 								ui.Text(model.Description).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
@@ -307,8 +364,8 @@ func (a *app) capabilityNote() {
 		Children(func() {
 			ui.Icon(icoInfo).Style(s.Width(15), s.Height(15), s.TextColor(info))
 			ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
-				ui.Text("转语音项目仍需手动整理台词").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(infoInk))
-				ui.Text("不会自动转写或识别说话人；转语音项目的导出操作只记录路径。需要直接换音色并导出成片，请用「改音色」页。").
+				ui.Text("导入视频后可自动识别台词与角色").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(infoInk))
+				ui.Text("在项目工作区点「自动识别台词」，本地模型会转写视频音轨并按说话人分段；识别结果仍可逐句修改，声音需要给每个角色单独选择。模型只下载一次。").
 					Style(s.FontSize(fsMicro), s.TextColor(info), s.LineHeight(1.45))
 			})
 		})

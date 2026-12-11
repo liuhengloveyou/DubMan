@@ -73,5 +73,3 @@ func (a *app) addLine() {
 	a.selectLine(id)
 	a.revealLine(id)
 }
-
-// ---------- 中间：视频、走带、时间轴 ----------

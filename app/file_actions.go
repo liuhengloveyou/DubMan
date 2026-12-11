@@ -1,56 +1,96 @@
 package app
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"DubMan/internal/model"
+	"DubMan/internal/platform"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) exportVideo() {
+// exportDubVideo 把当前勾选的配音音轨封装进视频：画面不重编码，音轨 AAC。
+// 保存路径默认用设置里的「导出位置」，导出完成后在系统里定位该文件。
+func (a *app) exportProjectVideo() {
+	if a.exportWorking.Peek() {
+		return
+	}
 	cur := a.currentPeek()
-	if !cur.AllReady() {
+	if cur.VideoPath == "" {
+		ui.Current().Toast("当前项目没有可导出的视频")
+		return
+	}
+	trackFile := a.selectedTrackFile()
+	if trackFile == "" {
+		ui.Current().Toast("先在时间线勾选一条配音音轨，再导出视频")
+		return
+	}
+	if a.muxer == nil {
+		ui.Current().Toast("封装工具未初始化")
 		return
 	}
 	c := ui.Current()
-	name := strings.TrimSuffix(cur.Video, filepath.Ext(cur.Video)) + "_配音.mp4"
-	defaultPath := filepath.Join(expandHome(a.exportDir.Peek()), name)
 	go func() {
+		name := strings.TrimSuffix(cur.Video, filepath.Ext(cur.Video)) + "_配音.mp4"
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Title:       "导出配音视频",
-			DefaultPath: defaultPath,
+			DefaultPath: filepath.Join(expandHome(a.exportDir.Peek()), name),
 			Filters:     []mygo.FileFilter{{Name: "视频", Extensions: []string{"mp4", "mov"}}},
 		})
 		if err != nil || path == "" {
 			return
 		}
+		ctx, cancel := context.WithCancel(context.Background())
 		c.Post(func() {
-			a.update(func(p *project) {
-				p.Exported = true
-				p.ExportPath = path
-			})
-			c.Toast("已记录导出路径（当前版本不会混音或生成成片）：" + filepath.Base(path))
+			a.exportDir.Set(filepath.Dir(path))
+			a.exportCancel = cancel
+			a.exportRatio.Set(0)
+			a.exportWorking.Set(true)
+		})
+		muxErr := a.muxer.Mux(ctx, cur.VideoPath, trackFile, path, cur.Duration, func(ratio float64) {
+			c.Post(func() { a.exportRatio.Set(ratio) })
+		})
+		cancel()
+		c.Post(func() {
+			a.exportWorking.Set(false)
+			a.exportCancel = nil
+			switch {
+			case ctx.Err() != nil:
+				_ = os.Remove(path + ".partial.mp4")
+				c.Toast("已取消导出")
+			case muxErr != nil:
+				c.Toast("导出失败：" + muxErr.Error())
+			default:
+				a.update(func(p *project) { p.Exported, p.ExportPath = true, path })
+				c.Toast("导出完成：" + filepath.Base(path))
+				revealFile(path)
+			}
 		})
 	}()
 }
 
+// revealFile 在系统的文件管理器里定位导出好的文件。
+func revealFile(path string) {
+	switch runtime.GOOS {
+	case "darwin":
+		_ = exec.Command("open", "-R", path).Start()
+	case "windows":
+		_ = exec.Command("explorer", "/select,", path).Start()
+	}
+}
+
 func defaultExportDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "配音侠导出"
-	}
-	directory := "Movies"
-	if runtime.GOOS == "windows" {
-		directory = "Videos"
-	}
-	return filepath.Join(home, directory, "配音侠导出")
+	// 绿色软件：导出默认放在程序数据目录下的「导出」，随整个目录一起带走。
+	return filepath.Join(platform.DataDir(), "导出")
 }
 
 func expandHome(path string) string {
@@ -93,15 +133,15 @@ func (a *app) importVideo() {
 }
 
 func (a *app) addImportedProject(path string) {
-	a.nextProject++
-	id := "p" + strings.TrimSpace(time.Now().Format("150405")) + string(rune('a'+a.nextProject))
+	// ID 用纳秒时间戳：跨重启也不会和已有项目撞车。
+	id := fmt.Sprintf("p%d", time.Now().UnixNano())
 	p := model.ImportedProject(path, id)
 	list := append([]project(nil), a.projects.Peek()...)
 	list = append([]project{p}, list...)
 	a.projects.Set(list)
 	a.persist()
 	a.openProject(id)
-	ui.Current().Toast("视频已导入。当前版本不自动识别台词，请手动添加说话人与台词。")
+	ui.Current().Toast("视频已导入。点右侧「自动识别」可自动填写台词与角色。")
 }
 
 // ---------- 视图 ----------

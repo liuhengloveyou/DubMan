@@ -33,6 +33,7 @@ func (a *app) startClone(speakerID string) {
 
 func (a *app) closeClone() {
 	a.cancelCloneRecording()
+	a.cancelCloneASR()
 	// An intentional close: the modal watch in cloneDialog lets this one
 	// through, while dismissals from outside the dialog are refused.
 	a.closingClone = true
@@ -52,6 +53,12 @@ func (a *app) closeClone() {
 	a.cloneResultPath.Set("")
 	a.cloneError.Set("")
 	a.cloneUploadError.Set("")
+	a.cloneASRError.Set("")
+	a.cloneASRRunning.Set(false)
+	a.cloneCheckRunning.Set(false)
+	a.cloneCheckMsg.Set("")
+	a.cloneCheckGot.Set("")
+	a.cloneCheckJob++
 	a.cloneOpen.Set(false)
 }
 
@@ -66,6 +73,12 @@ func (a *app) cloneDialog() {
 		}
 		if was && !open {
 			a.cloneOpen.Set(true)
+		}
+	})
+	// 用户改了样本台词，上一次校验结果就过期了：清掉旧提示，重新保存时再验。
+	ui.Watch(a.cloneSampleText.Get, func(v, _ string) {
+		if a.cloneCheckMsg.Peek() != "" {
+			a.cloneCheckMsg.Set("")
 		}
 	})
 	ui.Dialog(a.cloneOpen, func(panel ui.Element) {
@@ -129,20 +142,34 @@ func (a *app) cloneDialog() {
 				if a.cloneStep.Get() == 0 {
 					return "下一步"
 				}
+				if a.cloneCheckRunning.Get() {
+					return "正在校验…"
+				}
 				return "保存到声音库"
 			}).
 				Disabled(func() bool {
 					if a.cloneStep.Get() == 0 {
 						return a.samplePath.Get() == ""
 					}
-					return strings.TrimSpace(a.cloneName.Get()) == "" || a.samplePath.Get() == ""
+					if a.cloneCheckRunning.Get() {
+						return true
+					}
+					if strings.TrimSpace(a.cloneName.Get()) == "" || a.samplePath.Get() == "" {
+						return true
+					}
+					// 需要样本台词的模型：台词没填就不让保存，引导用户补齐。
+					if sampleTextRequiredForFamily(familyFor(a.modelID.Peek())) &&
+						strings.TrimSpace(a.cloneSampleText.Get()) == "" {
+						return true
+					}
+					return false
 				}).
 				OnClick(func() {
 					if a.cloneStep.Peek() < 1 {
 						a.cloneStep.Update(func(n int) int { return n + 1 })
 						return
 					}
-					a.saveClone()
+					a.verifyAndSave()
 				})
 		})
 	})
@@ -274,8 +301,14 @@ func (a *app) cloneSampleReady() {
 			ui.Text("移除").Style(s.FontSize(fsCaption), s.TextColor(ink3), s.Cursor(s.CursorPointer)).OnClick(a.removeCloneSample)
 		})
 		ui.Box().Style(s.Height(82), s.Width(s.Fill), s.Radius(10), s.Background(surfaceSubtle), s.Padding(8, 12)).
-			Draw(func(pt *ui.Painter, r ui.Rect) {
-				drawAudioPeaks(pt, r, a.samplePeaks.Peek(), accent, s.RGBA(25, 28, 35, 0.1))
+			Children(func() {
+				wave := ui.Box().
+					Style(s.Width(s.Fill), s.Height(s.Fill)).
+					Draw(func(pt *ui.Painter, r ui.Rect) {
+						drawAudioPeaks(pt, r, a.samplePeaks.Peek(), accent, s.RGBA(25, 28, 35, 0.1))
+					})
+				// 换样本时信号变了但 Draw 不会自动重跑：跟踪信号并手动重画。
+				ui.Effect(func() { a.samplePeaks.Get(); wave.Repaint() })
 			})
 		ui.Show(func() bool { return a.clonePreview.Get() }, func() {
 			ui.Text("正在播放原始参考样本。").Style(s.FontSize(fsMicro), s.TextColor(ink2))

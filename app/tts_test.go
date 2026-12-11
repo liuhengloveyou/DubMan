@@ -47,10 +47,10 @@ func TestModelDialogOpensFromTTSPage(t *testing.T) {
 		t.Errorf("model dialog has untracked signal reads: %v", untracked)
 	}
 	for _, want := range []string{
-		"语音模型", "CosyVoice3 Q8_0", "Qwen3-TTS 1.7B Base Q8_0", "IndexTTS2.5 Q8_0",
-		"Fish Audio S2 Pro Q8_0", "FireRedTTS3 Base Q8_0", "VoxCPM2 Q8_0", "Ming 3.0 TTS 0.5B Q8_0",
+		"语音模型", "CosyVoice3", "Qwen3-TTS 1.7B Base", "IndexTTS2.5",
+		"Fish Audio S2 Pro", "FireRedTTS3 Base", "VoxCPM2", "Ming 3.0 TTS 0.5B",
 		"模型与用途", "下载大小", "操作", "下载此模型", "选择并下载",
-		"带「改音色」标签的是视频改音色模型；其余用于转语音。",
+		"顶部标签按用途分组：转语音 / 改音色 / 自动识别，各自独立选择互不影响。",
 	} {
 		if !tt.HasText(want) {
 			t.Errorf("model dialog lacks %q: %q", want, tt.Texts())

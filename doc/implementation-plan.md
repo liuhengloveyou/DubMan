@@ -156,21 +156,19 @@ DubMan/
 │  ├─ download/                # 源选择、续传、校验、解压
 │  └─ platform/                # 二进制名、后端默认值、隐藏窗口、平台可用性
 ├─ app/                        # UI 包（避免与 mygo/ui 撞名）
-│  ├─ app.go                   # app 结构、依赖注入、路由、view 组合
-│  ├─ state_workspace.go       # 工作台信号
-│  ├─ state_library.go
-│  ├─ state_clone.go
-│  ├─ state_settings.go
-│  ├─ page_projects.go
-│  ├─ workspace_layout.go      # 原 1144 行拆成 5 个
-│  ├─ workspace_speakers.go
-│  ├─ workspace_player.go
-│  ├─ workspace_inspector.go
-│  ├─ workspace_actions.go
-│  ├─ page_voices.go
-│  ├─ page_settings.go
-│  ├─ clone_dialog.go
-│  ├─ widgets.go / theme.go / icons.go / copy.go
+│  ├─ app.go                   # app 结构、信号、依赖注入、路由、view 组合
+│  ├─ navigation.go / layout.go
+│  ├─ page_projects.go / page_tts.go / page_dub.go / page_voices.go / page_settings.go
+│  ├─ workspace.go             # 工作区外壳、顶栏、播放高亮、快捷键
+│  ├─ workspace_transport.go   # 舞台、走带、预览容器
+│  ├─ workspace_player.go      # 视频、时间轴、台词块
+│  ├─ workspace_script.go      # 角色标签 + 台词表
+│  ├─ workspace_actions.go     # 选声音、声音列表
+│  ├─ workspace_speakers.go    # 角色/台词查询与添加
+│  ├─ script_actions.go        # 插入/拆分/合并/删除/改角色
+│  ├─ tts_actions.go / dub_actions.go / clone_actions.go / settings_actions.go
+│  ├─ clone_dialog.go / clone_preview.go / clone_record.go / model_dialog.go
+│  ├─ widgets.go / theme.go / icons.go / file_actions.go
 │  └─ *_test.go
 └─ resources/
    ├─ icon.png
@@ -298,6 +296,65 @@ go tool mygo vet .
 
 ---
 
+## 12. 视频配音工作区界面重做（2026-12-11 实施）
+
+把打开项目后的工作区从「说话人 / 舞台 / 检查器」三栏改成「舞台 + 台词与角色」两栏，为后续把「视频改音色」与「视频配音」合并成「视频配音」打底。本轮**只改界面与交互，数据模型、存储和后端都不变**。
+
+### 12.1 结构
+
+- `app/workspace.go`：工作区外壳、顶栏、舞台与右侧面板布局、播放位置 → `nowLine` 高亮、`Esc` / `Space` / `↑` / `↓` 快捷键。
+- `app/workspace_script.go`：角色标签、全部/单角色头部、角色改名、声音选择/试听/克隆、台词行内编辑、状态 pill、角色 chip、时间弹层、句子级按钮、滚动定位。
+- `app/script_actions.go`：模型/界面动作分离的台词编辑（插入、按播放头拆分、与上一句合并、删除并清理 take、改角色、时间校验）。纯函数有单元测试。
+- 删除不可达的 `workspace_inspector.go`，以及 `speakerPanel` / `speakerCard` / `lineInspector` / `voiceCardFor`。
+
+### 12.2 关键取舍
+
+- 声音属于角色，不属于全局面板；右侧面板在选中角色时直接提供选声音入口。
+- 台词表用 `ui.For` 按稳定 ID 渲染，不用虚拟列表；行内文本用局部信号 + `ui.Watch` 写回，保证输入焦点不丢。
+- 拆分复用原句 ID，因此补一个「模型 → 行内信号」的 watcher，避免拆分后前半句显示旧文字。
+- 合并生成新 ID，让新行重新初始化；原两句的 take 文件删除。
+- 修改文字、时间或角色都会把该句重置为待生成，避免旧配音与新内容不一致。
+
+### 12.3 暂缓
+
+- 视频改音色片段（VC clip）与手动说话人时间范围。
+- 翻译列、逐句覆盖声音、SRT 导入。
+- 时间轴拖拽编辑、撤销/重做。
+- 真实混音导出（当前「记录导出位置」仍只记录路径）。
+
+---
+
+## 13. 自动识别台词与说话人（2026-12-11 实施）
+
+导入视频后，用户点一次「自动识别台词」，本地模型完成转写、时间戳和说话人分离，结果直接填入工作区。模型缺失时在同一个弹窗里下载并自动继续，不需要先去设置页。
+
+### 13.1 结构
+
+- `internal/download`：新增 `moss_transcribe_diarize_q8_0`（family `moss_transcribe_diarize`，task `asr`，约 1.13 GB）；新增 `DefaultModelID`，设置页按 task 显示「自动识别」标签。
+- `internal/engine`：`Service` 增加 `SetTranscribeModel` / `Transcribe`；`buildConfig` 注册 `dubman-asr` 条目；`POST /v1/audio/transcriptions/details` 返回 `segments` 与 `speaker_turns`，采样点偏移按 `sample_rate` 换算为秒。
+- `internal/media/extract.go`：`ExtractAudio` 把视频音轨解码成单声道 16 kHz WAV，源采样率不同则线性插值重采样；识别请求只传服务器本地路径。
+- `internal/transcribe`：纯函数 `Build` 优先使用带文字的 `speaker_turns`；只有时间段时按重叠把 segment 分给最可能说话人；相邻同角色、间隔 <0.35s 的短句合并；越界时间按视频时长裁剪。带单元测试。
+- `app/recognize_actions.go`：模型注册、入口、确认/下载后继续、音轨提取、引擎调用、取消与 job 去重、结果写回项目。
+- `app/recognize_dialog.go`：确认、缺模型引导、下载进度、识别进度、替换警告与错误重试。
+- `app/workspace_script.go`：面板头部与空态加入「自动识别台词」；识别中显示阶段条与「查看进度」。
+- `app/page_settings.go`：模型列表显示 ASR 模型；设置页能力说明同步更新。转语音 / 改音色页共用的紧凑模型弹窗不列识别模型，识别模型的下载在识别流程里完成。
+- 生成语音（逐句生成、朗读、改音色）进行中时，识别入口在弹窗里提示等当前任务结束，避免识别加载模型把正在用的模型换出显存。
+
+### 13.2 关键取舍
+
+- 不引入 sherpa-onnx 等第二套二进制/模型栈：audio.cpp 已支持 MOSS-Transcribe-Diarize 单 GGUF，同时给出转写与说话人。
+- 识别结果会替换现有台词；已有角色按顺序保留，之前选好的声音不丢。重新识别因此不会清空声音库绑定。
+- 关闭弹窗或按 Esc 会取消正在进行的识别，避免后台突然替换台词；模型下载继续，未完成文件可续传。
+- 本地引擎当前 `LazyLoad: true, MaxLoadedModels: 1`，识别期间 TTS/VC 会被换出；长视频内存随音频增长，后续可加分段识别。
+
+### 13.3 暂缓
+
+- 长音频分段与进度百分比（当前只显示阶段）。
+- 识别结果的人工说话人合并/拆分、词级时间戳。
+- 独立的识别模型管理页（当前复用设置页模型列表与弹窗内下载）。
+
+---
+
 ## 10. 风险
 
 - **CosyVoice3 无样本文本时的克隆相似度未实测**。这是模型能力问题：届时让用户改用 Qwen3-TTS 或补填样本文本，**不自动换模型**。
@@ -305,3 +362,35 @@ go tool mygo vet .
 - CUDA 包与驱动版本强相关（12.8 / 13.3），默认不选，只作为「我已装 CUDA」的高级选项。
 - 引擎二进制未签名（`spctl` rejected）。本地可跑；分发时需随包签名/公证。
 - 首次下载 55 MB（引擎）+ 2.26 GB（模型）较长：必须可取消、可续传、有明确进度。
+
+---
+
+## 14. 绿色软件：数据随程序目录（2026-12-11）
+
+用户决定把配音侠做成绿色软件：所有依赖和生成的文件都保存在程序安装目录下。
+
+- `internal/platform.DataDir()`：数据根 = `<可执行文件目录>/data`；**开发环境从可执行目录和工作目录往上找 `mygo.json` / `go.mod` 定位到项目根**，用 `<项目根>/data`——`mygo dev` 的可执行文件在 `.mygo/dev/…/MacOS/` 包里也不丢数据；`DubMan_DATA_DIR` 可显式覆盖。
+- `MigrateLegacyData`：启动时把旧位置的数据搬到新分类目录——`mygo dev` 误放进可执行包的 `data`、系统用户目录（Application Support / AppData）下的模型与子目录；散在旧根下的 gguf 归入 `models`，已存在的目标不覆盖。
+- **分类子目录**（不是全堆在 data 根下）：`data/db`（SQLite 及 WAL）、`data/models`（模型 gguf）、`data/engine`（引擎工作文件：engine.json、logs、voices——声音样本 ref.wav 也在这里，与引擎 `--voice-dir` 保持一致）、`data/takes`（逐句配音）、`data/tts`、`data/dubs`（改音色任务）、`data/tracks`（生成的音轨版本）、`data/runtime`（临时录音）、`data/导出`（默认导出目录）。
+- `main.go`：数据根传给 `app.New`，mygo 自己的 `userData` 指到 `data/app`（语言、恢复文档），`logs` / `cache` 单独成目录，都不落到系统用户目录。
+- 覆盖范围（全部从 `app.userData` 派生，自动随根切换）：SQLite 数据库、模型缓存、声音样本、逐句配音 take、TTS 结果、改音色中间文件、合成的音轨 WAV；音轨版本目录由 `dubs/<项目>` 改名 `tracks/<项目>`，避免与改音色任务的 `dubs` 混淆。
+- 导出目录默认值改为 `<数据根>/导出`（此前默认 ~/Movies/配音侠导出）；用户手动改过的导出目录设置仍生效。
+- 临时文件也不出数据目录：ASR 提取音轨的临时目录走 `data/runtime`（`app.tempDir`），克隆预览录音同样在 `runtime`。
+- 测试：`app/data_layout_test.go` 断言数据根下只有分类目录、没有散落文件；`internal/platform/portable_test.go` 覆盖安装目录、开发目录回退、环境变量覆盖与 dev 判定。
+- 迁移提示：旧安装的系统目录数据不会自动迁移，需要手动拷贝到 `data/`（或重新下载模型）。
+- 测试：`internal/platform/portable_test.go` 覆盖安装目录、开发目录回退、环境变量覆盖与 dev 判定。
+
+---
+
+## 15. 克隆样本文本与生成质量守卫（2026-12-11）
+
+用户实测：克隆出的声音与文案对不上、只有不到 1 秒的响声。排查数据库发现声音的 `sample_text` 为空——CosyVoice 的克隆必须用样本文本对齐参考音频，缺文本引擎就会输出碎片。
+
+- **模型显示名去掉量化后缀**：`CosyVoice3 Q8_0` → `CosyVoice3`、`MeanVC2 Q4_K` → `MeanVC2` 等（模型 ID 与文件不变）。
+- **克隆流程内提示**：所选模型需要样本台词时（当前 CosyVoice3），克隆向导第二步的字段标为「必填」、边框黄色、顶部给引导文案；**保存按钮禁用直到填好**，不再等生成出来不对才发现。
+- **自动识别样本台词**：选好样本（上传/录音完成）后台自动用「自动识别」模型转写，填进样本台词框，用户可改；台词为空时可手动点「自动识别文案」。识别模型缺失时给「去下载」入口。识别用 `ExtractAudio` 转 16 kHz 后走引擎 `Transcribe`。
+- **生成质量守卫**：文案足够长（≥8 字）而合成结果不足 1 秒、或试听文本 ≥20 字而结果不足 1.5 秒时，按失败处理，错误信息给出可操作建议（检查样本太短/太吵、补样本文本）。引擎偶尔返回的坏结果不再静默成功。
+
+### 修复：模型目录双层嵌套（本轮）
+
+UI 提示「未下载」但文件其实在——根因：`download.New(root)` 内部会自己拼 `models/` 子目录，而调用方（`app.New`）又传了 `<数据根>/models`，结果模型落到了 `data/models/models/`，UI 只扫描 `data/models/`。修正为传数据根 `download.New(userData)`（`data/models/` 单层）；`MigrateLegacyData` 增加兜底扁平化（发现 `models/models` 自动上移）；磁盘上的文件已手工归位。

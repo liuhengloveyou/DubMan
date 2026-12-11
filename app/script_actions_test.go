@@ -150,3 +150,65 @@ func TestRemoveLine(t *testing.T) {
 		t.Fatal("removed a line that does not exist")
 	}
 }
+
+func TestScriptLineIDsFiltersAndSorts(t *testing.T) {
+	a := newApp()
+	a.projects.Set([]project{{
+		ID: "p", Duration: 10,
+		Lines: []line{
+			{ID: 3, SpeakerID: "s1", Start: 4, End: 6},
+			{ID: 1, SpeakerID: "s2", Start: 0, End: 2},
+			{ID: 2, SpeakerID: "s1", Start: 2, End: 3},
+		},
+	}})
+	a.openID.Set("p")
+
+	got := a.scriptLineIDs("s1")
+	if len(got) != 2 || got[0] != 2 || got[1] != 3 {
+		t.Fatalf("s1 lines = %v, want [2 3]", got)
+	}
+	got = a.scriptLineIDs("all")
+	if len(got) != 3 || got[0] != 1 || got[1] != 2 || got[2] != 3 {
+		t.Fatalf("all lines = %v, want [1 2 3] by start time", got)
+	}
+}
+
+func TestMoveLineSelectionFollowsRoleTab(t *testing.T) {
+	a := newApp()
+	defer a.Close()
+	a.projects.Set([]project{{
+		ID: "p", Duration: 10,
+		Speakers: []speaker{{ID: "s1", Name: "旁白"}, {ID: "s2", Name: "主角"}},
+		Lines: []line{
+			{ID: 1, SpeakerID: "s1", Start: 0, End: 2},
+			{ID: 2, SpeakerID: "s2", Start: 2, End: 4},
+			{ID: 3, SpeakerID: "s1", Start: 4, End: 6},
+		},
+	}})
+	a.openID.Set("p")
+	a.scriptRole.Set("s1")
+
+	a.moveLineSelection(1)
+	if a.selLine.Peek() != 1 {
+		t.Fatalf("first down selected %d, want 1", a.selLine.Peek())
+	}
+	a.moveLineSelection(1)
+	if a.selLine.Peek() != 3 {
+		t.Fatalf("second down selected %d, want 3", a.selLine.Peek())
+	}
+	a.moveLineSelection(1)
+	if a.selLine.Peek() != 3 {
+		t.Fatalf("down past the end selected %d, want 3", a.selLine.Peek())
+	}
+	a.moveLineSelection(-1)
+	if a.selLine.Peek() != 1 {
+		t.Fatalf("up selected %d, want 1", a.selLine.Peek())
+	}
+
+	a.scriptRole.Set("all")
+	a.moveLineSelection(1)
+	if a.selLine.Peek() != 2 || a.selSpeaker.Peek() != "s2" || a.playhead.Peek() != 2 {
+		t.Fatalf("all tab down = line %d speaker %q playhead %v, want line 2 / s2 / 2",
+			a.selLine.Peek(), a.selSpeaker.Peek(), a.playhead.Peek())
+	}
+}

@@ -126,6 +126,70 @@ func TestConvertWithoutVCModelFails(t *testing.T) {
 	}
 }
 
+func TestBuildConfigRegistersTranscribeModel(t *testing.T) {
+	dir := t.TempDir()
+	asr := filepath.Join(dir, "asr.gguf")
+	if err := os.WriteFile(asr, []byte("GGUF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(dir, "")
+	m.SetTranscribeModel(asr, "moss_transcribe_diarize")
+	cfg := m.buildConfig()
+	if cfg == nil || len(cfg.Models) != 1 {
+		t.Fatalf("config = %+v, want 1 asr entry", cfg)
+	}
+	if got := cfg.Models[0]; got.ID != asrEntryID || got.Task != "asr" || got.Family != "moss_transcribe_diarize" {
+		t.Fatalf("entry = %+v", got)
+	}
+}
+
+func TestParseTranscriptDetails(t *testing.T) {
+	data := []byte(`{
+		"text": "你好。再见。",
+		"language": "zh",
+		"sample_rate": 16000,
+		"segments": [
+			{"start_sample": 0, "end_sample": 16000, "confidence": 0.9, "text": "你好。"},
+			{"start_sample": 16000, "end_sample": 32000, "confidence": 0.8, "text": "再见。"}
+		],
+		"speaker_turns": [
+			{"start_sample": 0, "end_sample": 16000, "speaker_id": "speaker_0", "confidence": 1, "text": "你好。"},
+			{"start_sample": 16000, "end_sample": 32000, "speaker_id": "speaker_1", "confidence": 1, "text": "再见。"}
+		]
+	}`)
+	got, err := parseTranscriptDetails(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Text != "你好。再见。" || got.Language != "zh" {
+		t.Fatalf("text/language = %q/%q", got.Text, got.Language)
+	}
+	if len(got.Segments) != 2 || got.Segments[1].Start != 1 || got.Segments[1].End != 2 {
+		t.Fatalf("segments = %#v", got.Segments)
+	}
+	if len(got.Turns) != 2 || got.Turns[1].SpeakerID != "speaker_1" || got.Turns[1].Text != "再见。" {
+		t.Fatalf("turns = %#v", got.Turns)
+	}
+}
+
+func TestParseTranscriptDetailsDefaultsSampleRate(t *testing.T) {
+	got, err := parseTranscriptDetails([]byte(`{"segments":[{"start_sample":0,"end_sample":16000,"confidence":1,"text":"a"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Segments) != 1 || got.Segments[0].End != 1 {
+		t.Fatalf("segments = %#v, want 16 kHz default", got.Segments)
+	}
+}
+
+func TestTranscribeWithoutASRModelFails(t *testing.T) {
+	m := New(t.TempDir(), "")
+	_, err := m.Transcribe(context.Background(), Transcription{AudioPath: "a.wav"})
+	if !errors.Is(err, ErrModelMissing) {
+		t.Fatalf("err = %v, want ErrModelMissing", err)
+	}
+}
+
 func TestDecodeBase64WAV(t *testing.T) {
 	raw := []byte("RIFFxxxxWAVE")
 	encoded := base64.StdEncoding.EncodeToString(raw)

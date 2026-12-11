@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"testing"
 
+	"DubMan/internal/download"
 	"DubMan/internal/engine"
 	"DubMan/internal/media"
 	"DubMan/internal/model"
@@ -55,7 +56,7 @@ func TestEmptyProjectsPage(t *testing.T) {
 	a, tt := mount(t)
 	a.page.Set(pageProjects)
 	tt.Frame()
-	for _, want := range []string{"项目", "最近项目", "导入视频", "0 个项目"} {
+	for _, want := range []string{"项目", "导入视频", "0 个项目", "从一段视频开始配音"} {
 		if !tt.HasText(want) {
 			t.Errorf("empty projects page lacks %q: %q", want, tt.Texts())
 		}
@@ -88,7 +89,7 @@ func TestProjectsAndWorkspaceRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("修改时间") || !tt.HasText("台词内容") || !tt.HasText("生成这一句") {
+	if !tt.HasText("台词内容") || !tt.HasText("结束时间") {
 		t.Fatalf("script row lacks inline editing controls: %q", tt.Texts())
 	}
 	if untracked := tt.Untracked(); len(untracked) > 0 {
@@ -124,7 +125,8 @@ func TestManualLineCreation(t *testing.T) {
 	}
 	tt.Frame()
 	before := len(a.currentPeek().Lines)
-	if err := tt.Click("添加台词"); err != nil {
+	// 每行句尾的「+」在后面插入一句台词。
+	if err := tt.Click("在后面插入一句"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -236,6 +238,14 @@ func TestCloneWizardTwoStepsSavesVoice(t *testing.T) {
 		t.Fatalf("empty name lacks an inline hint: %q", tt.Texts())
 	}
 	a.cloneName.Set("测试声音")
+	// 默认模型 CosyVoice 需要样本台词；没有它保存会被引导而不是静默成功。
+	if info, ok := tt.AccessNamed("保存到声音库"); !ok || !info.Disabled {
+		t.Fatal("saving should stay disabled until the required sample text is filled")
+	}
+	if !tt.HasText("这个模型需要样本台词") {
+		t.Fatalf("required sample text lacks an inline notice: %q", tt.Texts())
+	}
+	a.cloneSampleText.Set("大家好，欢迎来到我的频道。")
 	tt.Frame()
 	if err := tt.Click("保存到声音库"); err != nil {
 		t.Fatal(err)
@@ -288,6 +298,11 @@ func TestCloneWizardAssignsToSpeaker(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	// 克隆新声音的入口在换声音弹层里。
+	if err := tt.Click("选择声音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("克隆新声音"); err != nil {
 		t.Fatal(err)
 	}
@@ -304,6 +319,7 @@ func TestCloneWizardAssignsToSpeaker(t *testing.T) {
 	}
 	a.cloneName.Set("旁白声音")
 	a.cloneLang.Set("粤语")
+	a.cloneSampleText.Set("大家好，欢迎来到我的频道。")
 	tt.Frame()
 	if err := tt.Click("保存到声音库"); err != nil {
 		t.Fatal(err)
@@ -390,6 +406,8 @@ func TestVoiceDetailGeneratesClonePreview(t *testing.T) {
 	a.engine = fake
 	a.modelPath.Set(modelPath)
 	a.modelAvailable.Set(true)
+	a.downloader = download.New(dir)
+	a.modelAvailableIDs.Set([]string{"cosyvoice3_q8_0"})
 	a.voices.Set([]voice{{ID: "v1", Name: "测试声音", Desc: "我的克隆 · 中文", Lang: "中文", SamplePath: refPath, SampleText: "参考一句话"}})
 	tt := ui.NewTester(a.view, 1240, 800)
 	tt.Frame()
@@ -417,7 +435,8 @@ func TestVoiceDetailGeneratesClonePreview(t *testing.T) {
 		runtime.Gosched()
 	}
 	if !received {
-		t.Fatal("voice preview did not invoke the engine")
+		t.Fatalf("voice preview did not invoke the engine; previewID=%q err=%q model=%q",
+			a.voicePreviewID.Peek(), a.voicePreviewErr.Peek(), a.modelName(a.modelID.Peek()))
 	}
 	if request.ReferencePath != refPath || request.ReferenceText != "参考一句话" || request.Language != "zh" || request.Text == "" {
 		t.Fatalf("unexpected voice preview request: %#v", request)
@@ -514,7 +533,7 @@ func TestSettingsModelChoicesAlignWithHeader(t *testing.T) {
 		}
 		return r
 	}
-	name, size, memory := rect("CosyVoice3 Q8_0"), rect("2.26 GB"), rect("4 GB")
+	name, size, memory := rect("CosyVoice3"), rect("2.26 GB"), rect("4 GB")
 	action := rect("下载此模型")
 	headName, headSize, headMemory, headAction := rect("模型与用途"), rect("下载大小"), rect("建议GPU内存"), rect("操作")
 	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
@@ -569,10 +588,11 @@ func TestPersistentStateRoundTrip(t *testing.T) {
 }
 
 type fakeEngine struct {
-	wav      []byte
-	err      error
-	requests chan engine.Synthesis
-	converts chan engine.Conversion
+	wav        []byte
+	err        error
+	requests   chan engine.Synthesis
+	converts   chan engine.Conversion
+	transcript engine.Transcript
 }
 
 func (f *fakeEngine) Probe(context.Context) ([]engine.Device, string, error) {
@@ -580,6 +600,7 @@ func (f *fakeEngine) Probe(context.Context) ([]engine.Device, string, error) {
 }
 func (*fakeEngine) SetModel(string, string, string)           {}
 func (*fakeEngine) SetConversionModel(string, string, string) {}
+func (*fakeEngine) SetTranscribeModel(string, string)         {}
 func (*fakeEngine) Start(context.Context) error               { return nil }
 func (f *fakeEngine) Synthesize(_ context.Context, req engine.Synthesis) ([]byte, error) {
 	f.requests <- req
@@ -590,6 +611,9 @@ func (f *fakeEngine) Convert(_ context.Context, req engine.Conversion) ([]byte, 
 		f.converts <- req
 	}
 	return f.wav, f.err
+}
+func (f *fakeEngine) Transcribe(context.Context, engine.Transcription) (engine.Transcript, error) {
+	return f.transcript, f.err
 }
 func (*fakeEngine) Close() {}
 
@@ -636,7 +660,12 @@ func TestGenerationUsesEngineAndPersistsRealWAV(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("生成这一句"); err != nil {
+	// 生成按角色批量进行：切到角色标签，点角色头部的生成按钮。
+	if err := tt.Click("测试说话人"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("生成 1 句台词"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -726,7 +755,12 @@ func TestGenerationFailureIsVisibleAndRetryable(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("生成这一句"); err != nil {
+	// 生成按角色批量进行：切到角色标签，点角色头部的生成按钮。
+	if err := tt.Click("测试说话人"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("生成 1 句台词"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -750,7 +784,7 @@ func TestGenerationFailureIsVisibleAndRetryable(t *testing.T) {
 		tt.Frame()
 		got, _ := a.currentPeek().LineByID(1)
 		if got.Status == takeFailed {
-			if got.TakeError == "" || !tt.HasText("重试生成") || !tt.HasText("inference failed") {
+			if got.TakeError == "" || !tt.HasText("重试生成") || !tt.HasText("失败") {
 				t.Fatalf("failed take is not actionable: %#v; UI=%q", got, tt.Texts())
 			}
 			if err := tt.Click("重试生成"); err != nil {

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
 
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
@@ -51,34 +54,54 @@ type app struct {
 	modelProgress      *ui.Signal[string]
 	modelProgressRatio *ui.Signal[float64]
 	downloadModelID    *ui.Signal[string]
-	generationCancel   func()
-	downloadCancel     context.CancelFunc
-	samplePath         *ui.Signal[string] // 选中的样本原文件，试听直接播放它
-	sampleRefPath      string             // 按需生成一次、供引擎使用的短 WAV
-	sampleRefOwned     bool               // 参考 WAV 是否为应用生成的临时文件
-	sampleSourceOwned  bool               // 样本是否为应用自己产生的临时文件（录音）
-	sampleInfo         *ui.Signal[string]
-	samplePeaks        *ui.Signal[[]media.Peak]
-	recordPath         string
-	recordCancel       context.CancelFunc
-	recordJob          int
+	// 自动识别：把视频音轨转写成台词和角色。模型与 TTS/VC 分开记录，
+	// 但都通过同一个本地引擎服务进程按需加载。
+	asrModelID             *ui.Signal[string]
+	asrModelPath           *ui.Signal[string]
+	recognizeOpen          *ui.Signal[bool]
+	recognizing            *ui.Signal[bool]
+	recognizeStage         *ui.Signal[string]
+	recognizeError         *ui.Signal[string]
+	recognizeAfterDownload bool
+	recognizeCancel        context.CancelFunc
+	recognizeJob           int
+	generationCancel       func()
+	downloadCancel         context.CancelFunc
+	samplePath             *ui.Signal[string] // 选中的样本原文件，试听直接播放它
+	sampleRefPath          string             // 按需生成一次、供引擎使用的短 WAV
+	sampleRefOwned         bool               // 参考 WAV 是否为应用生成的临时文件
+	sampleSourceOwned      bool               // 样本是否为应用自己产生的临时文件（录音）
+	sampleInfo             *ui.Signal[string]
+	samplePeaks            *ui.Signal[[]media.Peak]
+	recordPath             string
+	recordCancel           context.CancelFunc
+	recordJob              int
 
-	projects *ui.Signal[[]project]
-	voices   *ui.Signal[[]voice]
+	projects     *ui.Signal[[]project]
+	voices       *ui.Signal[[]voice]
+	scriptPanelW *ui.Signal[float32] // 台词与角色面板宽度，可拖拽调整
+
+	// 音轨试听：视频播放时选中的音轨（原声 / 每次生成的配音版本）与跟随播放的音频。
+	audioTrackSel  *ui.Signal[string]
+	dubPlayer      *audio.Player
+	dubPlayerTrack string
+	// 模型列表的用途标签页（tts / vc / asr），设置页与模型弹窗共用。
+	modelListTab *ui.Signal[string]
 
 	page     *ui.Signal[int]
 	openID   *ui.Signal[string]
 	darkMode *ui.Signal[bool]
 
-	selSpeaker   *ui.Signal[string]
-	selLine      *ui.Signal[int]
-	scriptRole   *ui.Signal[string] // 台词面板当前查看的角色：all 或说话人 ID
-	nowLine      *ui.Signal[int]    // 播放头所在的台词，用于高亮
-	scriptScroll *ui.ScrollState    // 右侧台词表的滚动位置
-	playhead     *ui.Signal[float64]
-	player       *ui.Signal[*ui.VideoPlayer]
-	audioPlayer  *ui.Signal[*audio.Player]
-	generating   *ui.Signal[bool]
+	selSpeaker        *ui.Signal[string]
+	selLine           *ui.Signal[int]
+	scriptRole        *ui.Signal[string] // 台词面板当前查看的角色：all 或说话人 ID
+	nowLine           *ui.Signal[int]    // 播放头所在的台词，用于高亮
+	scriptScroll      *ui.ScrollState    // 右侧台词表的滚动位置
+	playhead          *ui.Signal[float64]
+	player            *ui.Signal[*ui.VideoPlayer]
+	audioPlayer       *ui.Signal[*audio.Player]
+	audioPlayingLabel *ui.Signal[string] // 正在播的音频标签（声音样本 / 克隆试听…），空表示没在播
+	generating        *ui.Signal[bool]
 
 	query       *ui.Signal[string]
 	voiceDetail *ui.Signal[*voice]
@@ -102,17 +125,29 @@ type app struct {
 	recordLevel     *ui.Signal[float64]
 	recordError     *ui.Signal[string]
 
-	cloneSample        *ui.Signal[string]
-	cloneName          *ui.Signal[string]
-	cloneDesc          *ui.Signal[string]
-	cloneLang          *ui.Signal[string]
-	cloneSampleText    *ui.Signal[string]
-	cloneForSpeaker    *ui.Signal[string]
-	clonePreview       *ui.Signal[bool]
-	cloneSynthesis     *ui.Signal[bool]
-	cloneResultPath    *ui.Signal[string]
-	cloneError         *ui.Signal[string]
-	cloneUploadError   *ui.Signal[string]
+	cloneSample      *ui.Signal[string]
+	cloneName        *ui.Signal[string]
+	cloneDesc        *ui.Signal[string]
+	cloneLang        *ui.Signal[string]
+	cloneSampleText  *ui.Signal[string]
+	cloneForSpeaker  *ui.Signal[string]
+	clonePreview     *ui.Signal[bool]
+	cloneSynthesis   *ui.Signal[bool]
+	cloneResultPath  *ui.Signal[string]
+	cloneError       *ui.Signal[string]
+	cloneUploadError *ui.Signal[string]
+	cloneASRRunning  *ui.Signal[bool]   // 自动识别样本台词进行中
+	cloneASRError    *ui.Signal[string] // 自动识别失败的原因
+	cloneASRJob      int
+	// 样本转写的取消：弹窗关掉时终止还在跑的识别，把引擎让给别的任务。
+	cloneASRMu     sync.Mutex
+	cloneASRCancel context.CancelFunc
+	cloneASRToken  int
+	// 保存前校验样本台词：与自动识别结果比对，避免声音克隆出来对不上文案。
+	cloneCheckRunning  *ui.Signal[bool]
+	cloneCheckMsg      *ui.Signal[string]
+	cloneCheckGot      *ui.Signal[string]
+	cloneCheckJob      int
 	cloneAssign        *ui.Signal[bool]
 	clonePreviewCancel context.CancelFunc
 	clonePreviewJob    int
@@ -153,8 +188,10 @@ type app struct {
 	muxer           export.Muxer
 
 	exportDir *ui.Signal[string]
-
-	nextProject int
+	// 配音视频导出：进行中标志 + 进度（0–1）+ 取消。
+	exportWorking *ui.Signal[bool]
+	exportRatio   *ui.Signal[float64]
+	exportCancel  context.CancelFunc
 }
 
 type Application = app
@@ -163,21 +200,26 @@ func newApp() *app {
 	return &app{
 		projects: ui.NewSignalFunc([]project(nil), nil),
 		voices:   ui.NewSignalFunc([]voice(nil), nil),
+		// 0 表示还没手动调过面板宽度：显示时按窗口宽的 50% 自动算。
+		scriptPanelW:  ui.NewSignal(float32(0)),
+		audioTrackSel: ui.NewSignal(audioTrackOriginal),
+		modelListTab:  ui.NewSignal("tts"),
 
 		// 新装先引导到声音库：克隆一个音色，再去转语音或改音色。
 		page:     ui.NewSignal(pageVoices),
 		openID:   ui.NewSignal(""),
 		darkMode: ui.NewSignal(false),
 
-		selSpeaker:   ui.NewSignal(""),
-		selLine:      ui.NewSignal(0),
-		scriptRole:   ui.NewSignal("all"),
-		nowLine:      ui.NewSignal(0),
-		scriptScroll: ui.NewScrollState(),
-		playhead:     ui.NewSignal(0.0),
-		player:       ui.NewSignal[*ui.VideoPlayer](nil),
-		audioPlayer:  ui.NewSignal[*audio.Player](nil),
-		generating:   ui.NewSignal(false),
+		selSpeaker:        ui.NewSignal(""),
+		selLine:           ui.NewSignal(0),
+		scriptRole:        ui.NewSignal("all"),
+		nowLine:           ui.NewSignal(0),
+		scriptScroll:      ui.NewScrollState(),
+		playhead:          ui.NewSignal(0.0),
+		player:            ui.NewSignal[*ui.VideoPlayer](nil),
+		audioPlayer:       ui.NewSignal[*audio.Player](nil),
+		audioPlayingLabel: ui.NewSignal(""),
+		generating:        ui.NewSignal(false),
 
 		query:       ui.NewSignal(""),
 		voiceDetail: ui.NewSignal[*voice](nil),
@@ -187,26 +229,31 @@ func newApp() *app {
 		voicePreviewPath: ui.NewSignal(""),
 		voicePreviewErr:  ui.NewSignal(""),
 
-		cloneOpen:        ui.NewSignal(false),
-		cloneStep:        ui.NewSignal(0),
-		cloneMode:        ui.NewSignal(cloneByUpload),
-		cloneRecordText:  ui.NewSignal(cloneRecordPrompt),
-		recording:        ui.NewSignal(false),
-		recordSeconds:    ui.NewSignal(0.0),
-		recordLevel:      ui.NewSignal(0.0),
-		recordError:      ui.NewSignal(""),
-		cloneSample:      ui.NewSignal(""),
-		cloneName:        ui.NewSignal(""),
-		cloneDesc:        ui.NewSignal(""),
-		cloneLang:        ui.NewSignal("中文"),
-		cloneSampleText:  ui.NewSignal(""),
-		cloneForSpeaker:  ui.NewSignal(""),
-		clonePreview:     ui.NewSignal(false),
-		cloneSynthesis:   ui.NewSignal(false),
-		cloneResultPath:  ui.NewSignal(""),
-		cloneError:       ui.NewSignal(""),
-		cloneAssign:      ui.NewSignal(true),
-		cloneUploadError: ui.NewSignal(""),
+		cloneOpen:         ui.NewSignal(false),
+		cloneStep:         ui.NewSignal(0),
+		cloneMode:         ui.NewSignal(cloneByUpload),
+		cloneRecordText:   ui.NewSignal(cloneRecordPrompt),
+		recording:         ui.NewSignal(false),
+		recordSeconds:     ui.NewSignal(0.0),
+		recordLevel:       ui.NewSignal(0.0),
+		recordError:       ui.NewSignal(""),
+		cloneSample:       ui.NewSignal(""),
+		cloneName:         ui.NewSignal(""),
+		cloneDesc:         ui.NewSignal(""),
+		cloneLang:         ui.NewSignal("中文"),
+		cloneSampleText:   ui.NewSignal(""),
+		cloneForSpeaker:   ui.NewSignal(""),
+		clonePreview:      ui.NewSignal(false),
+		cloneSynthesis:    ui.NewSignal(false),
+		cloneResultPath:   ui.NewSignal(""),
+		cloneError:        ui.NewSignal(""),
+		cloneAssign:       ui.NewSignal(true),
+		cloneUploadError:  ui.NewSignal(""),
+		cloneASRRunning:   ui.NewSignal(false),
+		cloneASRError:     ui.NewSignal(""),
+		cloneCheckRunning: ui.NewSignal(false),
+		cloneCheckMsg:     ui.NewSignal(""),
+		cloneCheckGot:     ui.NewSignal(""),
 
 		ttsText:       ui.NewSignal(ttsDefaultText),
 		ttsVoiceID:    ui.NewSignal(""),
@@ -231,7 +278,9 @@ func newApp() *app {
 		dubExportText:  ui.NewSignal(""),
 		dubExportError: ui.NewSignal(""),
 
-		exportDir: ui.NewSignal(defaultExportDir()),
+		exportDir:     ui.NewSignal(defaultExportDir()),
+		exportWorking: ui.NewSignal(false),
+		exportRatio:   ui.NewSignal(0.0),
 
 		engineState:        ui.NewSignal("尚未探测"),
 		engineError:        ui.NewSignal(""),
@@ -246,6 +295,12 @@ func newApp() *app {
 		modelProgress:      ui.NewSignal(""),
 		modelProgressRatio: ui.NewSignal(0.0),
 		downloadModelID:    ui.NewSignal(""),
+		asrModelID:         ui.NewSignal(""),
+		asrModelPath:       ui.NewSignal(""),
+		recognizeOpen:      ui.NewSignal(false),
+		recognizing:        ui.NewSignal(false),
+		recognizeStage:     ui.NewSignal(""),
+		recognizeError:     ui.NewSignal(""),
 		samplePath:         ui.NewSignal(""),
 		sampleInfo:         ui.NewSignal(""),
 		samplePeaks:        ui.NewSignalFunc([]media.Peak(nil), nil),
@@ -253,21 +308,21 @@ func newApp() *app {
 }
 
 func New(userData string) (*Application, error) {
-	st, err := store.Open(userData)
+	// 绿色软件的分类目录：<数据根>/db 存数据库，/models 存模型，
+	// /engine 存引擎工作文件（含声音样本与日志），其余生成文件
+	//（takes/tts/dubs/tracks/runtime）按各自子目录落在数据根下。
+	st, err := store.Open(filepath.Join(userData, "db"))
 	if err != nil {
 		return nil, err
 	}
 	a := newApp()
 	a.store, a.userData = st, userData
 	a.media = media.New()
-	// 引擎工作文件（voices、logs）和下载的模型放在开发版与发布版共用的
-	// 目录里，避免同一个模型被两份重复下载。
-	shared := platform.ResolveSharedDir(userData)
-	a.downloader = download.New(shared)
+	a.downloader = download.New(userData) // download 包内部自己拼 models/ 子目录
 	if r, err := voicerec.NewRecorder(); err == nil {
 		a.recorder = r
 	}
-	manager := engine.New(shared, platform.ResolveEngineDir())
+	manager := engine.New(filepath.Join(userData, "engine"), platform.ResolveEngineDir())
 	a.engine = manager
 	projects, voices, err := st.Load()
 	if err != nil {
@@ -313,6 +368,18 @@ func New(userData string) (*Application, error) {
 	if family, ok := download.ModelFamily(a.modelID.Peek()); ok {
 		a.engine.SetModel(a.modelPath.Peek(), family, "DubMan")
 	}
+	a.asrModelID.Set(download.DefaultModelID("asr"))
+	if v, err := st.GetSetting("asr_model_id"); err == nil && download.ModelTask(v) == "asr" {
+		a.asrModelID.Set(v)
+	}
+	a.asrModelPath.Set(a.downloader.Path(a.asrModelID.Peek()))
+	a.syncASRModel()
+	if v, err := st.GetSetting("script_panel_w"); err == nil && v != "" {
+		if w, err := strconv.ParseFloat(v, 32); err == nil && w > 0 {
+			// 上限随窗口大小变化，这里只钳下限；显示时由 MaxWidth 兜底。
+			a.scriptPanelW.Set(max(float32(w), scriptPanelMinW))
+		}
+	}
 	if v, err := st.GetSetting("export_dir"); err == nil && v != "" {
 		a.exportDir.Set(v)
 	}
@@ -348,12 +415,16 @@ func (a *app) View() { a.view() }
 
 func (a *app) Close() error {
 	a.cancelGeneration()
+	a.cancelRecognition()
 	a.closeClone()
 	a.cancelTTS()
 	a.stopTTSSample()
 	a.clearTTSResult()
 	a.cancelDub()
 	a.cancelDubExport()
+	a.stopDubPlayer()
+	a.closePlayer()
+	a.closeAudioPlayer()
 	if a.downloadCancel != nil {
 		a.downloadCancel()
 	}
@@ -429,7 +500,11 @@ func (a *app) updateSpeaker(id string, fn func(*speaker)) {
 			for i := range p.Lines {
 				ln := &p.Lines[i]
 				if ln.SpeakerID == id {
-					ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeError = takePending, "", "", 0, ""
+					oldTake := ln.TakePath
+					ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takePending, "", "", 0, "", ""
+					if oldTake != "" {
+						_ = os.Remove(oldTake)
+					}
 				}
 			}
 		}
@@ -443,19 +518,18 @@ func (a *app) updateLine(id int, fn func(*line)) {
 			if ln.ID != id {
 				continue
 			}
-			oldText := ln.Text
+			oldText, oldTake := ln.Text, ln.TakePath
 			fn(ln)
 			if ln.Text != oldText {
-				ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeError = takePending, "", "", 0, ""
+				ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takePending, "", "", 0, "", ""
+			}
+			// 文案变了，旧音频作废，文件也删掉（不删会无限堆积）。
+			if ln.TakePath == "" && oldTake != "" {
+				_ = os.Remove(oldTake)
 			}
 			return
 		}
 	})
-}
-
-func (a *app) voiceLabel(id string) string {
-	v, _ := a.findVoice(id)
-	return v.Name
 }
 
 func (a *app) findVoice(id string) (voice, bool) {

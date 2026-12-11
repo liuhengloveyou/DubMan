@@ -219,6 +219,8 @@ func (a *app) cancelTTS() {
 // clearTTSResult 删除内部临时音频并清空结果状态。
 func (a *app) clearTTSResult() {
 	if path := a.ttsResultPath.Peek(); path != "" {
+		// 可能正在播放：先停掉播放器再删文件。
+		a.closeAudioPlayer()
 		_ = os.Remove(path)
 	}
 	a.ttsResultPath.Set("")

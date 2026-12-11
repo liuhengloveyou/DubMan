@@ -16,7 +16,7 @@ import (
 func (a *app) dubPage() {
 	a.watchDub()
 	ui.Column().Style(fill).Children(func() {
-		a.pageHeader(1180, "视频改音色", func() {
+		a.pageHeader("视频改音色", func() {
 			secondaryWithIcon("声音库", icoWave, func() { a.goPage(pageVoices) })
 		})
 
@@ -38,16 +38,16 @@ func (a *app) dubEmptyState() {
 	ui.Column().
 		Style(cardStyle, s.Padding(28), s.Gap(12), s.Align(s.Center), s.MaxWidth(560), s.AlignSelf(s.Center)).
 		Children(func() {
-		ui.Box().
-			Style(s.Width(52), s.Height(52), s.Radius(16), s.Background(accentSoft), s.Align(s.Center), s.Justify(s.Center)).
-			Children(func() {
-				ui.Icon(icoFilm).Style(s.Width(26), s.Height(26), s.TextColor(accent))
-			})
-		ui.Text("选择一个视频，把里面的声音换成你的音色").Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink))
-		ui.Text("台词、语气和节奏都会保留，只换音色。换声会替换整条音轨（包括背景音）。").
-			Style(s.FontSize(fsMicro), s.TextColor(ink3), s.Align(s.Center), s.LineHeight(1.5))
-		primaryWithIcon("选择视频", icoUpload, a.chooseDubVideo)
-	})
+			ui.Box().
+				Style(s.Width(52), s.Height(52), s.Radius(16), s.Background(accentSoft), s.Align(s.Center), s.Justify(s.Center)).
+				Children(func() {
+					ui.Icon(icoFilm).Style(s.Width(26), s.Height(26), s.TextColor(accent))
+				})
+			ui.Text("选择一个视频，把里面的声音换成你的音色").Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink))
+			ui.Text("台词、语气和节奏都会保留，只换音色。换声会替换整条音轨（包括背景音）。").
+				Style(s.FontSize(fsMicro), s.TextColor(ink3), s.Align(s.Center), s.LineHeight(1.5))
+			primaryWithIcon("选择视频", icoUpload, a.chooseDubVideo)
+		})
 }
 
 func (a *app) dubSteps() {
@@ -160,7 +160,7 @@ func (a *app) dubModelCard() {
 			ui.Text("改音色模型").Style(h3)
 			ui.Box().Style(s.Grow(1))
 			ui.Button("选择模型").
-				OnClick(func() { a.modelDialogOpen.Set(true) }).
+				OnClick(func() { a.openModelDialog("vc") }).
 				Style(s.Padding(6, 10), s.FontSize(fsCaption))
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -183,7 +183,7 @@ func (a *app) dubModelCard() {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text("模型未下载，换声还不能开始").Style(s.Grow(1), s.FontSize(fsMicro), s.TextColor(warnCol))
 				ui.Button("去下载").
-					OnClick(func() { a.modelDialogOpen.Set(true) }).
+					OnClick(func() { a.openModelDialog("vc") }).
 					Style(s.Padding(5, 9), s.FontSize(fsMicro), s.Background(warnSurface),
 						s.BorderWidth(0), s.TextColor(warnInk), s.Radius(8))
 			})
