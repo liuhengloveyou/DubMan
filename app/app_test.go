@@ -42,6 +42,7 @@ func mountWithProject(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := newApp()
 	a.projects.Set([]project{testProject()})
+	a.page.Set(pageProjects)
 	tt := ui.NewTester(a.view, 1240, 800)
 	tt.Frame()
 	if untracked := tt.Untracked(); len(untracked) > 0 {
@@ -51,7 +52,9 @@ func mountWithProject(t *testing.T) (*app, *ui.Tester) {
 }
 
 func TestEmptyProjectsPage(t *testing.T) {
-	_, tt := mount(t)
+	a, tt := mount(t)
+	a.page.Set(pageProjects)
+	tt.Frame()
 	for _, want := range []string{"项目", "最近项目", "导入视频", "0 个项目"} {
 		if !tt.HasText(want) {
 			t.Errorf("empty projects page lacks %q: %q", want, tt.Texts())
@@ -76,7 +79,7 @@ func TestProjectsAndWorkspaceRender(t *testing.T) {
 	if a.openID.Peek() != "p-test" {
 		t.Fatalf("opened project = %q", a.openID.Peek())
 	}
-	for _, want := range []string{"说话人", "时间线", "添加台词", "手动管理"} {
+	for _, want := range []string{"台词与角色", "时间线", "添加台词", "测试说话人"} {
 		if !tt.HasText(want) {
 			t.Errorf("workspace lacks %q: %q", want, tt.Texts())
 		}
@@ -85,11 +88,25 @@ func TestProjectsAndWorkspaceRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("开始时间（秒）") || !tt.HasText("结束时间（秒）") || !tt.HasText("台词内容") {
-		t.Fatalf("line inspector lacks manual editing controls: %q", tt.Texts())
+	if !tt.HasText("修改时间") || !tt.HasText("台词内容") || !tt.HasText("生成这一句") {
+		t.Fatalf("script row lacks inline editing controls: %q", tt.Texts())
 	}
 	if untracked := tt.Untracked(); len(untracked) > 0 {
 		t.Errorf("workspace has untracked signal reads: %v", untracked)
+	}
+}
+
+func TestFirstRunGuideAppearsAndDismisses(t *testing.T) {
+	a, tt := mount(t)
+	for _, want := range []string{"第一次使用？三步开始本地配音", "去克隆", "去下载", "转语音"} {
+		if !tt.HasText(want) {
+			t.Errorf("first-run guide lacks %q: %q", want, tt.Texts())
+		}
+	}
+	a.voices.Set([]voice{{ID: "v1", Name: "本地样本"}})
+	tt.Frame()
+	if tt.HasText("第一次使用？三步开始本地配音") {
+		t.Error("first-run guide should disappear once a voice exists")
 	}
 }
 
@@ -260,6 +277,7 @@ func TestCloneWizardAssignsToSpeaker(t *testing.T) {
 	defer a.Close()
 	a.userData = dir
 	a.projects.Set([]project{testProject()})
+	a.page.Set(pageProjects)
 	tt := ui.NewTester(a.view, 1240, 800)
 	tt.Frame()
 	if err := tt.Click("测试项目"); err != nil {
@@ -467,13 +485,14 @@ func TestVoicesLoadWithEmptyPeaksGetWaveforms(t *testing.T) {
 
 func TestSettingsShowRealEngineAndModelChoices(t *testing.T) {
 	_, tt := mount(t)
-	if err := tt.Click("设置"); err != nil {
+	if err := tt.Click("应用设置"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	for _, want := range []string{
-		"本地语音引擎", "语音模型", "CosyVoice3", "Qwen3-TTS", "Ming 3.0",
-		"模型与用途", "下载大小", "建议图形内存", "操作", "下载此模型", "选择并下载",
+		"本地语音引擎", "语音模型", "CosyVoice3", "Qwen3-TTS", "IndexTTS2.5",
+		"Fish Audio S2 Pro", "FireRedTTS3", "VoxCPM2", "Ming 3.0",
+		"模型与用途", "下载大小", "建议GPU内存", "操作", "下载此模型", "选择并下载",
 	} {
 		if !tt.HasText(want) {
 			t.Errorf("settings lack %q: %q", want, tt.Texts())
@@ -483,7 +502,7 @@ func TestSettingsShowRealEngineAndModelChoices(t *testing.T) {
 
 func TestSettingsModelChoicesAlignWithHeader(t *testing.T) {
 	_, tt := mount(t)
-	if err := tt.Click("设置"); err != nil {
+	if err := tt.Click("应用设置"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -497,7 +516,7 @@ func TestSettingsModelChoicesAlignWithHeader(t *testing.T) {
 	}
 	name, size, memory := rect("CosyVoice3 Q8_0"), rect("2.26 GB"), rect("4 GB")
 	action := rect("下载此模型")
-	headName, headSize, headMemory, headAction := rect("模型与用途"), rect("下载大小"), rect("建议图形内存"), rect("操作")
+	headName, headSize, headMemory, headAction := rect("模型与用途"), rect("下载大小"), rect("建议GPU内存"), rect("操作")
 	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
 	right := func(r ui.Rect) float32 { return r.X + r.W }
 	roughly := func(a, b float32) bool { a -= b; return a < 2 && a > -2 }
@@ -553,15 +572,23 @@ type fakeEngine struct {
 	wav      []byte
 	err      error
 	requests chan engine.Synthesis
+	converts chan engine.Conversion
 }
 
 func (f *fakeEngine) Probe(context.Context) ([]engine.Device, string, error) {
 	return []engine.Device{{Backend: "cpu", Name: "CPU", Type: "cpu"}}, "cpu", nil
 }
-func (*fakeEngine) SetModel(string, string, string) {}
-func (*fakeEngine) Start(context.Context) error     { return nil }
+func (*fakeEngine) SetModel(string, string, string)           {}
+func (*fakeEngine) SetConversionModel(string, string, string) {}
+func (*fakeEngine) Start(context.Context) error               { return nil }
 func (f *fakeEngine) Synthesize(_ context.Context, req engine.Synthesis) ([]byte, error) {
 	f.requests <- req
+	return f.wav, f.err
+}
+func (f *fakeEngine) Convert(_ context.Context, req engine.Conversion) ([]byte, error) {
+	if f.converts != nil {
+		f.converts <- req
+	}
 	return f.wav, f.err
 }
 func (*fakeEngine) Close() {}
@@ -598,6 +625,7 @@ func TestGenerationUsesEngineAndPersistsRealWAV(t *testing.T) {
 	projects := append([]project(nil), a.projects.Peek()...)
 	projects[0].Speakers[0].VoiceID = "v1"
 	a.projects.Set(projects)
+	a.page.Set(pageProjects)
 	tt := ui.NewTester(a.view, 1240, 800)
 	tt.Frame()
 	if err := tt.Click("测试项目"); err != nil {
@@ -683,6 +711,7 @@ func TestGenerationFailureIsVisibleAndRetryable(t *testing.T) {
 	a.engine, a.modelPath = fake, ui.NewSignal(modelPath)
 	a.modelAvailable.Set(true)
 	a.projects.Set([]project{testProject()})
+	a.page.Set(pageProjects)
 	projects := append([]project(nil), a.projects.Peek()...)
 	projects[0].Speakers[0].VoiceID = "v1"
 	a.projects.Set(projects)

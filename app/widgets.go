@@ -53,7 +53,7 @@ func pill(label string, fg, bg s.Color) ui.Element {
 	return ui.Box().
 		Style(s.PaddingX(7), s.PaddingY(2.5), s.Radius(999), s.Background(bg), s.NoShrink(true)).
 		Children(func() {
-			ui.Text(label).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(fg), s.NoWrap(true))
+			ui.Text(label).Style(s.FontSize(fsMicro), s.FontWeight(s.Semibold), s.TextColor(fg), s.NoWrap(true))
 		})
 }
 
@@ -88,7 +88,7 @@ func iconButton(label string, svg *ui.SVG, dark bool, onClick func()) ui.Element
 	hover := ui.NewSignal(false)
 	fg := ink2
 	if dark {
-		fg = s.Hex("#B9BFca")
+		fg = darkIcon
 	}
 	return ui.Button("").
 		Label(label).
@@ -118,7 +118,7 @@ func primaryWithIcon(label string, svg *ui.SVG, onClick func()) ui.Element {
 	return ui.PrimaryButton("").
 		Label(label).
 		OnClick(onClick).
-		Style(s.PaddingX(15), s.PaddingY(8), s.Radius(9), s.Gap(7), s.FontSize(12.5), s.FontWeight(s.Semibold)).
+		Style(s.PaddingX(15), s.PaddingY(8), s.Radius(9), s.Gap(7), s.FontSize(fsBody), s.FontWeight(s.Semibold)).
 		Children(func() {
 			ui.Icon(svg).Style(s.Width(16), s.Height(16))
 			ui.Text(label).Style(s.NoWrap(true))
@@ -131,7 +131,7 @@ func secondaryWithIcon(label string, svg *ui.SVG, onClick func()) ui.Element {
 		OnClick(onClick).
 		Style(
 			s.PaddingX(13), s.PaddingY(7), s.Radius(9), s.Gap(7),
-			s.FontSize(12), s.FontWeight(s.Medium),
+			s.FontSize(fsCaption), s.FontWeight(s.Medium),
 			s.Background(card), s.BorderWidth(1), s.BorderColor(rule),
 			s.TextColor(ink),
 		).
@@ -182,19 +182,19 @@ func drawRuler(p *ui.Painter, r ui.Rect, duration float64) {
 	}
 	for t := 0.0; t <= duration; t += step {
 		x := r.X + r.W*float32(t/duration)
-		p.Line(x, r.Y+r.H-5, x, r.Y+r.H, 1, s.Hex("#D8DBE2"))
+		p.Line(x, r.Y+r.H-5, x, r.Y+r.H, 1, ruleStrong)
 	}
 }
 
-// cardHover 让卡片的边框在悬停时亮起。
+// cardHover 让卡片在悬停时抬起一档：换更强的投影，边框也跟着亮一点。
 func cardHover(hover *ui.Signal[bool]) s.Attr {
 	return s.Dynamic(func() s.Attr {
 		if hover.Get() {
 			return s.Of(
-				s.BorderColor(s.Hex("#D9DCE3")),
-				s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(23, 28, 38, 0.07)}),
+				s.BorderColor(ruleStrong),
+				s.Shadow(shadowCardHover),
 			)
 		}
-		return s.Of(s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(23, 28, 38, 0.03)}))
+		return s.Of(s.Shadow(shadowCard))
 	})
 }

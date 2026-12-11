@@ -86,3 +86,42 @@ func TestConvertAcceptsSamplesLongerThanTwoMinutes(t *testing.T) {
 		t.Fatalf("duration = %v, want at least 121 seconds", quality.Duration)
 	}
 }
+
+func TestConvertSegmentStopsAtLimitAndDurationReadsHeader(t *testing.T) {
+	dir := t.TempDir()
+	samples := make([]float32, 16000*90)
+	for i := range samples {
+		samples[i] = 0.2
+	}
+	var source bytes.Buffer
+	if err := audio.NewSound(16000, 1, samples).WriteWAV(&source); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(dir, "long.wav")
+	if err := os.WriteFile(input, source.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := New()
+	duration, err := svc.Duration(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duration < 89*time.Second || duration > 91*time.Second {
+		t.Fatalf("header duration = %v, want about 90s", duration)
+	}
+	output := filepath.Join(dir, "ref.wav")
+	quality, err := svc.ConvertSegment(input, output, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if quality.Duration < 29*time.Second || quality.Duration > 31*time.Second {
+		t.Fatalf("segment duration = %v, want about 30s", quality.Duration)
+	}
+	peaks, err := svc.PeaksSegment(input, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(peaks) < 2500 || len(peaks) > 3100 {
+		t.Fatalf("peaks in 30s = %d, want about 3000", len(peaks))
+	}
+}

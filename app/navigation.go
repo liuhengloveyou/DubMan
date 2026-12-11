@@ -16,6 +16,8 @@ func (a *app) openProject(id string) {
 	a.openID.Set(id)
 	a.selSpeaker.Set("")
 	a.selLine.Set(0)
+	a.scriptRole.Set("all")
+	a.nowLine.Set(0)
 	a.playhead.Set(0)
 	if p, ok := findProject(a.projects.Peek(), id); ok && p.VideoPath != "" {
 		a.loadVideo(p.VideoPath)
@@ -33,11 +35,62 @@ func (a *app) closeProject() {
 	a.openID.Set("")
 	a.selSpeaker.Set("")
 	a.selLine.Set(0)
+	a.scriptRole.Set("all")
+	a.nowLine.Set(0)
 }
+
+// 页面标识：数值保持不变（测试与旧持久化数据仍用数字），但代码只引用常量。
+const (
+	pageProjects = iota
+	pageVoices
+	pageSettings
+	pageTTS
+	pageDub
+)
 
 func (a *app) goPage(p int) {
 	a.closeProject()
 	a.page.Set(p)
+}
+
+// runPrimaryAction 是 Cmd/Ctrl+Enter 对应的当前页主任务。
+func (a *app) runPrimaryAction() {
+	if a.cloneOpen.Peek() || a.modelDialogOpen.Peek() || a.voiceDetail.Peek() != nil {
+		return
+	}
+	if a.openID.Peek() != "" {
+		return // 项目工作区的主任务由工作区自己控制，避免误触生成
+	}
+	switch a.page.Peek() {
+	case pageVoices:
+		a.startClone("")
+	case pageTTS:
+		a.generateTTS()
+	case pageDub:
+		a.startDub()
+	}
+}
+
+// registerShortcuts 注册窗口级快捷键；模态克隆向导不会被 Esc 误关。
+func (a *app) registerShortcuts() {
+	ui.Shortcut(ui.Cmd, ui.KeyEnter, a.runPrimaryAction)
+	ui.Shortcut(ui.Cmd, ui.KeyComma, func() { a.goPage(pageSettings) })
+	ui.Shortcut(ui.Cmd, ui.Key1, func() { a.goPage(pageVoices) })
+	ui.Shortcut(ui.Cmd, ui.Key2, func() { a.goPage(pageTTS) })
+	ui.Shortcut(ui.Cmd, ui.Key3, func() { a.goPage(pageDub) })
+	ui.Shortcut(ui.Cmd, ui.Key4, func() { a.goPage(pageProjects) })
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if a.cloneOpen.Peek() {
+			return
+		}
+		if a.modelDialogOpen.Peek() {
+			a.modelDialogOpen.Set(false)
+			return
+		}
+		if a.voiceDetail.Peek() != nil {
+			a.voiceDetail.Set(nil)
+		}
+	})
 }
 
 // cancelGeneration 取消当前合成，并将未完成台词恢复为待生成。

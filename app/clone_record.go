@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"DubMan/internal/media"
 	"DubMan/internal/model"
 
 	"github.com/egoist/mygo/ui"
@@ -17,7 +18,7 @@ const (
 	cloneByUpload     = 0
 	cloneByRecord     = 1
 	cloneRecordMax    = 30
-	cloneRecordPrompt = "大家好，我是配音侠。现在录一段声音样本，用来克隆我的音色。"
+	cloneRecordPrompt = "大家好，我是配音侠。现在我来录一段声音样本，用来克隆我的音色。无论是讲故事、解说视频，还是配上喜怒哀乐的情绪，我都希望它听起来像我的声音一样自然。接下来我会用平稳的语速，把这段话完整地念一遍。"
 )
 
 func (a *app) startCloneRecording() {
@@ -98,33 +99,29 @@ func (a *app) stopCloneRecording() {
 	}
 	source, text := a.recordPath, strings.TrimSpace(a.cloneRecordText.Peek())
 	a.recordPath = ""
+	// 录音本身就是 WAV，直接作为样本使用，不转码；参考 WAV 按需再生成。
+	info := ""
+	if duration, err := a.media.Duration(source); err == nil {
+		info = model.FmtDuration(duration.Seconds())
+	}
+	info += " · 麦克风录音"
+	peaks, _ := a.media.PeaksSegment(source, cloneSamplePreviewSeconds)
+	if peaks == nil {
+		peaks = []media.Peak{}
+	}
 	c := ui.Current()
-	go func() {
-		normalized := filepath.Join(a.userData, "runtime", fmt.Sprintf("clone-sample-%d.wav", time.Now().UnixNano()))
-		quality, err := a.media.Convert(source, normalized)
-		_ = os.Remove(source)
-		if err != nil {
-			c.Post(func() { a.recordError.Set("录音解码失败：" + err.Error()) })
-			return
-		}
-		info := model.FmtDuration(quality.Duration.Seconds()) + " · 麦克风录音"
-		if len(quality.Warnings) > 0 {
-			info += " · " + strings.Join(quality.Warnings, "；")
-		}
-		c.Post(func() {
-			if old := a.samplePath.Peek(); old != "" {
-				_ = os.Remove(old)
-			}
-			a.cloneSample.Set("麦克风录音")
-			a.samplePath.Set(normalized)
-			a.sampleInfo.Set(info)
-			a.samplePeaks.Set(quality.Peaks)
-			a.cloneSampleText.Set(text)
-			a.recordError.Set("")
-			a.recordSeconds.Set(0)
-			a.recordLevel.Set(0)
-		})
-	}()
+	c.Post(func() {
+		a.releaseSample()
+		a.cloneSample.Set("麦克风录音")
+		a.samplePath.Set(source)
+		a.sampleSourceOwned = true
+		a.sampleInfo.Set(info)
+		a.samplePeaks.Set(peaks)
+		a.cloneSampleText.Set(text)
+		a.recordError.Set("")
+		a.recordSeconds.Set(0)
+		a.recordLevel.Set(0)
+	})
 }
 
 func (a *app) toggleCloneRecording() {

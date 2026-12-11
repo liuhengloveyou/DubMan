@@ -63,9 +63,18 @@ func TestCloneWizardGeneratesARealPreviewFromReference(t *testing.T) {
 	if !received {
 		t.Fatal("clone preview did not invoke the engine")
 	}
-	if request.ReferencePath != refPath || request.ReferenceText != "Reference sentence." ||
+	// 参考样本按需生成一次：可能是原始示例文件，也可能是限时转出的短 WAV。
+	if request.ReferencePath == "" || request.ReferenceText != "Reference sentence." ||
 		request.Language != "en" || request.Text == "" {
 		t.Fatalf("unexpected clone preview request: %#v", request)
+	}
+	if data, err := os.ReadFile(request.ReferencePath); err != nil {
+		t.Fatal(err)
+	} else if err := media.ValidateWAV(data); err != nil {
+		t.Fatalf("generated reference is not a valid WAV: %v", err)
+	}
+	if a.sampleRefPath == "" {
+		t.Fatal("reference WAV should be cached for reuse")
 	}
 	for i := 0; i < 1000; i++ {
 		tt.Frame()

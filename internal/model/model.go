@@ -120,6 +120,56 @@ func (p Project) AllReady() bool {
 	return len(p.Lines) > 0 && p.ReadyLines() == len(p.Lines)
 }
 
+// Dub 是「视频改音色」的一个任务：一个视频 + 一个声音 + 按时间切好的段。
+type Dub struct {
+	ID         string
+	Video      string
+	VideoPath  string
+	Duration   float64
+	VoiceID    string
+	ModelID    string
+	Segments   []DubSegment
+	TrackPath  string // 拼回后的整条换声音轨，完成前为空
+	Exported   bool
+	ExportPath string
+	Updated    string
+}
+
+// DubSegment 是一段待换声的原音轨切片。
+type DubSegment struct {
+	ID           int
+	Start        float64
+	End          float64
+	Status       int // takePending / takeWorking / takeReady / takeFailed
+	TakePath     string
+	TakeDuration float64
+	TakeError    string
+}
+
+func (d Dub) ReadySegments() int {
+	n := 0
+	for _, seg := range d.Segments {
+		if seg.Status == TakeReady {
+			n++
+		}
+	}
+	return n
+}
+
+func (d Dub) AllReady() bool {
+	return len(d.Segments) > 0 && d.ReadySegments() == len(d.Segments)
+}
+
+func (d Dub) WorkingSegments() int {
+	n := 0
+	for _, seg := range d.Segments {
+		if seg.Status == TakeWorking {
+			n++
+		}
+	}
+	return n
+}
+
 func FmtClock(sec float64) string {
 	if sec < 0 {
 		sec = 0

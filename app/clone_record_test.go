@@ -110,8 +110,9 @@ func TestCloneDialogRecordsReadTextAsSample(t *testing.T) {
 	if err := media.ValidateWAV(data); err != nil {
 		t.Fatalf("recorded sample is not a valid WAV: %v", err)
 	}
-	if _, err := os.Stat(rec.path); !os.IsNotExist(err) {
-		t.Fatalf("raw recording should be removed, err = %v", err)
+	// 录音本身就是 WAV，直接作为样本使用，不再转码，原录音文件保留。
+	if a.samplePath.Peek() != rec.path || !a.sampleSourceOwned {
+		t.Fatalf("raw recording should be reused as sample, got %q owned=%v", a.samplePath.Peek(), a.sampleSourceOwned)
 	}
 	tt.Frame()
 	if !tt.HasText("重新录音") {

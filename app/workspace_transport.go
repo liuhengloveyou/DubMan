@@ -39,9 +39,9 @@ func (a *app) transport() {
 		ui.Text(func() string {
 			p := a.currentGet()
 			return model.FmtClock(a.position()) + " / " + model.FmtClock(p.Duration)
-		}).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(ink2), s.NoWrap(true))
+		}).Style(s.FontSize(fsMicro), s.FontWeight(s.Medium), s.TextColor(ink2), s.NoWrap(true))
 		ui.Box().Style(s.Grow(1))
-		ui.Text("播放视频原声；配音样本可在台词检查器中试听。").
-			Style(s.FontSize(9.5), s.TextColor(ink3))
+		ui.Text("播放视频原声；配音样本可在右侧台词面板试听。").
+			Style(s.FontSize(fsMicro), s.TextColor(ink3))
 	})
 }

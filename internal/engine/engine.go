@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,32 +56,47 @@ type Synthesis struct {
 	ModelID       string
 }
 
+// Conversion 是一段音频的声音转换请求：audio 与参考样本都是
+// 服务器进程同机可读的 WAV 路径，不存在上传体积限制。
+type Conversion struct {
+	AudioPath     string
+	ReferencePath string
+	ModelFamily   string
+}
+
 type Service interface {
 	Probe(context.Context) ([]Device, string, error)
 	SetModel(path, family, id string)
+	SetConversionModel(path, family, id string)
 	Start(context.Context) error
 	Synthesize(context.Context, Synthesis) ([]byte, error)
+	Convert(context.Context, Conversion) ([]byte, error)
 	Close()
 }
 
 type Manager struct {
-	startMu   sync.Mutex
-	probeMu   sync.Mutex
-	mu        sync.Mutex
-	dir       string
-	userData  string
-	cmd       *exec.Cmd
-	baseURL   string
-	client    *http.Client
-	modelPath string
-	family    string
-	modelID   string
-	device    Device
-	cmdDone   chan struct{}
-	probed    bool
-	devices   []Device
-	backend   string
-	probeErr  error
+	startMu  sync.Mutex
+	probeMu  sync.Mutex
+	mu       sync.Mutex
+	dir      string
+	userData string
+	cmd      *exec.Cmd
+	baseURL  string
+	client   *http.Client
+
+	ttsPath   string
+	ttsFamily string
+	ttsID     string
+	vcPath    string
+	vcFamily  string
+	lastCfg   string
+
+	device   Device
+	cmdDone  chan struct{}
+	probed   bool
+	devices  []Device
+	backend  string
+	probeErr error
 }
 
 func New(userData, engineDir string) *Manager {
@@ -98,8 +114,71 @@ func (m *Manager) SetModel(path, family, id string) {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 	m.mu.Lock()
-	m.modelPath, m.family, m.modelID = path, family, id
+	m.ttsPath, m.ttsFamily, m.ttsID = path, family, id
 	m.mu.Unlock()
+}
+
+// SetConversionModel 注册声音转换（vc）模型；与 TTS 模型可以同时注册，
+// 服务器按需加载并在显存吃紧时换入换出。
+func (m *Manager) SetConversionModel(path, family, id string) {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	m.mu.Lock()
+	m.vcPath, m.vcFamily = path, family
+	m.mu.Unlock()
+}
+
+// Entry 描述 config 里一个模型注册项。
+type Entry struct {
+	ID     string `json:"id"`
+	Family string `json:"family"`
+	Path   string `json:"path"`
+	Task   string `json:"task"`
+	Mode   string `json:"mode"`
+}
+
+type serverConfig struct {
+	LazyLoad        bool    `json:"lazy_load"`
+	MaxLoadedModels int     `json:"max_loaded_models"`
+	Threads         int     `json:"threads"`
+	Models          []Entry `json:"models"`
+}
+
+const (
+	ttsEntryID = "dubman-tts"
+	vcEntryID  = "dubman-vc"
+)
+
+// buildConfig 依据当前注册且文件确实存在的模型生成服务器配置。
+// 两个任务都没准备好时返回 nil。
+func (m *Manager) buildConfig() *serverConfig {
+	var entries []Entry
+	if m.ttsPath != "" && fileExists(m.ttsPath) {
+		entries = append(entries, Entry{
+			ID: ttsEntryID, Family: m.ttsFamily, Path: m.ttsPath,
+			Task: "clon", Mode: "offline",
+		})
+	}
+	if m.vcPath != "" && fileExists(m.vcPath) {
+		entries = append(entries, Entry{
+			ID: vcEntryID, Family: m.vcFamily, Path: m.vcPath,
+			Task: "vc", Mode: "offline",
+		})
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	// lazy_load + 单常驻模型：请求时才加载，加载新模型先淘汰旧模型，
+	// 避免两个大模型同时占满显存。
+	return &serverConfig{
+		LazyLoad: true, MaxLoadedModels: 1, Threads: 4,
+		Models: entries,
+	}
+}
+
+func fileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
 }
 
 func (m *Manager) Probe(ctx context.Context) ([]Device, string, error) {
@@ -173,20 +252,14 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 	m.mu.Lock()
-	if m.cmd != nil && m.cmd.Process != nil {
+	cfg := m.buildConfig()
+	if cfg == nil {
 		m.mu.Unlock()
-		return nil
+		return ErrModelMissing
 	}
-	modelPath, family, modelID := m.modelPath, m.family, m.modelID
 	m.mu.Unlock()
 	if !platform.Supported() {
 		return ErrUnsupported
-	}
-	if modelPath == "" {
-		return ErrModelMissing
-	}
-	if _, err := os.Stat(modelPath); err != nil {
-		return fmt.Errorf("%w: %s", ErrModelMissing, modelPath)
 	}
 	devices, backend, err := m.Probe(ctx)
 	if err != nil {
@@ -212,9 +285,29 @@ func (m *Manager) Start(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Join(m.userData, "voices"), 0o700); err != nil {
 		return err
 	}
+	cfgPath := filepath.Join(m.userData, "engine.json")
+	if err := writeServerConfig(cfgPath, cfg); err != nil {
+		return err
+	}
+	signature := fmt.Sprintf("%s|%s|%s", backend, selected.Name, cfgSignature(cfg))
 	for attempt := 0; attempt < 5; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		m.mu.Lock()
+		if m.cmd != nil && m.cmd.Process != nil {
+			if m.lastCfg == signature {
+				// 已在运行且配置没变，直接复用。
+				m.mu.Unlock()
+				return nil
+			}
+			// 注册的模型变了：换配置需要重启子进程。
+			old, done := m.cmd, m.cmdDone
+			m.cmd, m.baseURL, m.cmdDone, m.lastCfg = nil, "", nil, ""
+			m.mu.Unlock()
+			m.stopProcess(old, done)
+		} else {
+			m.mu.Unlock()
 		}
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -223,8 +316,8 @@ func (m *Manager) Start(ctx context.Context) error {
 		port := listener.Addr().(*net.TCPAddr).Port
 		_ = listener.Close()
 		args := []string{
-			"--no-ui", "--model", modelPath, "--family", family, "--model-id", modelID,
-			"--task", "clon", "--backend", backend, "--host", "127.0.0.1", "--port", fmt.Sprint(port),
+			"--no-ui", "--config", cfgPath,
+			"--backend", backend, "--host", "127.0.0.1", "--port", fmt.Sprint(port),
 			"--voice-dir", filepath.Join(m.userData, "voices"),
 		}
 		if selected.Name != "" {
@@ -261,11 +354,14 @@ func (m *Manager) Start(ctx context.Context) error {
 			close(done)
 			m.mu.Lock()
 			if m.cmd == cmd {
-				m.cmd, m.baseURL, m.cmdDone = nil, "", nil
+				m.cmd, m.baseURL, m.cmdDone, m.lastCfg = nil, "", nil, ""
 			}
 			m.mu.Unlock()
 		}()
 		if err := m.waitReady(ctx); err == nil {
+			m.mu.Lock()
+			m.lastCfg = signature
+			m.mu.Unlock()
 			return nil
 		} else {
 			m.stopProcess(cmd, done)
@@ -283,6 +379,22 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 	}
 	return fmt.Errorf("%w: unable to start server", ErrEngineFailed)
+}
+
+func writeServerConfig(path string, cfg *serverConfig) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o600)
+}
+
+func cfgSignature(cfg *serverConfig) string {
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return "unmarshalable"
+	}
+	return string(data)
 }
 
 func (m *Manager) waitReady(ctx context.Context) error {
@@ -311,20 +423,70 @@ func (m *Manager) waitReady(ctx context.Context) error {
 	return errors.New("等待语音引擎就绪超时")
 }
 
+// speechOptions 返回各模型家族克隆合成时必须显式给出的选项。
+func speechOptions(family string) map[string]any {
+	switch family {
+	case "cosyvoice3":
+		return map[string]any{"template_name": "zero_shot"}
+	case "qwen3_tts":
+		// 不依赖参考文本也能克隆。
+		return map[string]any{"x_vector_only_mode": true}
+	default:
+		return map[string]any{}
+	}
+}
+
+// speechLanguage 把界面的语言取值转成各家族认识的语言标签。
+// 返回空字符串表示该家族自行判断语言，请求里不带 language 字段。
+func speechLanguage(family, language string) string {
+	switch family {
+	case "fish_audio", "voxcpm2":
+		return ""
+	case "index_tts2":
+		switch language {
+		case "zh", "en", "ja", "es", "ar":
+			return language
+		default:
+			return "auto"
+		}
+	case "fireredtts3":
+		switch language {
+		case "yue":
+			return "Cantonese"
+		case "en":
+			return "English"
+		case "ja":
+			return "Japanese"
+		case "ko":
+			return "Korean"
+		case "de":
+			return "German"
+		case "es":
+			return "Spanish"
+		case "fr":
+			return "French"
+		case "it":
+			return "Italian"
+		case "ru":
+			return "Russian"
+		default:
+			return "Chinese"
+		}
+	default:
+		return language
+	}
+}
+
 func (m *Manager) Synthesize(ctx context.Context, req Synthesis) ([]byte, error) {
 	if err := m.Start(ctx); err != nil {
 		return nil, err
 	}
-	options := map[string]any{}
-	switch req.ModelFamily {
-	case "cosyvoice3":
-		options["template_name"] = "zero_shot"
-	case "qwen3_tts":
-		options["x_vector_only_mode"] = true
-	}
 	body := map[string]any{
-		"model": m.modelID, "input": req.Text, "voice_ref": req.ReferencePath,
-		"language": req.Language, "response_format": "wav", "options": options,
+		"model": ttsEntryID, "input": req.Text, "voice_ref": req.ReferencePath,
+		"response_format": "wav", "options": speechOptions(req.ModelFamily),
+	}
+	if language := speechLanguage(req.ModelFamily, req.Language); language != "" {
+		body["language"] = language
 	}
 	if strings.TrimSpace(req.ReferenceText) != "" {
 		body["reference_text"] = req.ReferenceText
@@ -358,6 +520,78 @@ func (m *Manager) Synthesize(ctx context.Context, req Synthesis) ([]byte, error)
 		return nil, ErrInvalidAudio
 	}
 	return audio, nil
+}
+
+// taskResult 对应 POST /v1/tasks/run 的响应：audio 是 Base64 编码的 PCM16 WAV。
+type taskResult struct {
+	Audio      string `json:"audio"`
+	SampleRate int    `json:"sample_rate"`
+	Channels   int    `json:"channels"`
+}
+
+// Convert 把一段换声请求交给引擎的 vc 任务，返回换声后的 WAV。
+func (m *Manager) Convert(ctx context.Context, req Conversion) ([]byte, error) {
+	if err := m.Start(ctx); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	vcRegistered := m.vcPath != "" && fileExists(m.vcPath)
+	url := m.baseURL + "/v1/tasks/run"
+	m.mu.Unlock()
+	if !vcRegistered {
+		return nil, fmt.Errorf("%w：改音色模型尚未就绪", ErrModelMissing)
+	}
+	body := map[string]any{
+		"model": vcEntryID,
+		"request": map[string]any{
+			"audio":     req.AudioPath,
+			"voice_ref": req.ReferencePath,
+		},
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := m.client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrEngineFailed, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, fmt.Errorf("%w: HTTP %s: %s", ErrEngineFailed, resp.Status, strings.TrimSpace(string(data)))
+	}
+	var result taskResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, fmt.Errorf("%w: 转换结果无法解析: %v", ErrEngineFailed, err)
+	}
+	audio, err := decodeBase64WAV(result.Audio)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidAudio, err)
+	}
+	if len(audio) < 12 || string(audio[:4]) != "RIFF" || string(audio[8:12]) != "WAVE" {
+		return nil, ErrInvalidAudio
+	}
+	return audio, nil
+}
+
+func decodeBase64WAV(value string) ([]byte, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, errors.New("转换结果没有音频数据")
+	}
+	if prefix, rest, ok := strings.Cut(value, ","); ok && strings.HasPrefix(prefix, "data:") {
+		value = rest
+	}
+	return base64.StdEncoding.DecodeString(value)
 }
 
 func (m *Manager) Device() Device {

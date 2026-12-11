@@ -8,6 +8,7 @@ import (
 
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
+	"DubMan/internal/export"
 	"DubMan/internal/media"
 	"DubMan/internal/model"
 	"DubMan/internal/platform"
@@ -52,7 +53,10 @@ type app struct {
 	downloadModelID    *ui.Signal[string]
 	generationCancel   func()
 	downloadCancel     context.CancelFunc
-	samplePath         *ui.Signal[string]
+	samplePath         *ui.Signal[string] // 选中的样本原文件，试听直接播放它
+	sampleRefPath      string             // 按需生成一次、供引擎使用的短 WAV
+	sampleRefOwned     bool               // 参考 WAV 是否为应用生成的临时文件
+	sampleSourceOwned  bool               // 样本是否为应用自己产生的临时文件（录音）
 	sampleInfo         *ui.Signal[string]
 	samplePeaks        *ui.Signal[[]media.Peak]
 	recordPath         string
@@ -62,18 +66,21 @@ type app struct {
 	projects *ui.Signal[[]project]
 	voices   *ui.Signal[[]voice]
 
-	page   *ui.Signal[int]
-	openID *ui.Signal[string]
+	page     *ui.Signal[int]
+	openID   *ui.Signal[string]
+	darkMode *ui.Signal[bool]
 
-	selSpeaker  *ui.Signal[string]
-	selLine     *ui.Signal[int]
-	playhead    *ui.Signal[float64]
-	player      *ui.Signal[*ui.VideoPlayer]
-	audioPlayer *ui.Signal[*audio.Player]
-	generating  *ui.Signal[bool]
+	selSpeaker   *ui.Signal[string]
+	selLine      *ui.Signal[int]
+	scriptRole   *ui.Signal[string] // 台词面板当前查看的角色：all 或说话人 ID
+	nowLine      *ui.Signal[int]    // 播放头所在的台词，用于高亮
+	scriptScroll *ui.ScrollState    // 右侧台词表的滚动位置
+	playhead     *ui.Signal[float64]
+	player       *ui.Signal[*ui.VideoPlayer]
+	audioPlayer  *ui.Signal[*audio.Player]
+	generating   *ui.Signal[bool]
 
 	query       *ui.Signal[string]
-	voiceTab    *ui.Signal[int]
 	voiceDetail *ui.Signal[*voice]
 
 	voiceDeleteAsk     *ui.Signal[bool]
@@ -122,6 +129,29 @@ type app struct {
 	ttsCancel     context.CancelFunc
 	ttsJob        int
 
+	// 视频改音色：一个视频 + 一个声音，按段换声后拼回整条音轨。
+	dub           *ui.Signal[*model.Dub] // nil 表示还没有任务
+	dubVoiceID    *ui.Signal[string]
+	dubModelID    *ui.Signal[string]
+	dubWorking    *ui.Signal[bool]
+	dubStage      *ui.Signal[string] // splitting / converting / assembling
+	dubProgress   *ui.Signal[string]
+	dubRatio      *ui.Signal[float64]
+	dubError      *ui.Signal[string]
+	dubErrorIndex int // 出错段的编号，0 表示不是段错误
+	dubRetryOnly  int // 单段重试时的段编号，0 表示全部待处理段
+	dubJob        int
+	dubCancel     context.CancelFunc
+	dubPlaying    *ui.Signal[bool]
+
+	dubExporting    *ui.Signal[bool]
+	dubExportRatio  *ui.Signal[float64]
+	dubExportText   *ui.Signal[string]
+	dubExportError  *ui.Signal[string]
+	dubExportCancel context.CancelFunc
+	dubExportJob    int
+	muxer           export.Muxer
+
 	exportDir *ui.Signal[string]
 
 	nextProject int
@@ -134,18 +164,22 @@ func newApp() *app {
 		projects: ui.NewSignalFunc([]project(nil), nil),
 		voices:   ui.NewSignalFunc([]voice(nil), nil),
 
-		page:   ui.NewSignal(0),
-		openID: ui.NewSignal(""),
+		// 新装先引导到声音库：克隆一个音色，再去转语音或改音色。
+		page:     ui.NewSignal(pageVoices),
+		openID:   ui.NewSignal(""),
+		darkMode: ui.NewSignal(false),
 
-		selSpeaker:  ui.NewSignal(""),
-		selLine:     ui.NewSignal(0),
-		playhead:    ui.NewSignal(0.0),
-		player:      ui.NewSignal[*ui.VideoPlayer](nil),
-		audioPlayer: ui.NewSignal[*audio.Player](nil),
-		generating:  ui.NewSignal(false),
+		selSpeaker:   ui.NewSignal(""),
+		selLine:      ui.NewSignal(0),
+		scriptRole:   ui.NewSignal("all"),
+		nowLine:      ui.NewSignal(0),
+		scriptScroll: ui.NewScrollState(),
+		playhead:     ui.NewSignal(0.0),
+		player:       ui.NewSignal[*ui.VideoPlayer](nil),
+		audioPlayer:  ui.NewSignal[*audio.Player](nil),
+		generating:   ui.NewSignal(false),
 
 		query:       ui.NewSignal(""),
-		voiceTab:    ui.NewSignal(0),
 		voiceDetail: ui.NewSignal[*voice](nil),
 
 		voiceDeleteAsk:   ui.NewSignal(false),
@@ -183,6 +217,20 @@ func newApp() *app {
 		ttsPeaks:      ui.NewSignalFunc([]model.Peak(nil), nil),
 		ttsError:      ui.NewSignal(""),
 
+		dub:            ui.NewSignal[*model.Dub](nil),
+		dubVoiceID:     ui.NewSignal(""),
+		dubModelID:     ui.NewSignal(""),
+		dubWorking:     ui.NewSignal(false),
+		dubStage:       ui.NewSignal(""),
+		dubProgress:    ui.NewSignal(""),
+		dubRatio:       ui.NewSignal(0.0),
+		dubError:       ui.NewSignal(""),
+		dubPlaying:     ui.NewSignal(false),
+		dubExporting:   ui.NewSignal(false),
+		dubExportRatio: ui.NewSignal(0.0),
+		dubExportText:  ui.NewSignal(""),
+		dubExportError: ui.NewSignal(""),
+
 		exportDir: ui.NewSignal(defaultExportDir()),
 
 		engineState:        ui.NewSignal("尚未探测"),
@@ -212,11 +260,14 @@ func New(userData string) (*Application, error) {
 	a := newApp()
 	a.store, a.userData = st, userData
 	a.media = media.New()
-	a.downloader = download.New(userData)
+	// 引擎工作文件（voices、logs）和下载的模型放在开发版与发布版共用的
+	// 目录里，避免同一个模型被两份重复下载。
+	shared := platform.ResolveSharedDir(userData)
+	a.downloader = download.New(shared)
 	if r, err := voicerec.NewRecorder(); err == nil {
 		a.recorder = r
 	}
-	manager := engine.New(userData, platform.ResolveEngineDir())
+	manager := engine.New(shared, platform.ResolveEngineDir())
 	a.engine = manager
 	projects, voices, err := st.Load()
 	if err != nil {
@@ -265,6 +316,31 @@ func New(userData string) (*Application, error) {
 	if v, err := st.GetSetting("export_dir"); err == nil && v != "" {
 		a.exportDir.Set(v)
 	}
+	if v, err := st.GetSetting("theme"); err == nil {
+		a.darkMode.Set(v == "dark")
+	}
+	a.muxer = export.NewFFmpeg("")
+	a.dubModelID.Set(defaultDubModel(a.modelAvailableIDs.Peek()))
+	if id := a.dubModelID.Peek(); id != "" {
+		if v, err := st.GetSetting("dub_model_id"); err == nil && v != "" && a.modelIsAvailable(v) {
+			a.dubModelID.Set(v)
+		}
+		a.syncDubModel()
+	}
+	dubs, err := st.LoadDubs()
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("读取改音色任务失败: %w", err)
+	}
+	if len(dubs) > 0 {
+		latest := dubs[len(dubs)-1]
+		a.dub.Set(&latest)
+		if id := latest.VoiceID; id != "" {
+			if _, ok := findVoiceIn(a.voices.Peek(), id); ok {
+				a.dubVoiceID.Set(id)
+			}
+		}
+	}
 	return a, nil
 }
 
@@ -276,6 +352,8 @@ func (a *app) Close() error {
 	a.cancelTTS()
 	a.stopTTSSample()
 	a.clearTTSResult()
+	a.cancelDub()
+	a.cancelDubExport()
 	if a.downloadCancel != nil {
 		a.downloadCancel()
 	}

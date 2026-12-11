@@ -39,6 +39,17 @@ type Service struct{}
 func New() *Service { return &Service{} }
 
 func (s *Service) Convert(ctxPath, outputPath string) (Quality, error) {
+	return s.convert(ctxPath, outputPath, 0)
+}
+
+// ConvertSegment converts at most the first maxSeconds of the source. Engine
+// reference audio only needs a short clip, so decoding a long upload in full
+// is wasted work. A maxSeconds <= 0 means the whole file.
+func (s *Service) ConvertSegment(ctxPath, outputPath string, maxSeconds float64) (Quality, error) {
+	return s.convert(ctxPath, outputPath, maxSeconds)
+}
+
+func (s *Service) convert(ctxPath, outputPath string, maxSeconds float64) (Quality, error) {
 	in, err := os.Open(ctxPath)
 	if err != nil {
 		return Quality{}, err
@@ -123,6 +134,9 @@ func (s *Service) Convert(ctxPath, outputPath string) (Quality, error) {
 			return Quality{}, err
 		}
 		dataBytes += chunkBytes
+		if maxSeconds > 0 && float64(frames)/float64(rate) >= maxSeconds {
+			break
+		}
 		if readErr == io.EOF {
 			break
 		}
@@ -216,6 +230,15 @@ func writeAll(w io.Writer, data []byte) error {
 
 // Peaks 解码音频文件并计算用于绘制波形的峰值，不写任何文件。
 func (s *Service) Peaks(path string) ([]Peak, error) {
+	return s.peaks(path, 0)
+}
+
+// PeaksSegment 只解码开头 maxSeconds 的峰值，供大文件快速预览；maxSeconds <= 0 表示整段。
+func (s *Service) PeaksSegment(path string, maxSeconds float64) ([]Peak, error) {
+	return s.peaks(path, maxSeconds)
+}
+
+func (s *Service) peaks(path string, maxSeconds float64) ([]Peak, error) {
 	in, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -256,6 +279,9 @@ func (s *Service) Peaks(path string) ([]Peak, error) {
 				current, peakFrames = Peak{Min: 1, Max: -1}, 0
 			}
 		}
+		if maxSeconds > 0 && float64(frames)/float64(rate) >= maxSeconds {
+			break
+		}
 		if readErr == io.EOF {
 			break
 		}
@@ -273,6 +299,24 @@ func (s *Service) Peaks(path string) ([]Peak, error) {
 		return nil, errors.New("样本没有可播放的音频")
 	}
 	return peaks, nil
+}
+
+// Duration 只读取容器的时长信息，不解码音频数据，用于选文件后立刻显示时长。
+func (s *Service) Duration(path string) (time.Duration, error) {
+	in, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer in.Close()
+	d, _, err := audio.NewDecoder(in)
+	if err != nil {
+		return 0, fmt.Errorf("无法读取时长: %w", err)
+	}
+	frames := d.Len()
+	if frames < 0 {
+		return 0, errors.New("该文件未提供时长信息")
+	}
+	return time.Duration(float64(frames) / float64(d.SampleRate()) * float64(time.Second)), nil
 }
 
 func (s *Service) Play(path string) (*audio.Player, error) {

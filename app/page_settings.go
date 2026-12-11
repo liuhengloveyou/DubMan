@@ -17,23 +17,25 @@ func (a *app) settingsPage() {
 		ui.Watch(a.exportDir.Get, func(v, _ string) {
 			_ = a.store.SetSetting("export_dir", v)
 		})
+		ui.Watch(a.darkMode.Get, func(dark, _ bool) {
+			mode := "light"
+			if dark {
+				mode = "dark"
+			}
+			_ = a.store.SetSetting("theme", mode)
+		})
 	}
 
-	ui.Column().Style(fill, s.Background(canvas)).Children(func() {
-		ui.Row().Style(s.Padding(26, 36, 16, 36), s.Align(s.End), s.Justify(s.SpaceBetween), s.NoShrink(true)).
-			Children(func() {
-				ui.Column().Style(s.Gap(5)).Children(func() {
-					ui.Text("设置").Style(h1)
-					ui.Text("本地配音只需两步准备：检查引擎，再选择并下载一个模型。").
-						Style(s.FontSize(13), s.TextColor(ink2))
-				})
-				pill("本地处理", okCol, s.Hex("#EAF6F1"))
-			})
+	ui.Column().Style(fill).Children(func() {
+		a.pageHeader(820, "应用设置", func() {
+			pill("本地处理", okCol, okSurface)
+		})
 
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
 			ui.Column().
-				Style(s.Padding(4, 36, 40, 36), s.Gap(14), s.Width(s.Fill), s.MaxWidth(820), s.AlignSelf(s.Center)).
+				Style(s.Padding(20, 36, 40, 36), s.Gap(14), s.Width(s.Fill), s.MaxWidth(820), s.AlignSelf(s.Center)).
 				Children(func() {
+					a.appearanceSettingsCard()
 					a.engineSettingsCard()
 					a.modelSettingsCard()
 					a.storageSettingsCard()
@@ -43,23 +45,40 @@ func (a *app) settingsPage() {
 	})
 }
 
+func (a *app) appearanceSettingsCard() {
+	settingsCard("00 · 外观", "主题只影响界面配色，不改变音频处理与生成结果。", func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+				ui.Text("外观模式").Style(s.FontSize(fsBody), s.FontWeight(s.Medium), s.TextColor(ink))
+				ui.Text(func() string {
+					if a.darkMode.Get() {
+						return "当前：深色"
+					}
+					return "当前：浅色"
+				}).Style(s.FontSize(fsMicro), s.TextColor(ink3))
+			})
+			ui.Switch(a.darkMode, "深色主题")
+		})
+	})
+}
+
 func (a *app) engineSettingsCard() {
 	settingsCard("01 · 本地语音引擎", "引擎随应用安装包提供。软件启动时自动检测一次；有可用 GPU 时优先使用。", func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Text("当前状态").Style(s.FontSize(10.5), s.TextColor(ink3))
+			ui.Text("当前状态").Style(s.FontSize(fsCaption), s.TextColor(ink3))
 			ui.Box().Style(s.Grow(1))
 			ui.Text(func() string { return engineStatusLabel(a.engineState.Get()) }).
-				Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(ink))
+				Style(s.FontSize(fsMicro), s.FontWeight(s.Semibold), s.TextColor(ink))
 		})
 
 		ui.Show(func() bool { return a.engineError.Get() != "" }, func() {
-			ui.Row().Style(s.Padding(9, 10), s.Radius(8), s.Background(s.Hex("#FDEDEE"))).
+			ui.Row().Style(s.Padding(9, 10), s.Radius(8), s.Background(badSurface)).
 				Children(func() {
 					ui.Column().Style(s.Gap(3)).Children(func() {
 						ui.Text(func() string { return a.engineError.Get() }).
-							Style(s.FontSize(10), s.TextColor(badCol), s.LineHeight(1.45))
+							Style(s.FontSize(fsMicro), s.TextColor(badCol), s.LineHeight(1.45))
 						ui.Text("修复引擎或驱动后重启软件，会重新检测一次。").
-							Style(s.FontSize(9), s.TextColor(ink3))
+							Style(s.FontSize(fsMicro), s.TextColor(ink3))
 					})
 				})
 		})
@@ -74,13 +93,13 @@ func (a *app) engineSettingsCard() {
 						func(d engine.Device) {
 							ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 								ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(accent))
-								ui.Text(engineDeviceLabel(d)).Style(s.FontSize(10), s.TextColor(ink2), s.Grow(1))
+								ui.Text(engineDeviceLabel(d)).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.Grow(1))
 							})
 						},
 					)
 				}, func() {
 					ui.Text("未检测到兼容 GPU；生成时将使用 CPU。").
-						Style(s.FontSize(10), s.TextColor(ink2))
+						Style(s.FontSize(fsMicro), s.TextColor(ink2))
 				})
 			})
 		})
@@ -100,37 +119,53 @@ func (a *app) gpuDevices() []engine.Device {
 
 func (a *app) modelSettingsCard() {
 	settingsCard("02 · 语音模型", "点击卡片选定模型；下载、进度和安装状态都显示在对应卡片内。", func() {
-		a.modelList()
+		a.modelList(false)
 	})
 }
 
 // modelList 是设置页与模型弹窗共用的模型卡片列表。
-func (a *app) modelList() {
+// compact 用于更窄的模型弹窗：隐藏「建议GPU内存」列，其余列按宽度自适应。
+func (a *app) modelList(compact bool) {
+	sizeW, memW, actW := float32(70), float32(115), float32(132)
+	if compact {
+		sizeW, memW, actW = 60, 0, 108
+	}
 	ui.Row().Style(s.Gap(10), s.Align(s.Center), s.PaddingX(10), s.PaddingBottom(3)).Children(func() {
 		ui.Box().Style(s.Width(24), s.NoShrink(true))
-		ui.Text("模型与用途").Style(s.Grow(1), s.FontSize(8.5), s.TextColor(ink3))
-		ui.Column().Style(s.Width(70), s.Align(s.End)).Children(func() {
-			ui.Text("下载大小").Style(s.FontSize(8.5), s.TextColor(ink3))
+		ui.Text("模型与用途").Style(s.Grow(1), s.FontSize(fsMicro), s.TextColor(ink3))
+		ui.Column().Style(s.Width(sizeW), s.Align(s.End), s.NoShrink(true)).Children(func() {
+			ui.Text("下载大小").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 		})
-		ui.Column().Style(s.Width(115), s.Align(s.End)).Children(func() {
-			ui.Text("建议图形内存").Style(s.FontSize(8.5), s.TextColor(ink3))
+		ui.Show(func() bool { return memW > 0 }, func() {
+			ui.Column().Style(s.Width(memW), s.Align(s.End), s.NoShrink(true)).Children(func() {
+				ui.Text("建议GPU内存").Style(s.FontSize(fsMicro), s.TextColor(ink3))
+			})
 		})
-		ui.Column().Style(s.Width(132), s.Align(s.End), s.NoShrink(true)).Children(func() {
-			ui.Text("操作").Style(s.FontSize(8.5), s.TextColor(ink3))
+		ui.Column().Style(s.Width(actW), s.Align(s.End), s.NoShrink(true)).Children(func() {
+			ui.Text("操作").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 		})
 	})
 	ui.Column().Style(s.Gap(7)).Children(func() {
 		for _, model := range download.Models {
-			a.modelChoice(model)
+			a.modelChoice(model, sizeW, memW, actW)
 		}
 	})
 
 	ui.Text("下载中断后可续传；失败时可重试。").
-		Style(s.FontSize(9.5), s.TextColor(ink3))
+		Style(s.FontSize(fsMicro), s.TextColor(ink3))
 }
 
-func (a *app) modelChoice(model download.Model) {
-	selected := func() bool { return a.modelID.Get() == model.ID }
+func (a *app) modelChoice(model download.Model, sizeW, memW, actW float32) {
+	progressW := actW
+	if memW > 0 {
+		progressW = 115
+	}
+	selected := func() bool {
+		if download.ModelTask(model.ID) == "vc" {
+			return a.dubModelID.Get() == model.ID
+		}
+		return a.modelID.Get() == model.ID
+	}
 	available := func() bool { return a.modelIsAvailable(model.ID) }
 	downloading := func() bool {
 		return a.modelProgress.Get() != "" && a.downloadModelID.Get() == model.ID
@@ -170,44 +205,59 @@ func (a *app) modelChoice(model download.Model) {
 									})
 								})
 							ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
-								ui.Text(model.Name).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(ink))
-								ui.Text(model.Description).Style(s.FontSize(9.5), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
+								ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+									ui.Text(model.Name).Style(s.FontSize(fsMicro), s.FontWeight(s.Semibold), s.TextColor(ink))
+									ui.Show(func() bool { return download.ModelTask(model.ID) == "vc" }, func() {
+										pill("改音色", accentInk, accentSoft)
+									})
+								})
+								ui.Text(model.Description).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
 							})
 						})
 					})
-				ui.Column().Style(s.Width(70), s.Align(s.End), s.NoShrink(true)).Children(func() {
-					ui.Text(model.Size).Style(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(ink2))
+				ui.Column().Style(s.Width(sizeW), s.Align(s.End), s.NoShrink(true)).Children(func() {
+					ui.Text(model.Size).Style(s.FontSize(fsMicro), s.FontWeight(s.Medium), s.TextColor(ink2))
 				})
-				ui.Column().Style(s.Width(115), s.Align(s.End), s.NoShrink(true)).Children(func() {
-					ui.Text(model.Memory).Style(s.FontSize(9), s.TextColor(ink3))
+				ui.Show(func() bool { return memW > 0 }, func() {
+					ui.Column().Style(s.Width(memW), s.Align(s.End), s.NoShrink(true)).Children(func() {
+						ui.Text(model.Memory).Style(s.FontSize(fsMicro), s.TextColor(ink3))
+					})
 				})
-				ui.Column().Style(s.Width(132), s.Align(s.End), s.NoShrink(true)).Children(func() {
+				ui.Column().Style(s.Width(actW), s.Align(s.End), s.NoShrink(true)).Children(func() {
 					ui.Show(downloading, func() {
 						ui.Button("取消下载").OnClick(a.cancelModelDownload).
-							Style(s.Padding(6, 8), s.FontSize(9.5), s.TextColor(badCol))
+							Style(s.Padding(6, 8), s.FontSize(fsMicro), s.TextColor(badCol))
 					}, func() {
 						ui.Show(available, func() {
 							ui.Show(selected, func() {
-								pill("当前使用 · 已下载", okCol, s.Hex("#EAF6F1"))
+								pill("当前使用 · 已下载", okCol, okSurface)
 							}, func() {
 								pill("已下载", ink2, line2)
 							})
 						}, func() {
-							label := func() string {
-								if selected() {
-									return "下载此模型"
+							download := func() {
+								if !selected() {
+									a.selectModel(model.ID)
 								}
-								return "选择并下载"
+								// 目标就是这一行的模型：vc 行不能被已下载的
+								// TTS 模型顶掉（那会立刻提示「下载完成」）。
+								a.downloadModelFor(model.ID)
 							}
-							ui.PrimaryButton(label).
-								Disabled(func() bool { return a.modelProgress.Get() != "" }).
-								OnClick(func() {
-									if !selected() {
-										a.selectModel(model.ID)
-									}
-									a.downloadModel()
-								}).
-								Style(s.Padding(6, 8), s.FontSize(9.5))
+							// 一屏只留一个实心主按钮：只有当前选中的模型用主色实心，
+							// 其余用描边按钮，避免整列都是橙块。
+							ui.Show(selected, func() {
+								ui.PrimaryButton("下载此模型").
+									Disabled(func() bool { return a.modelProgress.Get() != "" }).
+									OnClick(download).
+									Style(s.Padding(6, 8), s.FontSize(fsMicro))
+							}, func() {
+								ui.Button("选择并下载").
+									Disabled(func() bool { return a.modelProgress.Get() != "" }).
+									OnClick(download).
+									Style(s.Padding(6, 8), s.Radius(8), s.FontSize(fsMicro),
+										s.Background(card), s.BorderWidth(1), s.BorderColor(ruleStrong),
+										s.TextColor(accentInk))
+							})
 						})
 					})
 				})
@@ -216,17 +266,17 @@ func (a *app) modelChoice(model download.Model) {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 					ui.Box().Style(s.Width(24), s.NoShrink(true))
 					ui.Text(func() string { return a.modelProgress.Get() }).
-						Style(s.Grow(1), s.FontSize(8.5), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"))
+						Style(s.Grow(1), s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"))
 					ui.ProgressBar(func() float64 { return a.modelProgressRatio.Get() }).
-						Style(s.Width(115), s.Height(5), s.NoShrink(true))
-					ui.Box().Style(s.Width(132), s.NoShrink(true))
+						Style(s.Width(progressW), s.Height(5), s.NoShrink(true))
+					ui.Box().Style(s.Width(actW), s.NoShrink(true))
 				})
 			})
 			ui.Show(func() bool { return a.modelErrorID.Get() == model.ID && a.modelError.Get() != "" }, func() {
 				ui.Row().Style(s.Gap(10)).Children(func() {
 					ui.Box().Style(s.Width(24), s.NoShrink(true))
 					ui.Text(func() string { return a.modelError.Get() }).
-						Style(s.Grow(1), s.FontSize(9.5), s.TextColor(badCol), s.LineHeight(1.4))
+						Style(s.Grow(1), s.FontSize(fsMicro), s.TextColor(badCol), s.LineHeight(1.4))
 				})
 			})
 		})
@@ -240,26 +290,26 @@ func (a *app) storageSettingsCard() {
 					Style(s.Padding(6, 9), s.Radius(8), s.Background(canvas), s.BorderWidth(1), s.BorderColor(rule), s.MaxWidth(245)).
 					Children(func() {
 						ui.Text(func() string { return a.exportDir.Get() }).
-							Style(s.FontSize(10), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"))
+							Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"))
 					})
 				secondaryWithIcon("更改", icoFolder, a.pickExportDir)
 			})
 		})
 		ui.Divider().Style(s.Background(rule))
 		settingsRow("本地数据目录", a.userData, func() {
-			ui.Text("自动保存").Style(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(okCol))
+			ui.Text("自动保存").Style(s.FontSize(fsMicro), s.FontWeight(s.Medium), s.TextColor(okCol))
 		})
 	})
 }
 
 func (a *app) capabilityNote() {
-	ui.Row().Style(s.Padding(13, 15), s.Gap(10), s.Align(s.Start), s.Radius(10), s.Background(s.Hex("#EFF3FA"))).
+	ui.Row().Style(s.Padding(13, 15), s.Gap(10), s.Align(s.Start), s.Radius(10), s.Background(infoSurface)).
 		Children(func() {
-			ui.Icon(icoInfo).Style(s.Width(15), s.Height(15), s.TextColor(s.Hex("#536A91")))
+			ui.Icon(icoInfo).Style(s.Width(15), s.Height(15), s.TextColor(info))
 			ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
-				ui.Text("当前版本需要手动整理台词").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#34435E")))
-				ui.Text("不会自动转写或识别说话人；导出操作只记录路径，不会混音生成视频。").
-					Style(s.FontSize(9.5), s.TextColor(s.Hex("#536A91")), s.LineHeight(1.45))
+				ui.Text("转语音项目仍需手动整理台词").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(infoInk))
+				ui.Text("不会自动转写或识别说话人；转语音项目的导出操作只记录路径。需要直接换音色并导出成片，请用「改音色」页。").
+					Style(s.FontSize(fsMicro), s.TextColor(info), s.LineHeight(1.45))
 			})
 		})
 }
@@ -312,8 +362,8 @@ func settingsCard(title, sub string, body func()) {
 		Style(cardStyle, s.Padding(16), s.Gap(12), s.Background(card)).
 		Children(func() {
 			ui.Column().Style(s.Gap(3)).Children(func() {
-				ui.Text(title).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(ink))
-				ui.Text(sub).Style(s.FontSize(10.5), s.TextColor(ink3), s.MaxLines(2))
+				ui.Text(title).Style(s.FontSize(fsBody), s.FontWeight(s.Semibold), s.TextColor(ink))
+				ui.Text(sub).Style(s.FontSize(fsCaption), s.TextColor(ink3), s.MaxLines(2))
 			})
 			ui.Divider().Style(s.Background(rule))
 			body()
@@ -323,12 +373,12 @@ func settingsCard(title, sub string, body func()) {
 func settingsRow(title string, sub any, control func()) {
 	ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
 		ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
-			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(ink))
+			ui.Text(title).Style(s.FontSize(fsCaption), s.FontWeight(s.Medium), s.TextColor(ink))
 			switch value := sub.(type) {
 			case string:
-				ui.Text(value).Style(s.FontSize(10), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
+				ui.Text(value).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
 			case func() string:
-				ui.Text(value).Style(s.FontSize(10), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
+				ui.Text(value).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
 			}
 		})
 		control()

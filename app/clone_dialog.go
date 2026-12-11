@@ -21,6 +21,7 @@ func (a *app) startClone(speakerID string) {
 	a.recordError.Set("")
 	a.recordSeconds.Set(0)
 	a.recordLevel.Set(0)
+	a.releaseSample()
 	a.samplePath.Set("")
 	a.sampleInfo.Set("")
 	a.samplePeaks.Set(nil)
@@ -41,9 +42,7 @@ func (a *app) closeClone() {
 	}
 	a.clonePreviewJob++
 	a.closeAudioPlayer()
-	if path := a.samplePath.Peek(); path != "" {
-		_ = os.Remove(path)
-	}
+	a.releaseSample()
 	a.samplePath.Set("")
 	a.clonePreview.Set(false)
 	a.cloneSynthesis.Set(false)
@@ -73,7 +72,7 @@ func (a *app) cloneDialog() {
 		panel.Style(s.Width(560), s.Padding(0), s.Radius(18), s.Gap(0), s.Background(card), s.Overflow(s.Clip))
 		ui.Row().Style(s.Padding(18, 22, 10, 22), s.Align(s.Start)).Children(func() {
 			ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
-				ui.Text("克隆新声音").Style(s.FontSize(19), s.FontWeight(s.Bold), s.TextColor(ink))
+				ui.Text("克隆新声音").Style(s.FontSize(fsDialog), s.FontWeight(s.Bold), s.TextColor(ink))
 				ui.Text("上传一段清晰的样本，保存后即可用来配音。").Style(mutedSm)
 			})
 			ghostIconButton("关闭", icoClose, a.closeClone)
@@ -96,14 +95,14 @@ func (a *app) cloneDialog() {
 						}
 						return s.Background(line2)
 					})).Children(func() {
-					ui.Text(fmt.Sprintf("%d", i+1)).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.Dynamic(func() s.Attr {
+					ui.Text(fmt.Sprintf("%d", i+1)).Style(s.FontSize(fsMicro), s.FontWeight(s.Semibold), s.Dynamic(func() s.Attr {
 						if a.cloneStep.Get() >= i {
 							return s.TextColor(card)
 						}
 						return s.TextColor(ink3)
 					}))
 				})
-				ui.Text(label).Style(s.FontSize(11), s.NoShrink(true), s.Dynamic(func() s.Attr {
+				ui.Text(label).Style(s.FontSize(fsMicro), s.NoShrink(true), s.Dynamic(func() s.Attr {
 					if a.cloneStep.Get() == i {
 						return s.Of(s.TextColor(ink), s.FontWeight(s.Semibold))
 					}
@@ -170,7 +169,7 @@ func (a *app) cloneSampleStep() {
 							}
 							a.cloneMode.Set(mode)
 						}).
-						Style(s.PaddingX(14), s.PaddingY(5), s.FontSize(11), s.Radius(7), s.BorderWidth(0),
+						Style(s.PaddingX(14), s.PaddingY(5), s.FontSize(fsMicro), s.Radius(7), s.BorderWidth(0),
 							s.Dynamic(func() s.Attr {
 								if a.cloneMode.Get() == mode {
 									return s.Of(s.Background(card), s.TextColor(accentInk), s.FontWeight(s.Semibold))
@@ -181,7 +180,7 @@ func (a *app) cloneSampleStep() {
 			})
 			// 麦克风提示放在分段控件下面，不混在灰条里。
 			ui.Show(func() bool { return a.recorder == nil }, func() {
-				ui.Text("麦克风不可用").Style(s.FontSize(9.5), s.TextColor(ink3))
+				ui.Text("麦克风不可用").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 			})
 			ui.DynamicOn(a.cloneMode.Get, func(mode int) {
 				if mode == cloneByRecord {
@@ -199,17 +198,17 @@ func (a *app) cloneSampleStep() {
 func (a *app) cloneUploadPanel() {
 	ui.Column().Style(
 		s.Width(s.Fill), s.MinHeight(164), s.Gap(10), s.Radius(12), s.Padding(22),
-		s.Background(s.Hex("#FAFBFC")), s.BorderWidth(1.5), s.BorderColor(s.Hex("#DFE3EA")),
+		s.Background(surfaceSubtle), s.BorderWidth(1.5), s.BorderColor(ruleStrong),
 		s.Align(s.Center), s.Justify(s.Center),
 	).Children(func() {
 		ui.Icon(icoWave).Style(s.Width(28), s.Height(28), s.TextColor(accent))
-		ui.Text("上传音频或视频样本").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(ink))
-		ui.Text("支持音频或视频文件，建议清晰、单人语音。").Style(s.FontSize(10.5), s.TextColor(ink3))
-		ui.Text("请只使用本人或已获授权的声音。").Style(s.FontSize(9.5), s.TextColor(ink3))
+		ui.Text("上传音频或视频样本").Style(s.FontSize(fsBody), s.FontWeight(s.Semibold), s.TextColor(ink))
+		ui.Text("支持音频或视频文件，建议清晰、单人语音。").Style(s.FontSize(fsCaption), s.TextColor(ink3))
+		ui.Text("请只使用本人或已获授权的声音。").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 		secondaryWithIcon("选择文件", icoUpload, a.pickCloneSample)
 		ui.Show(func() bool { return a.cloneUploadError.Get() != "" }, func() {
 			ui.Text(func() string { return a.cloneUploadError.Get() }).
-				Style(s.FontSize(10), s.TextColor(badCol), s.TextAlign(s.Center), s.LineHeight(1.4))
+				Style(s.FontSize(fsMicro), s.TextColor(badCol), s.TextAlign(s.Center), s.LineHeight(1.4))
 		})
 	})
 }
@@ -217,13 +216,13 @@ func (a *app) cloneUploadPanel() {
 func (a *app) cloneRecordPanel() {
 	ui.Column().Style(
 		s.Width(s.Fill), s.Gap(9), s.Radius(12), s.Padding(14),
-		s.Background(s.Hex("#FAFBFC")), s.BorderWidth(1.5), s.BorderColor(s.Hex("#DFE3EA")),
+		s.Background(surfaceSubtle), s.BorderWidth(1.5), s.BorderColor(ruleStrong),
 	).Children(func() {
-		ui.Text("请朗读下面这段文字").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(ink))
+		ui.Text("请朗读下面这段文字").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink))
 		ui.TextArea(a.cloneRecordText).Lines(2, 4).
 			Placeholder("输入你要朗读的文字，录完会自动填入样本台词。").
 			Label("朗读文字").
-			Style(s.Width(s.Fill), s.FontSize(11.5), s.LineHeight(1.45), s.Padding(9),
+			Style(s.Width(s.Fill), s.FontSize(fsCaption), s.LineHeight(1.45), s.Padding(9),
 				s.Radius(8), s.BorderWidth(1), s.BorderColor(rule))
 		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Button(func() string {
@@ -234,61 +233,59 @@ func (a *app) cloneRecordPanel() {
 			}).
 				Disabled(func() bool { return strings.TrimSpace(a.cloneRecordText.Get()) == "" }).
 				OnClick(a.toggleCloneRecording).
-				Style(s.Padding(7, 12), s.FontSize(10.5), s.FontWeight(s.Medium), s.Radius(8),
+				Style(s.Padding(7, 12), s.FontSize(fsCaption), s.FontWeight(s.Medium), s.Radius(8),
 					s.Background(accentSoft), s.BorderWidth(0), s.TextColor(accentInk))
-			ui.Text(a.recordClock).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(ink2))
+			ui.Text(a.recordClock).Style(s.FontSize(fsMicro), s.FontWeight(s.Medium), s.TextColor(ink2))
 			ui.ProgressBar(func() float64 { return a.recordLevel.Get() }).
 				Style(s.Width(120), s.Height(5))
 			ui.Box().Style(s.Grow(1))
 			ui.Show(a.recording, func() {
 				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 					ui.Spinner().Style(s.Width(11), s.Height(11))
-					ui.Text("正在录音").Style(s.FontSize(10), s.TextColor(ink2))
+					ui.Text("正在录音").Style(s.FontSize(fsMicro), s.TextColor(ink2))
 				})
 			})
 		})
 		ui.Text("最长 30 秒，录音只保存在本机；请只录入本人或已获授权的声音。").
-			Style(s.FontSize(9.5), s.TextColor(ink3), s.LineHeight(1.4))
+			Style(s.FontSize(fsMicro), s.TextColor(ink3), s.LineHeight(1.4))
 		ui.Show(func() bool { return a.recordError.Get() != "" }, func() {
 			ui.Text(func() string { return a.recordError.Get() }).
-				Style(s.FontSize(10), s.TextColor(badCol), s.LineHeight(1.4))
+				Style(s.FontSize(fsMicro), s.TextColor(badCol), s.LineHeight(1.4))
 		})
 	})
 }
 
 func (a *app) cloneSampleReady() {
 	ui.Column().Style(s.Gap(10)).Children(func() {
-		ui.Row().Style(s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Radius(10), s.Background(s.Hex("#F8F9FB"))).Children(func() {
+		ui.Row().Style(s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Radius(10), s.Background(surfaceSubtle)).Children(func() {
 			ui.Icon(icoCheck).Style(s.Width(16), s.Height(16), s.TextColor(okCol))
 			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
-				ui.Text(func() string { return a.cloneSample.Get() }).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(ink))
-				ui.Text(func() string { return a.sampleInfo.Get() }).Style(s.FontSize(9.5), s.TextColor(ink3), s.MaxLines(2))
+				ui.Text(func() string { return a.cloneSample.Get() }).Style(s.FontSize(fsCaption), s.FontWeight(s.Medium), s.TextColor(ink))
+				ui.Text(func() string { return a.sampleInfo.Get() }).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.MaxLines(2))
 			})
-			ui.Text("播放样本").Style(s.FontSize(10.5), s.TextColor(accentInk), s.Cursor(s.CursorPointer)).OnClick(a.previewCloneSample)
-			ui.Text("重新上传").Style(s.FontSize(10.5), s.TextColor(accentInk), s.Cursor(s.CursorPointer)).OnClick(a.pickCloneSample)
+			ui.Text("播放样本").Style(s.FontSize(fsCaption), s.TextColor(accentInk), s.Cursor(s.CursorPointer)).OnClick(a.previewCloneSample)
+			ui.Text("重新上传").Style(s.FontSize(fsCaption), s.TextColor(accentInk), s.Cursor(s.CursorPointer)).OnClick(a.pickCloneSample)
 			ui.Show(func() bool { return a.recorder != nil }, func() {
-				ui.Text("重新录音").Style(s.FontSize(10.5), s.TextColor(accentInk), s.Cursor(s.CursorPointer)).OnClick(func() {
+				ui.Text("重新录音").Style(s.FontSize(fsCaption), s.TextColor(accentInk), s.Cursor(s.CursorPointer)).OnClick(func() {
 					a.removeCloneSample()
 					a.cloneMode.Set(cloneByRecord)
 				})
 			})
-			ui.Text("移除").Style(s.FontSize(10.5), s.TextColor(ink3), s.Cursor(s.CursorPointer)).OnClick(a.removeCloneSample)
+			ui.Text("移除").Style(s.FontSize(fsCaption), s.TextColor(ink3), s.Cursor(s.CursorPointer)).OnClick(a.removeCloneSample)
 		})
-		ui.Box().Style(s.Height(82), s.Width(s.Fill), s.Radius(10), s.Background(s.Hex("#F8F9FB")), s.Padding(8, 12)).
+		ui.Box().Style(s.Height(82), s.Width(s.Fill), s.Radius(10), s.Background(surfaceSubtle), s.Padding(8, 12)).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				drawAudioPeaks(pt, r, a.samplePeaks.Peek(), accent, s.RGBA(25, 28, 35, 0.1))
 			})
 		ui.Show(func() bool { return a.clonePreview.Get() }, func() {
-			ui.Text("正在播放原始参考样本。").Style(s.FontSize(9.5), s.TextColor(ink2))
+			ui.Text("正在播放原始参考样本。").Style(s.FontSize(fsMicro), s.TextColor(ink2))
 		})
 	})
 }
 
 func (a *app) removeCloneSample() {
 	a.closeAudioPlayer()
-	if path := a.samplePath.Peek(); path != "" {
-		_ = os.Remove(path)
-	}
+	a.releaseSample()
 	a.cloneSample.Set("")
 	a.samplePath.Set("")
 	a.sampleInfo.Set("")

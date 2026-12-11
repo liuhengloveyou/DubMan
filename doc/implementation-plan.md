@@ -257,6 +257,47 @@ go tool mygo vet .
 
 ---
 
+## 11. 视频改音色模块（2026-12-10 实施）
+
+在转语音之外新增「改音色」入口，用引擎的**声音转换（vc）**任务直接换音色：保留台词、语气与节奏，不需要台词文本，也没有时长对齐问题。
+
+### 11.1 决策（用户拍板）
+
+| 决策点 | 结论 |
+|---|---|
+| 换声路线 | VC 直接换声（新模块）与 TTS 台词路线（现有工作台）并存 |
+| 说话人 | 本期单说话人整轨换声；自动说话人分离后续立项 |
+| 导出 | 本期导出 mp4 成片：随包内置 ffmpeg，画面 `-c:v copy` 不重编码，音轨 AAC |
+| VC 模型 | seed_vc（效果优先）+ meanvc2 q4_k（轻量兜底），均带「改音色」标签 |
+
+### 11.2 数据流
+
+```
+视频 → media.SplitTrack（单声道 16-bit，按 30s 切段）
+     → 每段 engine.Convert（POST /v1/tasks/run，audio + voice_ref 均为服务器本地路径）
+     → media.AssembleTrack（按原时间戳放回，段间静音，10ms 淡入淡出，超长截断）
+     → export.Muxer（ffmpeg -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -shortest）
+```
+
+### 11.3 关键实现
+
+- `internal/export`：`Muxer` 接口 + ffmpeg 实现（stderr 手动管道解析 `time=` 进度、取消、错误摘要透传）+ 假 ffmpeg 脚本测试。
+- `internal/media/track.go`：`SplitTrack`（解码即切，避免长视频全量驻留内存）、`AssembleTrack`（流式按段写，段文件逐个读取）。
+- `internal/engine`：单模型命令行启动改为 **config 多模型启动**（`engine.json`：`lazy_load` + `max_loaded_models=1`，防止 TTS 与 VC 同时占满显存）；`Synthesize` 用 `dubman-tts` 条目，`Convert` 用 `dubman-vc` 条目，注册集合变化时重启子进程。
+- `internal/download`：`Model` 增加 `Task` 字段（`tts`/`vc`）与 `ModelsByTask`；VC 模型字节数取自 HF `x-linked-size` 实测。
+- `internal/store`：新表 `dubs` + `dub_segments`（`LoadDubs`/`SaveDubs`）。
+- `app`：`page_dub.go`（空态引导 → 选视频 → 选声音 → 模型状态 → 换声进度/段状态/单段错误重试 → 试听整轨 → 导出成片）；`dub_actions.go`（切段→逐段转换→拼回→封装，复用真实进度/取消/重试模式）；改音色模型与 TTS 模型分开选择、分开持久化（`dub_model_id`），互不影响。
+- `cmd/fetch-ffmpeg`：与 fetch-engine 同模式（固定 URL + SHA-256 + 尺寸校验）；两个平台均用 ffmpeg-static b6.1.1 构建（macOS arm64 静态二进制 + LGPL LICENSE，Windows x64 静态 exe + GPLv3 LICENSE）；`platform.ResolveFFmpegDir` + `DubMan_FFMPEG_DIR`。
+
+### 11.4 待实测/风险
+
+- VC 模型真实推理未端到端实测（模型权重未下载）；`/v1/tasks/run` 的 audio/voice_ref 均传服务器本地绝对路径，无 5 MiB 内联限制。
+- 换声会替换整条音轨（包括背景音）；保留背景需要人声分离（voice_isolator），本期不做。
+- seed_vc / meanvc2 的输入采样率与时长的隐含上限未知；30s 切段 + 真实错误 + 单段重试兜底。
+- ffmpeg 二进制随包分发需要签名（macOS 同引擎二进制一并处理）。
+
+---
+
 ## 10. 风险
 
 - **CosyVoice3 无样本文本时的克隆相似度未实测**。这是模型能力问题：届时让用户改用 Qwen3-TTS 或补填样本文本，**不自动换模型**。

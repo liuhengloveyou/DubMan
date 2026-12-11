@@ -18,8 +18,9 @@ func (a *app) generateClonePreview() {
 	if a.cloneSynthesis.Peek() {
 		return
 	}
-	if a.samplePath.Peek() == "" {
-		ui.Current().Toast("请先上传可读取的参考样本")
+	refPath, err := a.ensureSampleRef()
+	if err != nil {
+		a.cloneError.Set(err.Error())
 		return
 	}
 	if !a.modelAvailable.Peek() {
@@ -40,7 +41,6 @@ func (a *app) generateClonePreview() {
 	a.clonePreviewCancel = cancel
 	a.clonePreviewJob++
 	job := a.clonePreviewJob
-	samplePath := a.samplePath.Peek()
 	referenceText := strings.TrimSpace(a.cloneSampleText.Peek())
 	language := a.cloneLang.Peek()
 	family := familyFor(a.modelID.Peek())
@@ -49,7 +49,7 @@ func (a *app) generateClonePreview() {
 	c := ui.Current()
 	go func() {
 		data, err := a.engine.Synthesize(ctx, engine.Synthesis{
-			Text: text, ReferencePath: samplePath, ReferenceText: referenceText,
+			Text: text, ReferencePath: refPath, ReferenceText: referenceText,
 			Language: languageCode(language), ModelFamily: family, ModelID: "DubMan",
 		})
 		if err == nil {

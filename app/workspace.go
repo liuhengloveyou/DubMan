@@ -28,18 +28,44 @@ func (a *app) workspace() {
 		a.update(func(p *project) { p.Duration = duration })
 	})
 
-	ui.Column().Style(fill, s.Background(canvas)).Children(func() {
+	// 播放时记住台词面板当前该高亮哪一句。
+	ui.Watch(func() int {
+		cur := a.currentGet()
+		t := a.position()
+		for _, ln := range cur.Lines {
+			if t >= ln.Start && t <= ln.End {
+				return ln.ID
+			}
+		}
+		return 0
+	}, func(id, _ int) {
+		if a.nowLine.Peek() != id {
+			a.nowLine.Set(id)
+		}
+	})
+
+	ui.Column().Style(fill).Children(func() {
 		a.workspaceTop()
+		a.engineBanner()
 		ui.Row().Style(s.Grow(1), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
-			a.speakerPanel()
 			a.stage()
-			a.inspector()
+			a.scriptPanel()
 		})
 	})
 
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		a.selLine.Set(0)
 		a.selSpeaker.Set("")
+	})
+	ui.Shortcut(0, ui.KeyUp, func() {
+		if !ui.Current().FocusTakesText() {
+			a.moveLineSelection(-1)
+		}
+	})
+	ui.Shortcut(0, ui.KeyDown, func() {
+		if !ui.Current().FocusTakesText() {
+			a.moveLineSelection(1)
+		}
 	})
 	ui.Shortcut(0, ui.KeySpace, a.togglePlay)
 }
@@ -55,16 +81,18 @@ func (a *app) workspaceTop() {
 			s.Align(s.Center), s.Gap(12),
 			s.NoShrink(true),
 		).
+		// 项目内的顶栏也当作窗口拖动区。
+		DragWindow().
 		Children(func() {
 			ghostIconButton("返回项目", icoBack, a.closeProject)
 
 			ui.Column().Style(s.Gap(1), s.MaxWidth(280)).Children(func() {
 				ui.Text(func() string { return a.currentGet().Name }).
-					Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(ink), s.MaxLines(1), s.Ellipsis("…"))
+					Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink), s.MaxLines(1), s.Ellipsis("…"))
 				ui.Text(func() string {
 					p := a.currentGet()
 					return fmt.Sprintf("%s · %d 位说话人 · %s", p.Video, len(p.Speakers), model.FmtDuration(p.Duration))
-				}).Style(s.FontSize(10.5), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
+				}).Style(s.FontSize(fsCaption), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
 			})
 
 			ui.Box().Style(s.Grow(1))
@@ -77,9 +105,9 @@ func (a *app) workspaceTop() {
 				ui.Show(func() bool { return a.generating.Get() }, func() {
 					ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
 						ui.Spinner().Style(s.Width(13), s.Height(13))
-						ui.Text("正在生成").Style(s.FontSize(11), s.TextColor(ink2))
+						ui.Text("正在生成").Style(s.FontSize(fsMicro), s.TextColor(ink2))
 						ui.Button("取消").OnClick(a.cancelGeneration).
-							Style(s.Padding(5, 8), s.FontSize(10), s.TextColor(badCol))
+							Style(s.Padding(5, 8), s.FontSize(fsMicro), s.TextColor(badCol))
 					})
 				})
 				ui.PrimaryButton("").
@@ -96,7 +124,7 @@ func (a *app) workspaceTop() {
 						return fmt.Sprintf("还有 %d 句没有生成", len(p.Lines)-p.ReadyLines())
 					}).
 					OnClick(a.exportVideo).
-					Style(s.PaddingX(15), s.PaddingY(8), s.Radius(9), s.Gap(7), s.FontSize(12.5), s.FontWeight(s.Semibold)).
+					Style(s.PaddingX(15), s.PaddingY(8), s.Radius(9), s.Gap(7), s.FontSize(fsBody), s.FontWeight(s.Semibold)).
 					Children(func() {
 						ui.Icon(icoExport).Style(s.Width(15), s.Height(15))
 						ui.Text("记录导出位置").Style(s.NoWrap(true))
@@ -179,7 +207,7 @@ func (a *app) stepBar() {
 								ui.Icon(icoCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.RGB(255, 255, 255)))
 							}, func() {
 								ui.Text(fmt.Sprintf("%d", i+1)).Style(
-									s.FontSize(10), s.FontWeight(s.Bold),
+									s.FontSize(fsMicro), s.FontWeight(s.Bold),
 									s.Dynamic(func() s.Attr {
 										if current() == i {
 											return s.TextColor(s.RGB(255, 255, 255))
@@ -190,7 +218,7 @@ func (a *app) stepBar() {
 							})
 						})
 					ui.Text(label).Style(
-						s.FontSize(11),
+						s.FontSize(fsMicro),
 						s.Dynamic(func() s.Attr {
 							switch {
 							case stepOn(i):

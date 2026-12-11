@@ -29,8 +29,8 @@ func (a *app) screen() {
 						pt.FillGradient(r, ui.LinearGradient{
 							Angle: 160, Oklab: true,
 							Stops: []ui.GradientStop{
-								{Color: s.Hex("#1A2130"), At: 0},
-								{Color: s.Hex("#0E1015"), At: 1},
+								{Color: videoBg2, At: 0},
+								{Color: videoBg, At: 1},
 							},
 						}, 0)
 						// 放映机的光
@@ -52,7 +52,7 @@ func (a *app) screen() {
 						Children(func() {
 							ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 								dot(s.RGBA(255, 255, 255, 0.5), 5)
-								ui.Text("视频预览").Style(s.FontSize(10), s.TextColor(s.RGBA(255, 255, 255, 0.85)))
+								ui.Text("视频预览").Style(s.FontSize(fsMicro), s.TextColor(s.RGBA(255, 255, 255, 0.85)))
 							})
 						})
 				})
@@ -102,7 +102,7 @@ func (a *app) screen() {
 								ui.Text(func() string {
 									ln, _, _ := a.captionLine()
 									return ln.Text
-								}).Style(s.FontSize(11.5), s.TextColor(s.RGBA(255, 255, 255, 0.94)), s.MaxLines(1), s.Ellipsis("…"))
+								}).Style(s.FontSize(fsCaption), s.TextColor(s.RGBA(255, 255, 255, 0.94)), s.MaxLines(1), s.Ellipsis("…"))
 								ui.Box().
 									Style(s.PaddingX(5), s.PaddingY(1.5), s.Radius(4), s.Background(s.RGBA(242, 97, 76, 0.9))).
 									Children(func() {
@@ -112,7 +112,7 @@ func (a *app) screen() {
 												return "已生成配音"
 											}
 											return "原台词"
-										}).Style(s.FontSize(8.5), s.FontWeight(s.Semibold), s.TextColor(s.RGB(255, 255, 255)))
+										}).Style(s.FontSize(fsMicro), s.FontWeight(s.Semibold), s.TextColor(s.RGB(255, 255, 255)))
 									})
 							})
 					})
@@ -126,24 +126,23 @@ func (a *app) timeline() {
 		Children(func() {
 			// 标题行
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text("时间线").Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(ink))
+				ui.Text("时间线").Style(s.FontSize(fsBody), s.FontWeight(s.Semibold), s.TextColor(ink))
 				ui.Text(func() string {
 					p := a.currentGet()
 					return fmt.Sprintf("%d / %d 句已生成", p.ReadyLines(), len(p.Lines))
-				}).Style(s.FontSize(10.5), s.TextColor(ink3))
+				}).Style(s.FontSize(fsCaption), s.TextColor(ink3))
 				ui.Box().Style(s.Grow(1))
 				ui.Show(func() bool { return !a.currentGet().AllVoiced() }, func() {
 					ui.Text(func() string {
 						p := a.currentGet()
 						return fmt.Sprintf("%d 位说话人未选声音", len(p.Speakers)-p.VoicedSpeakers())
-					}).Style(s.FontSize(10), s.TextColor(warnCol))
+					}).Style(s.FontSize(fsMicro), s.TextColor(warnCol))
 				})
 				secondaryWithIcon("生成全部配音", icoSpark, a.generateAll).
 					Disabled(func() bool {
 						p := a.currentGet()
 						return !p.AllVoiced() || !a.modelAvailable.Get() || p.AllReady() || a.generating.Get()
 					})
-				secondaryWithIcon("添加台词", icoPlus, a.addLine)
 			})
 
 			// 刻度
@@ -182,13 +181,13 @@ func (a *app) timeline() {
 												return "第 1 步：添加说话人"
 											}
 											return "第 1 步：添加台词"
-										}).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(ink))
+										}).Style(s.FontSize(fsMicro), s.FontWeight(s.Semibold), s.TextColor(ink))
 										ui.Text(func() string {
 											if len(a.currentGet().Speakers) == 0 {
 												return "先添加视频中的角色；之后再添加原台词并设置时间。"
 											}
 											return "本版本不自动转写。输入原台词并设置时间；之后为说话人选择或克隆声音。"
-										}).Style(s.FontSize(9.5), s.TextColor(ink2), s.LineHeight(1.4))
+										}).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.LineHeight(1.4))
 									})
 									ui.PrimaryButton(func() string {
 										if len(a.currentGet().Speakers) == 0 {
@@ -201,7 +200,7 @@ func (a *app) timeline() {
 										} else {
 											a.addLine()
 										}
-									}).Style(s.PaddingX(10), s.PaddingY(7), s.FontSize(10), s.NoShrink(true))
+									}).Style(s.PaddingX(10), s.PaddingY(7), s.FontSize(fsMicro), s.NoShrink(true))
 								})
 						})
 					})
@@ -226,14 +225,15 @@ func (a *app) timeline() {
 			ui.Row().Style(s.Gap(12), s.Align(s.Center), s.PaddingTop(2)).Children(func() {
 				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 					dot(okCol, 5)
-					ui.Text("已生成").Style(s.FontSize(9.5), s.TextColor(ink3))
+					ui.Text("已生成").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 				})
 				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
-					dot(s.Hex("#C9CEDA"), 5)
-					ui.Text("待生成").Style(s.FontSize(9.5), s.TextColor(ink3))
+					dot(ruleStrong, 5)
+					ui.Text("待生成").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 				})
 				ui.Box().Style(s.Grow(1))
-				ui.Text("点击台词查看并单独生成").Style(s.FontSize(9.5), s.TextColor(ink3))
+				ui.Text("点击台词块定位；右侧可以直接改文字、时间和角色").
+					Style(s.FontSize(fsMicro), s.TextColor(ink3))
 			})
 		})
 }
@@ -245,11 +245,11 @@ func (a *app) lane(sp speaker) {
 		ui.Row().Style(s.Width(68), s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			dot(speakerColor(sp.Color), 6)
 			ui.Text(func() string { return a.speakerGet(sp.ID).Name }).
-				Style(s.FontSize(10), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true))
+				Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true))
 		})
 
 		ui.Box().
-			Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(s.Hex("#F7F8FA"))).
+			Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).
 			Children(func() {
 				ui.For(
 					func() []line {
@@ -280,9 +280,8 @@ func (a *app) lineBlock(sp speaker, ln line) {
 		Tooltip(ln.Text).
 		OnHover(func(in bool) { hover.Set(in) }).
 		OnClick(func() {
-			a.selLine.Set(ln.ID)
-			a.selSpeaker.Set(ln.SpeakerID)
-			a.seek(ln.Start)
+			a.selectLine(ln.ID)
+			a.revealLine(ln.ID)
 		}).
 		Style(
 			s.Position(s.Absolute), s.Top(3), s.Height(22),
@@ -311,11 +310,11 @@ func (a *app) lineBlock(sp speaker, ln line) {
 				case ln.Status == takeWorking:
 					return s.Of(s.Background(s.RGBA(242, 97, 76, 0.1)), s.BorderWidth(1), s.BorderColor(s.RGBA(242, 97, 76, 0.25)))
 				case ln.Status == takeFailed:
-					return s.Of(s.Background(s.Hex("#FDEDEE")), s.BorderWidth(1), s.BorderColor(s.Hex("#F2C2C5")))
+					return s.Of(s.Background(badSurface), s.BorderWidth(1), s.BorderColor(badBorder))
 				case hover.Get():
-					return s.Of(s.Background(s.Hex("#EFF1F5")), s.BorderWidth(1), s.BorderColor(s.Hex("#DCE0E7")))
+					return s.Of(s.Background(surfaceSubtle), s.BorderWidth(1), s.BorderColor(ruleStrong))
 				default:
-					return s.Of(s.Background(s.Hex("#EDEFF3")), s.BorderWidth(1), s.BorderColor(s.Hex("#E3E6EC")))
+					return s.Of(s.Background(surfaceSubtle), s.BorderWidth(1), s.BorderColor(surfacePress))
 				}
 			}),
 		).
@@ -329,13 +328,13 @@ func (a *app) lineBlock(sp speaker, ln line) {
 				}
 				return ln.Text
 			}).Style(
-				s.FontSize(9), s.NoWrap(true), s.MaxLines(1),
+				s.FontSize(fsMicro), s.NoWrap(true), s.MaxLines(1),
 				s.Dynamic(func() s.Attr {
 					switch {
 					case selected():
 						return s.TextColor(accentInk)
 					case ln.Status == takeReady:
-						return s.TextColor(s.Hex("#1E6E52"))
+						return s.TextColor(okInk)
 					case ln.Status == takeWorking:
 						return s.TextColor(accentInk)
 					default:

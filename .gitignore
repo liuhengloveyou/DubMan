@@ -37,7 +37,10 @@ go.work.sum
 # 或手动放到 resources/<target>/audiocpp/（详见 doc/architecture.md）。
 resources/darwin-arm64/audiocpp/
 resources/windows-amd64/audiocpp/
+resources/darwin-arm64/ffmpeg/
+resources/windows-amd64/ffmpeg/
 audio-v*-bin-*/
+/DubMan
 
 # Editor/IDE
 # .idea/

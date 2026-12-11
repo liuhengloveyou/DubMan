@@ -12,6 +12,10 @@ func (a *app) selectModel(id string) {
 	if a.modelProgress.Peek() != "" {
 		return
 	}
+	if download.ModelTask(id) == "vc" {
+		a.selectDubModel(id)
+		return
+	}
 	a.modelID.Set(id)
 	a.modelError.Set("")
 	a.modelErrorID.Set("")
@@ -31,6 +35,15 @@ func (a *app) selectModel(id string) {
 	}
 }
 
+// selectDubModel 选中一个改音色（vc）模型；它不影响转语音用的 TTS 模型。
+func (a *app) selectDubModel(id string) {
+	a.dubModelID.Set(id)
+	a.syncDubModel()
+	if a.store != nil {
+		_ = a.store.SetSetting("dub_model_id", id)
+	}
+}
+
 func (a *app) modelIsAvailable(id string) bool {
 	for _, installed := range a.modelAvailableIDs.Get() {
 		if installed == id {
@@ -40,15 +53,17 @@ func (a *app) modelIsAvailable(id string) bool {
 	return false
 }
 
-func (a *app) downloadModel() {
+func (a *app) downloadModelFor(id string) {
 	if a.downloader == nil || a.modelProgress.Peek() != "" {
+		return
+	}
+	if id == "" {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.downloadCancel = cancel
 	a.modelProgress.Set("准备下载…")
 	a.modelProgressRatio.Set(0)
-	id := a.modelID.Peek()
 	a.downloadModelID.Set(id)
 	a.modelError.Set("")
 	a.modelErrorID.Set("")
@@ -95,10 +110,14 @@ func (a *app) downloadModel() {
 				installed = append(installed, id)
 				a.modelAvailableIDs.Set(installed)
 			}
-			a.modelAvailable.Set(true)
 			a.modelError.Set("")
-			if family, ok := download.ModelFamily(id); ok {
-				a.engine.SetModel(path, family, "DubMan")
+			if download.ModelTask(id) == "vc" {
+				a.syncDubModel()
+			} else {
+				a.modelAvailable.Set(true)
+				if family, ok := download.ModelFamily(id); ok {
+					a.engine.SetModel(path, family, "DubMan")
+				}
 			}
 			ui.Current().Toast("模型下载完成")
 		})

@@ -75,3 +75,34 @@ func TestDownloadRejectsBadRange(t *testing.T) {
 		t.Fatalf("partial file not preserved: %v", err)
 	}
 }
+
+func TestModelsCoverSupportedFamilies(t *testing.T) {
+	want := map[string]string{
+		"cosyvoice3_q8_0":          "cosyvoice3",
+		"qwen3_tts_1_7b_base_q8_0": "qwen3_tts",
+		"index_tts2_5_q8_0":        "index_tts2",
+		"fish_audio_s2_pro_q8_0":   "fish_audio",
+		"fireredtts3_base_q8_0":    "fireredtts3",
+		"voxcpm2_q8_0":             "voxcpm2",
+		"ming_3_0_tts_0_5b_q8_0":   "ming3_tts",
+	}
+	seen := map[string]bool{}
+	for _, model := range Models {
+		if seen[model.ID] {
+			t.Errorf("duplicate model id %q", model.ID)
+		}
+		seen[model.ID] = true
+		if model.Bytes <= 0 || model.Size == "" || model.Memory == "" || model.File == "" {
+			t.Errorf("incomplete catalog entry %q: %#v", model.ID, model)
+		}
+		if family, ok := ModelFamily(model.ID); !ok || family != model.Family {
+			t.Errorf("ModelFamily(%q) = %q, %v", model.ID, family, ok)
+		}
+	}
+	for id, family := range want {
+		got, ok := ModelFamily(id)
+		if !ok || got != family {
+			t.Errorf("ModelFamily(%q) = %q, %v, want %q", id, got, ok, family)
+		}
+	}
+}

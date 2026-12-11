@@ -24,10 +24,49 @@ import (
 // cloneLangs 是声音样本可选的语言，向导和声音详情共用。
 var cloneLangs = []string{"中文", "粤语", "英语", "日语", "韩语", "德语", "西班牙语", "法语", "意大利语", "俄语"}
 
+// cloneSamplePreviewSeconds 是选文件后为画波形只解开的开头时长。
+// cloneRefSeconds 是引擎参考样本保留的时长；克隆声音用不了整段长音频。
+const (
+	cloneSamplePreviewSeconds = 20.0
+	cloneRefSeconds           = 30.0
+)
+
+// ensureSampleRef 在真正需要引擎参考样本时才转码，且一次选中只转一次并缓存。
+// 试听与其他界面只读 samplePath（原文件），不经过这里。
+func (a *app) ensureSampleRef() (string, error) {
+	if a.sampleRefPath != "" {
+		return a.sampleRefPath, nil
+	}
+	source := a.samplePath.Peek()
+	if source == "" {
+		return "", fmt.Errorf("请先选择声音样本")
+	}
+	out := filepath.Join(a.userData, "runtime", fmt.Sprintf("clone-ref-%d.wav", time.Now().UnixNano()))
+	if _, err := a.media.ConvertSegment(source, out, cloneRefSeconds); err != nil {
+		return "", err
+	}
+	a.sampleRefPath = out
+	a.sampleRefOwned = true
+	return out, nil
+}
+
+// releaseSample 清掉当前选中的样本及其按需生成的参考 WAV。
+func (a *app) releaseSample() {
+	if a.sampleRefOwned && a.sampleRefPath != "" {
+		_ = os.Remove(a.sampleRefPath)
+	}
+	if a.sampleSourceOwned && a.samplePath.Peek() != "" {
+		_ = os.Remove(a.samplePath.Peek())
+	}
+	a.sampleRefPath = ""
+	a.sampleRefOwned = false
+	a.sampleSourceOwned = false
+}
+
 func (a *app) cloneInfoStep() {
 	// 样本区：波形旁就是播放，再听一遍原样本不用往下找。
 	ui.Row().
-		Style(s.Padding(9, 11), s.Gap(9), s.Align(s.Center), s.Radius(9), s.Background(s.Hex("#F8F9FB"))).
+		Style(s.Padding(9, 11), s.Gap(9), s.Align(s.Center), s.Radius(9), s.Background(surfaceSubtle)).
 		Children(func() {
 			ghostIconButton("播放原样本", icoPlay, func() {
 				if a.clonePreview.Get() {
@@ -44,10 +83,10 @@ func (a *app) cloneInfoStep() {
 						drawAudioPeaks(pt, r, a.samplePeaks.Peek(), speakerColor(0).Alpha(0.8), s.RGBA(25, 28, 35, 0.13))
 					})
 			})
-			ui.Text(func() string { return a.cloneSample.Get() }).Style(s.FontSize(10), s.TextColor(ink3), s.MaxLines(1))
+			ui.Text(func() string { return a.cloneSample.Get() }).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.MaxLines(1))
 		})
 	ui.Show(func() bool { return a.clonePreview.Get() }, func() {
-		ui.Text("正在播放：原样本").Style(s.FontSize(9.5), s.TextColor(ink2))
+		ui.Text("正在播放：原样本").Style(s.FontSize(fsMicro), s.TextColor(ink2))
 	})
 
 	ui.Column().Style(s.Gap(6)).Children(func() {
@@ -55,9 +94,9 @@ func (a *app) cloneInfoStep() {
 		ui.TextInput(a.cloneName).
 			Placeholder("例如：温和旁白").
 			Label("声音名字").
-			Style(s.Width(s.Fill), s.FontSize(12.5), s.Padding(8, 10), s.Radius(9), s.BorderWidth(1), s.BorderColor(rule))
+			Style(s.Width(s.Fill), s.FontSize(fsBody), s.Padding(8, 10), s.Radius(9), s.BorderWidth(1), s.BorderColor(rule))
 		ui.Show(func() bool { return strings.TrimSpace(a.cloneName.Get()) == "" }, func() {
-			ui.Text("请先给声音起个名字。").Style(s.FontSize(9.5), s.TextColor(warnCol))
+			ui.Text("请先给声音起个名字。").Style(s.FontSize(fsMicro), s.TextColor(warnCol))
 		})
 	})
 
@@ -66,13 +105,13 @@ func (a *app) cloneInfoStep() {
 		ui.TextInput(a.cloneDesc).
 			Placeholder("例如：适合日常 vlog 的温和男声").
 			Label("风格描述").
-			Style(s.Width(s.Fill), s.FontSize(12), s.Padding(8, 10), s.Radius(9), s.BorderWidth(1), s.BorderColor(rule))
+			Style(s.Width(s.Fill), s.FontSize(fsCaption), s.Padding(8, 10), s.Radius(9), s.BorderWidth(1), s.BorderColor(rule))
 	})
 
 	ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.Text("样本语言").Style(label)
 		ui.Select(a.cloneLang, cloneLangs).
-			Label("声音样本的语言").Style(s.Width(s.Fill), s.FontSize(10.5))
+			Label("声音样本的语言").Style(s.Width(s.Fill), s.FontSize(fsCaption))
 	})
 
 	ui.Column().Style(s.Gap(6)).Children(func() {
@@ -80,15 +119,15 @@ func (a *app) cloneInfoStep() {
 		ui.TextArea(a.cloneSampleText).Lines(2, 3).
 			Placeholder("样本里念的那句话，例如：大家好，欢迎来到我的频道。").
 			Label("声音样本的对应台词").
-			Style(s.Width(s.Fill), s.FontSize(11), s.LineHeight(1.45), s.Padding(8), s.Radius(8), s.BorderWidth(1), s.BorderColor(rule))
-		ui.Text("引擎用这句原文对照样本音频，填了克隆效果更准。").Style(s.FontSize(10), s.TextColor(ink3))
+			Style(s.Width(s.Fill), s.FontSize(fsMicro), s.LineHeight(1.45), s.Padding(8), s.Radius(8), s.BorderWidth(1), s.BorderColor(rule))
+		ui.Text("引擎用这句原文对照样本音频，填了克隆效果更准。").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 	})
 
 	// 克隆试听（可选）：用样本现场生成一句，完成后自动播放。
 	ui.Column().Style(s.Padding(12), s.Gap(10), s.Radius(10), s.Background(canvas)).Children(func() {
 		ui.Column().Style(s.Gap(6)).Children(func() {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text("克隆试听").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(ink))
+				ui.Text("克隆试听").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink))
 				pill("可选", ink3, line2)
 				ui.Box().Style(s.Grow(1))
 				genLabel := func() string {
@@ -105,7 +144,7 @@ func (a *app) cloneInfoStep() {
 					OnClick(a.generateClonePreview).
 					Style(
 						s.PaddingX(13), s.PaddingY(7), s.Radius(9), s.Gap(7),
-						s.FontSize(12), s.FontWeight(s.Medium),
+						s.FontSize(fsCaption), s.FontWeight(s.Medium),
 						s.Background(accentSoft), s.BorderWidth(1), s.BorderColor(s.Transparent),
 						s.TextColor(accentInk),
 					).
@@ -124,14 +163,14 @@ func (a *app) cloneInfoStep() {
 				default:
 					return said + "，音色来自声音样本。"
 				}
-			}).Style(s.FontSize(10), s.TextColor(ink3), s.LineHeight(1.5))
+			}).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.LineHeight(1.5))
 			ui.Show(func() bool { return a.cloneSynthesis.Get() }, func() {
 				ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
 					ui.Spinner().Style(s.Width(12), s.Height(12))
-					ui.Text("正在生成试听，完成后自动播放。").Style(s.FontSize(10), s.TextColor(ink2))
+					ui.Text("正在生成试听，完成后自动播放。").Style(s.FontSize(fsMicro), s.TextColor(ink2))
 					ui.Box().Style(s.Grow(1))
 					ui.Button("取消").OnClick(a.cancelClonePreview).
-						Style(s.Padding(4, 7), s.FontSize(9))
+						Style(s.Padding(4, 7), s.FontSize(fsMicro))
 				})
 			}, func() {
 				ui.Show(func() bool { return a.cloneResultPath.Get() != "" }, func() {
@@ -140,18 +179,18 @@ func (a *app) cloneInfoStep() {
 						ui.Show(func() bool {
 							return a.audioPlayer.Get() != nil && !a.clonePreview.Get()
 						}, func() {
-							ui.Text("正在播放：克隆效果").Style(s.FontSize(10), s.TextColor(ink2))
+							ui.Text("正在播放：克隆效果").Style(s.FontSize(fsMicro), s.TextColor(ink2))
 						})
 					})
 				})
 			})
 			ui.Show(func() bool { return !a.modelAvailable.Get() }, func() {
 				ui.Text("需先在“设置 → 语音模型”下载模型；也可以先保存声音，稍后再生成。").
-					Style(s.FontSize(10), s.TextColor(warnCol), s.LineHeight(1.5))
+					Style(s.FontSize(fsMicro), s.TextColor(warnCol), s.LineHeight(1.5))
 			})
 			ui.Show(func() bool { return a.cloneError.Get() != "" }, func() {
 				ui.Text(func() string { return a.cloneError.Get() }).
-					Style(s.FontSize(10), s.TextColor(badCol), s.LineHeight(1.5))
+					Style(s.FontSize(fsMicro), s.TextColor(badCol), s.LineHeight(1.5))
 			})
 		})
 	})
@@ -162,10 +201,10 @@ func (a *app) cloneInfoStep() {
 			Style(s.Padding(12), s.Gap(8), s.Radius(10), s.Background(canvas)).
 			Children(func() {
 				ui.Checkbox(a.cloneAssign, "保存后立即分配给这位说话人").
-					Style(s.FontSize(11))
+					Style(s.FontSize(fsMicro))
 				ui.Text(func() string {
 					return "当前说话人：" + a.speakerGet(a.cloneForSpeaker.Get()).Name
-				}).Style(s.FontSize(10), s.TextColor(ink3))
+				}).Style(s.FontSize(fsMicro), s.TextColor(ink3))
 			})
 	})
 }
@@ -192,24 +231,22 @@ func (a *app) pickCloneSample() {
 			c.Post(func() { a.cloneUploadError.Set("不支持这种样本格式，请换一个音频或视频文件。") })
 			return
 		}
-		normalized := filepath.Join(a.userData, "runtime", fmt.Sprintf("clone-sample-%d.wav", time.Now().UnixNano()))
-		quality, err := a.media.Convert(source, normalized)
-		if err != nil {
-			c.Post(func() { a.cloneUploadError.Set("样本解码失败：" + err.Error()) })
-			return
+		// 选文件不再转码：只读时长、解开头一小段画波形，原文件直接用于试听。
+		info := ""
+		if duration, err := a.media.Duration(source); err == nil {
+			info = model.FmtDuration(duration.Seconds())
 		}
-		info := model.FmtDuration(quality.Duration.Seconds())
-		if len(quality.Warnings) > 0 {
-			info += " · " + strings.Join(quality.Warnings, "；")
+		peaks, _ := a.media.PeaksSegment(source, cloneSamplePreviewSeconds)
+		if peaks == nil {
+			peaks = []media.Peak{}
 		}
 		c.Post(func() {
-			if old := a.samplePath.Peek(); old != "" {
-				_ = os.Remove(old)
-			}
+			a.releaseSample()
 			a.cloneSample.Set(filepath.Base(source))
-			a.samplePath.Set(normalized)
+			a.samplePath.Set(source)
+			a.sampleSourceOwned = false
 			a.sampleInfo.Set(info)
-			a.samplePeaks.Set(quality.Peaks)
+			a.samplePeaks.Set(peaks)
 			a.cloneUploadError.Set("")
 		})
 	}()
@@ -218,9 +255,10 @@ func (a *app) pickCloneSample() {
 func (a *app) previewCloneSample() {
 	path := a.samplePath.Peek()
 	if path == "" {
-		ui.Current().Toast("请先上传并解码样本")
+		ui.Current().Toast("请先上传样本")
 		return
 	}
+	// 直接播放原文件：视频、mp3、m4a 都由解码器边读边播，无需先转成 WAV。
 	player, err := a.media.Play(path)
 	if err != nil {
 		ui.Current().Toast("无法试听样本：" + err.Error())
@@ -268,12 +306,12 @@ func (a *app) saveClone() {
 			break
 		}
 	}
-	samplePath := a.samplePath.Peek()
-	if samplePath == "" {
-		ui.Current().Toast("请先准备有效的声音样本")
+	refPath, err := a.ensureSampleRef()
+	if err != nil {
+		ui.Current().Toast("准备声音样本失败：" + err.Error())
 		return
 	}
-	sampleData, err := os.ReadFile(samplePath)
+	sampleData, err := os.ReadFile(refPath)
 	if err != nil {
 		ui.Current().Toast("读取样本失败：" + err.Error())
 		return
@@ -313,6 +351,6 @@ func (a *app) saveClone() {
 	}
 	ui.Current().Toast("已保存「" + name + "」到声音库")
 	if a.openID.Peek() == "" {
-		a.page.Set(1)
+		a.page.Set(pageVoices)
 	}
 }

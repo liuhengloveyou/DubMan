@@ -10,46 +10,38 @@ import (
 )
 
 func (a *app) projectsPage() {
-	ui.Column().Style(fill, s.Background(canvas)).Children(func() {
+	ui.Column().Style(fill).Children(func() {
 		// 顶栏
-		ui.Row().
-			Style(
-				s.Padding(26, 36, 20, 36),
-				s.Align(s.End), s.Justify(s.SpaceBetween),
-				s.NoShrink(true),
-			).
-			Children(func() {
-				ui.Column().Style(s.Gap(5)).Children(func() {
-					ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
-						ui.Text("项目").Style(h1)
-						pill("BETA", accentInk, accentSoft)
-					})
-					ui.Text("导入视频并手动添加说话人与台词，开始制作配音。").Style(s.FontSize(13), s.TextColor(ink2))
-				})
-				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-						dot(okCol, 6)
-						ui.Text(func() string {
-							n := len(a.projects.Get())
-							return fmt.Sprintf("%d 个项目", n)
-						}).Style(s.FontSize(12), s.TextColor(ink2))
-					})
-					primaryWithIcon("导入视频", icoUpload, a.importVideo)
-				})
+		a.pageHeaderEl(1180, func() {
+			ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
+				ui.Text("项目").Style(h1)
+				pill("BETA", accentInk, accentSoft)
 			})
+		}, func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					dot(okCol, 6)
+					ui.Text(func() string {
+						n := len(a.projects.Get())
+						return fmt.Sprintf("%d 个项目", n)
+					}).Style(s.FontSize(fsCaption), s.TextColor(ink2))
+				})
+				primaryWithIcon("导入视频", icoUpload, a.importVideo)
+			})
+		})
 
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
 			ui.Column().
 				Style(
-					s.Padding(6, 36, 40, 36),
+					s.Padding(20, 36, 40, 36),
 					s.Gap(16),
 					s.Width(s.Fill), s.MaxWidth(1180), s.AlignSelf(s.Center),
 				).
 				Children(func() {
 					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-						ui.Text("最近项目").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(ink2))
+						ui.Text("最近项目").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink2))
 						ui.Box().Style(s.Grow(1))
-						ui.Text("按最近更新排序").Style(s.FontSize(11), s.TextColor(ink3))
+						ui.Text("按最近更新排序").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 					})
 
 					ui.Box().
@@ -62,6 +54,15 @@ func (a *app) projectsPage() {
 								func(p project) { a.projectCard(p) },
 							)
 						})
+
+					ui.Show(func() bool { return len(a.projects.Get()) == 0 }, func() {
+						ui.Column().Style(cardStyle, s.Padding(24), s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Icon(icoFilm).Style(s.Width(26), s.Height(26), s.TextColor(ink3))
+							ui.Text("还没有项目").Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink2))
+							ui.Text("点击上面的「导入视频」开始；不需要逐句控制的话，直接去「改音色」更快。").
+								Style(s.FontSize(fsCaption), s.TextColor(ink3), s.Align(s.Center))
+						})
+					})
 
 					ui.Box().Style(s.Height(8))
 					a.tipStrip()
@@ -77,7 +78,7 @@ func (a *app) importCard() {
 		Style(
 			s.MinHeight(258),
 			s.Radius(14),
-			s.BorderWidth(1.4), s.BorderColor(s.Hex("#D9DCE4")),
+			s.BorderWidth(1.4), s.BorderColor(ruleStrong),
 			s.Background(s.RGBA(255, 255, 255, 0.45)),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Gap(10), s.Padding(24),
@@ -97,8 +98,8 @@ func (a *app) importCard() {
 				Children(func() {
 					ui.Icon(icoPlus).Style(s.Width(20), s.Height(20), s.TextColor(accent))
 				})
-			ui.Text("导入视频，开始配音").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(ink))
-			ui.Text("MP4 / MOV · 手动添加台词").Style(s.FontSize(11), s.TextColor(ink3))
+			ui.Text("导入视频，开始配音").Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink))
+			ui.Text("MP4 / MOV · 手动添加台词").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 		})
 }
 
@@ -156,7 +157,7 @@ func (a *app) projectCard(p project) {
 						Children(func() {
 							ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 								ui.Icon(icoClock).Style(s.Width(11), s.Height(11), s.TextColor(s.RGBA(255, 255, 255, 0.82)))
-								ui.Text(model.FmtDuration(p.Duration)).Style(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(s.RGBA(255, 255, 255, 0.9)))
+								ui.Text(model.FmtDuration(p.Duration)).Style(s.FontSize(fsMicro), s.FontWeight(s.Medium), s.TextColor(s.RGBA(255, 255, 255, 0.9)))
 							})
 						})
 					// 播放圈
@@ -177,19 +178,19 @@ func (a *app) projectCard(p project) {
 			// 信息
 			ui.Column().Style(s.Padding(14, 14, 13, 14), s.Gap(8), s.Grow(1), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.Text(p.Name).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(ink), s.MaxLines(1), s.Ellipsis("…")).Style(s.Grow(1))
+					ui.Text(p.Name).Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink), s.MaxLines(1), s.Ellipsis("…")).Style(s.Grow(1))
 					ui.Icon(icoChevR).Style(s.Width(14), s.Height(14), s.TextColor(ink3))
 				})
 				ui.Text(func() string {
 					return fmt.Sprintf("%d 位说话人 · %d 句台词 · %s", len(p.Speakers), len(p.Lines), p.Updated)
-				}).Style(s.FontSize(11), s.TextColor(ink3), s.NoWrap(true))
+				}).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true))
 
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Box().Style(s.Grow(1)).Children(func() {
 						ui.ProgressBar(p.Progress()).Style(s.Width(s.Fill), s.Height(4))
 					})
 					ui.Text(fmt.Sprintf("%d%%", int(p.Progress()*100+0.5))).
-						Style(s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(ink2), s.NoShrink(true))
+						Style(s.FontSize(fsCaption), s.FontWeight(s.Medium), s.TextColor(ink2), s.NoShrink(true))
 				})
 			})
 		})
@@ -200,7 +201,7 @@ func (a *app) tipStrip() {
 	ui.Row().
 		Style(
 			s.Padding(14, 16), s.Gap(10), s.Radius(12),
-			s.Background(s.Hex("#EDF6F2")),
+			s.Background(okSurface),
 			s.Align(s.Center),
 		).
 		Children(func() {
@@ -210,8 +211,8 @@ func (a *app) tipStrip() {
 					ui.Icon(icoSpark).Style(s.Width(15), s.Height(15), s.TextColor(okCol))
 				})
 			ui.Column().Style(s.Gap(1)).Children(func() {
-				ui.Text("小声提示").Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(s.Hex("#176B4E")))
-				ui.Text("同语言换声会保留原来的台词和节奏，只替换说话人的音色。先把说话人的声音选好，再一次性生成。").Style(s.FontSize(11), s.TextColor(s.Hex("#3C7A64")))
+				ui.Text("小声提示").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(okInk))
+				ui.Text("同语言换声会保留原来的台词和节奏，只替换说话人的音色。先把说话人的声音选好，再一次性生成。").Style(s.FontSize(fsMicro), s.TextColor(okInkSoft))
 			})
 		})
 }

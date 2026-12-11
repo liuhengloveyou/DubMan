@@ -47,13 +47,17 @@ func TestModelDialogOpensFromTTSPage(t *testing.T) {
 		t.Errorf("model dialog has untracked signal reads: %v", untracked)
 	}
 	for _, want := range []string{
-		"语音模型", "CosyVoice3 Q8_0", "Qwen3-TTS 1.7B Base Q8_0", "Ming 3.0 TTS 0.5B Q8_0",
-		"模型与用途", "下载大小", "建议图形内存", "操作", "下载此模型", "选择并下载",
-		"引擎随应用自动检测，无需选择。",
+		"语音模型", "CosyVoice3 Q8_0", "Qwen3-TTS 1.7B Base Q8_0", "IndexTTS2.5 Q8_0",
+		"Fish Audio S2 Pro Q8_0", "FireRedTTS3 Base Q8_0", "VoxCPM2 Q8_0", "Ming 3.0 TTS 0.5B Q8_0",
+		"模型与用途", "下载大小", "操作", "下载此模型", "选择并下载",
+		"带「改音色」标签的是视频改音色模型；其余用于转语音。",
 	} {
 		if !tt.HasText(want) {
 			t.Errorf("model dialog lacks %q: %q", want, tt.Texts())
 		}
+	}
+	if tt.HasText("建议GPU内存") {
+		t.Error("compact model dialog should hide the GPU memory column")
 	}
 	if a.page.Peek() != 3 {
 		t.Fatalf("model dialog should not navigate away, page = %d", a.page.Peek())

@@ -13,24 +13,24 @@ func (a *app) modelDialog() {
 
 		ui.Row().Style(s.Padding(18, 20, 14), s.Align(s.Start)).Children(func() {
 			ui.Column().Style(s.Gap(4), s.Grow(1)).Children(func() {
-				ui.Text("语音模型").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(ink))
+				ui.Text("语音模型").Style(s.FontSize(fsDialog), s.FontWeight(s.Bold), s.TextColor(ink))
 				ui.Text("点击卡片选定模型；下载、进度和安装状态都显示在对应卡片内。").
-					Style(s.FontSize(10.5), s.TextColor(ink3))
+					Style(s.FontSize(fsCaption), s.TextColor(ink3))
 			})
 			ghostIconButton("关闭", icoClose, func() { a.modelDialogOpen.Set(false) })
 		})
 
 		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(430), s.Padding(0, 14, 6)).Children(func() {
-			a.modelList()
+			a.modelList(true)
 		})
 
 		ui.Row().Style(s.Padding(12, 20), s.Gap(8), s.Align(s.Center),
 			s.BorderWidth(1, 0, 0, 0), s.BorderColor(line2)).Children(func() {
-			ui.Text("引擎随应用自动检测，无需选择。").
-				Style(s.Grow(1), s.FontSize(9.5), s.TextColor(ink3))
+			ui.Text("带「改音色」标签的是视频改音色模型；其余用于转语音。").
+				Style(s.Grow(1), s.FontSize(fsMicro), s.TextColor(ink3))
 			ui.PrimaryButton("完成").
 				OnClick(func() { a.modelDialogOpen.Set(false) }).
-				Style(s.Padding(6, 14), s.FontSize(10.5))
+				Style(s.Padding(6, 14), s.FontSize(fsCaption))
 		})
 	})
 }

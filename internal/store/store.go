@@ -38,6 +38,8 @@ func Open(userData string) (*Store, error) {
 		`CREATE TABLE IF NOT EXISTS voices (id TEXT PRIMARY KEY, name TEXT NOT NULL, descr TEXT NOT NULL DEFAULT '', lang TEXT NOT NULL DEFAULT '', color INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT '', sample_path TEXT NOT NULL DEFAULT '', sample_text TEXT NOT NULL DEFAULT '', peaks TEXT NOT NULL DEFAULT '[]')`,
 		`CREATE TABLE IF NOT EXISTS speakers (project_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, color INTEGER NOT NULL DEFAULT 0, voice_id TEXT NOT NULL DEFAULT '', PRIMARY KEY(project_id,id), FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE)`,
 		`CREATE TABLE IF NOT EXISTS lines (project_id TEXT NOT NULL, id INTEGER NOT NULL, speaker_id TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', start REAL NOT NULL DEFAULT 0, end REAL NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, take_voice TEXT NOT NULL DEFAULT '', take_path TEXT NOT NULL DEFAULT '', take_duration REAL NOT NULL DEFAULT 0, take_error TEXT NOT NULL DEFAULT '', PRIMARY KEY(project_id,id), FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE)`,
+		`CREATE TABLE IF NOT EXISTS dubs (id TEXT PRIMARY KEY, video TEXT NOT NULL DEFAULT '', video_path TEXT NOT NULL DEFAULT '', duration REAL NOT NULL DEFAULT 0, voice_id TEXT NOT NULL DEFAULT '', model_id TEXT NOT NULL DEFAULT '', updated TEXT NOT NULL DEFAULT '', track_path TEXT NOT NULL DEFAULT '', exported INTEGER NOT NULL DEFAULT 0, export_path TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS dub_segments (dub_id TEXT NOT NULL, id INTEGER NOT NULL, start REAL NOT NULL DEFAULT 0, end REAL NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, take_path TEXT NOT NULL DEFAULT '', take_duration REAL NOT NULL DEFAULT 0, take_error TEXT NOT NULL DEFAULT '', PRIMARY KEY(dub_id,id), FOREIGN KEY(dub_id) REFERENCES dubs(id) ON DELETE CASCADE)`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			_ = db.Close()
@@ -244,6 +246,85 @@ func (s *Store) Save(projects []model.Project, voices []model.Voice) error {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO lines(project_id,id,speaker_id,text,start,end,status,take_voice,take_path,take_duration,take_error) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 				p.ID, ln.ID, ln.SpeakerID, ln.Text, ln.Start, ln.End, ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeError); err != nil {
 				return fmt.Errorf("save line %d: %w", ln.ID, err)
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// LoadDubs 读取全部改音色任务，含各自的分段。
+func (s *Store) LoadDubs() ([]model.Dub, error) {
+	ctx := context.Background()
+	rows, err := s.db.QueryContext(ctx, `SELECT id,video,video_path,duration,voice_id,model_id,updated,track_path,exported,export_path FROM dubs ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Dub
+	for rows.Next() {
+		var d model.Dub
+		var exported int
+		if err := rows.Scan(&d.ID, &d.Video, &d.VideoPath, &d.Duration, &d.VoiceID, &d.ModelID, &d.Updated, &d.TrackPath, &exported, &d.ExportPath); err != nil {
+			return nil, err
+		}
+		d.Exported = exported != 0
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Segments, err = s.loadDubSegments(ctx, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) loadDubSegments(ctx context.Context, dubID string) ([]model.DubSegment, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,start,end,status,take_path,take_duration,take_error FROM dub_segments WHERE dub_id=? ORDER BY id`, dubID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.DubSegment
+	for rows.Next() {
+		var seg model.DubSegment
+		if err := rows.Scan(&seg.ID, &seg.Start, &seg.End, &seg.Status, &seg.TakePath, &seg.TakeDuration, &seg.TakeError); err != nil {
+			return nil, err
+		}
+		out = append(out, seg)
+	}
+	return out, rows.Err()
+}
+
+// SaveDubs 全量重写改音色任务表。
+func (s *Store) SaveDubs(dubs []model.Dub) error {
+	ctx := context.Background()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"dub_segments", "dubs"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
+			return err
+		}
+	}
+	for _, d := range dubs {
+		exported := 0
+		if d.Exported {
+			exported = 1
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO dubs(id,video,video_path,duration,voice_id,model_id,updated,track_path,exported,export_path) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			d.ID, d.Video, d.VideoPath, d.Duration, d.VoiceID, d.ModelID, d.Updated, d.TrackPath, exported, d.ExportPath); err != nil {
+			return fmt.Errorf("save dub %s: %w", d.ID, err)
+		}
+		for _, seg := range d.Segments {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO dub_segments(dub_id,id,start,end,status,take_path,take_duration,take_error) VALUES(?,?,?,?,?,?,?,?)`,
+				d.ID, seg.ID, seg.Start, seg.End, seg.Status, seg.TakePath, seg.TakeDuration, seg.TakeError); err != nil {
+				return fmt.Errorf("save dub segment %d: %w", seg.ID, err)
 			}
 		}
 	}

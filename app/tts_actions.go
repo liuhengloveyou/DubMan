@@ -48,6 +48,30 @@ func (a *app) ttsLanguage() string {
 	return v.Lang
 }
 
+// ttsBlockReason 按优先级返回「生成语音」的禁用原因，空串表示可以生成。
+// 界面在按钮旁显示这条原因，而不是只靠 tooltip。
+func (a *app) ttsBlockReason() string {
+	switch {
+	case len(a.voices.Get()) == 0:
+		return "声音库是空的，先克隆一个音色"
+	case strings.TrimSpace(a.ttsText.Get()) == "":
+		return "输入要朗读的文字"
+	case a.ttsVoiceID.Get() == "":
+		return "从右侧选择一个声音"
+	}
+	v := pickTTSVoice(a.voices.Peek(), a.ttsVoiceID.Peek())
+	switch {
+	case v == nil:
+		return "从右侧选择一个声音"
+	case v.SamplePath == "":
+		return "所选声音缺少样本，请重新克隆后再生成"
+	case !a.modelAvailable.Get():
+		return "需先选择并下载模型后才能生成"
+	default:
+		return ""
+	}
+}
+
 // watchTTS 在文字/声音变化时丢弃上一次的结果，避免把旧音频当成新文本的结果。
 func (a *app) watchTTS() {
 	// 声音库有内容时默认选第一个，省去用户多一步操作。

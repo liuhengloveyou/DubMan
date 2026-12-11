@@ -23,12 +23,41 @@ type Model struct {
 	File        string
 	Bytes       int64
 	Size        string
+	// Task 是模型的用途："tts" 文本转语音，"vc" 视频改音色。
+	Task string
 }
 
 var Models = []Model{
-	{ID: "cosyvoice3_q8_0", Name: "CosyVoice3 Q8_0", Description: "适合中文、粤语声音克隆", Memory: "4 GB", Family: "cosyvoice3", Repo: "audio-cpp/audio.cpp-gguf", File: "CosyVoice3-GGUF/cosyvoice3-q8_0.gguf", Bytes: 2257658336, Size: "2.26 GB"},
-	{ID: "qwen3_tts_1_7b_base_q8_0", Name: "Qwen3-TTS 1.7B Base Q8_0", Description: "可不填写参考样本对应的文字", Memory: "5 GB", Family: "qwen3_tts", Repo: "audio-cpp/audio.cpp-gguf", File: "Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", Bytes: 2695186240, Size: "2.70 GB"},
-	{ID: "ming_3_0_tts_0_5b_q8_0", Name: "Ming 3.0 TTS 0.5B Q8_0", Description: "体积较小，适合配置有限的电脑", Memory: "3 GB", Family: "ming3_tts", Repo: "audio-cpp/Ming-3.0-TTS-0.5B-GGUF", File: "ming-3.0-tts-0.5b-q8_0.gguf", Bytes: 1742280896, Size: "1.74 GB"},
+	{ID: "cosyvoice3_q8_0", Name: "CosyVoice3 Q8_0", Description: "成熟中文合成对照，适合中文、粤语声音克隆", Memory: "4 GB", Family: "cosyvoice3", Repo: "audio-cpp/audio.cpp-gguf", File: "CosyVoice3-GGUF/cosyvoice3-q8_0.gguf", Bytes: 2257658336, Size: "2.26 GB", Task: "tts"},
+	{ID: "qwen3_tts_1_7b_base_q8_0", Name: "Qwen3-TTS 1.7B Base Q8_0", Description: "中文声音克隆基准，可不填写样本文本", Memory: "5 GB", Family: "qwen3_tts", Repo: "audio-cpp/audio.cpp-gguf", File: "Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", Bytes: 2695186240, Size: "2.70 GB", Task: "tts"},
+	{ID: "index_tts2_5_q8_0", Name: "IndexTTS2.5 Q8_0", Description: "中文音色还原与情绪表达", Memory: "8 GB", Family: "index_tts2", Repo: "audio-cpp/audio.cpp-gguf", File: "IndexTTS2.5-GGUF/index-tts2_5-q8_0.gguf", Bytes: 3502960096, Size: "3.50 GB", Task: "tts"},
+	{ID: "fish_audio_s2_pro_q8_0", Name: "Fish Audio S2 Pro Q8_0", Description: "自然度与表现力", Memory: "10 GB", Family: "fish_audio", Repo: "audio-cpp/audio.cpp-gguf", File: "Fish-Audio-S2-Pro-GGUF/fish-audio-s2-pro-q8_0.gguf", Bytes: 6317915552, Size: "6.32 GB", Task: "tts"},
+	{ID: "fireredtts3_base_q8_0", Name: "FireRedTTS3 Base Q8_0", Description: "中文及方言表现", Memory: "8 GB", Family: "fireredtts3", Repo: "audio-cpp/audio.cpp-gguf", File: "FireRedTTS3-Base-GGUF/fireredtts3-base-q8_0.gguf", Bytes: 4180336192, Size: "4.18 GB", Task: "tts"},
+	{ID: "voxcpm2_q8_0", Name: "VoxCPM2 Q8_0", Description: "多语言声音克隆", Memory: "6 GB", Family: "voxcpm2", Repo: "audio-cpp/audio.cpp-gguf", File: "VoxCPM2-GGUF/voxcpm2-q8_0.gguf", Bytes: 2955007488, Size: "2.96 GB", Task: "tts"},
+	{ID: "ming_3_0_tts_0_5b_q8_0", Name: "Ming 3.0 TTS 0.5B Q8_0", Description: "体积较小，适合配置有限的电脑", Memory: "3 GB", Family: "ming3_tts", Repo: "audio-cpp/Ming-3.0-TTS-0.5B-GGUF", File: "ming-3.0-tts-0.5b-q8_0.gguf", Bytes: 1742280896, Size: "1.74 GB", Task: "tts"},
+	{ID: "seed_vc_mlx_q8_0", Name: "Seed-VC Q8_0", Description: "视频改音色效果最好；保留台词与节奏，只换音色", Memory: "5 GB", Family: "seed_vc", Repo: "audio-cpp/audio.cpp-gguf", File: "SeedVC-MLX-GGUF/seed-vc-mlx-q8_0.gguf", Bytes: 3120809440, Size: "2.91 GB", Task: "vc"},
+	{ID: "meanvc2_120ms_40ms_q4_k", Name: "MeanVC2 Q4_K", Description: "轻量快速的改音色模型，适合显存有限的电脑", Memory: "2 GB", Family: "meanvc2", Repo: "audio-cpp/audio.cpp-gguf", File: "MeanVC2-GGUF/meanvc2-120ms-40ms-q4_k.gguf", Bytes: 342368032, Size: "0.32 GB", Task: "vc"},
+}
+
+// ModelTask 返回模型的用途；未知模型返回空。
+func ModelTask(id string) string {
+	for _, model := range Models {
+		if model.ID == id {
+			return model.Task
+		}
+	}
+	return ""
+}
+
+// ModelsByTask 按用途过滤模型清单，顺序保持注册顺序。
+func ModelsByTask(task string) []Model {
+	var out []Model
+	for _, model := range Models {
+		if model.Task == task {
+			out = append(out, model)
+		}
+	}
+	return out
 }
 
 func ModelFamily(id string) (string, bool) {
