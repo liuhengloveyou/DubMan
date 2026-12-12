@@ -2,6 +2,7 @@ package mixer
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"DubMan/internal/audioformat"
@@ -191,13 +192,13 @@ func nsFloat(ns int64) string {
 }
 
 func fmtFloat(v float64) string {
-	s := fmt.Sprintf("%.3f", v)
-	s = strings.TrimRight(s, "0")
-	s = strings.TrimRight(s, ".")
-	if s == "" || s == "-0" {
+	if v == 0 {
 		return "0"
 	}
-	return s
+	// atempo 的参数精度必须与 Clip.PlaybackRate 一致。
+	// 三位小数会让例如 1.2345x 被实际渲染为 1.235x，
+	// 造成片段真实输出时长与 Timeline EndNS 不一致。
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 func channelLayout(channels int) string {
