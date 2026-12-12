@@ -198,3 +198,21 @@ func TestSetSelectedAudioVersionEnablesOnlyOneDubTrack(t *testing.T) {
 		if audioVersionTrackID(&p, tr.ID) != "" && (tr.Enabled || !tr.Muted) { t.Fatalf("original audio selection should disable every dub version: %+v", tr) }
 	}
 }
+
+
+func TestNormalizeAudioVersionTracksRepairsExistingMigrationState(t *testing.T) {
+	p := project{
+		AudioTracks: []model.AudioTrack{{ID: "legacy"}, {ID: "v1"}, {ID: "v2"}},
+		Timeline: model.Timeline{Tracks: []model.Track{
+			{ID: "track_dub_s1", Type: model.TrackAudio, Enabled: true},
+			{ID: "track_legacy", Type: model.TrackAudio, Enabled: true},
+			{ID: "track_version_v1", Type: model.TrackAudio, Enabled: true},
+			{ID: "track_version_v2", Type: model.TrackAudio, Enabled: true},
+		}},
+	}
+	if !normalizeAudioVersionTracks(&p) { t.Fatal("expected legacy project normalization") }
+	if p.Timeline.Tracks[0].Enabled || !p.Timeline.Tracks[0].Muted { t.Fatalf("duplicate sentence work track remained active: %+v", p.Timeline.Tracks[0]) }
+	if !p.Timeline.Tracks[1].Enabled || p.Timeline.Tracks[1].Muted { t.Fatalf("legacy selected version should remain active: %+v", p.Timeline.Tracks[1]) }
+	if p.Timeline.Tracks[2].Enabled || !p.Timeline.Tracks[2].Muted || p.Timeline.Tracks[3].Enabled || !p.Timeline.Tracks[3].Muted { t.Fatalf("other versions should be disabled: %+v", p.Timeline.Tracks) }
+	if normalizeAudioVersionTracks(&p) { t.Fatal("normalization should be idempotent") }
+}
