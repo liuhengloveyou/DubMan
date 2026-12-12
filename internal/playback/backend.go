@@ -22,6 +22,7 @@ type Source struct {
 	// VideoPath opens the master media session; AudioTracks are attached to it.
 	VideoPath string
 	AudioTracks []AudioTrackSource
+	SelectedAudioTrack string
 	DurationNS int64
 }
 

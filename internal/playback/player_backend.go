@@ -49,6 +49,8 @@ type PlayerBackend struct {
 	volume    float64
 	muted     bool
 	onEnd     func()
+	nextEndID uint64
+	activeEndID uint64
 }
 
 var _ Backend = (*PlayerBackend)(nil)
@@ -123,14 +125,15 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 		}
 		paths[track.ID] = abs
 	}
-	for id, path := range paths {
+	for _, track := range source.AudioTracks {
+		path := paths[track.ID]
 		if err := ctx.Err(); err != nil {
 			_ = engine.Close()
 			return err
 		}
 		if err := engine.AddAudioFile(path); err != nil {
 			_ = engine.Close()
-			return fmt.Errorf("添加配音音轨 %s 失败：%w", id, err)
+			return fmt.Errorf("添加配音音轨 %s 失败：%w", track.ID, err)
 		}
 	}
 
@@ -150,7 +153,15 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 	return nil
 }
 
-func (b *PlayerBackend) Player() *player.Player {\n\tb.mu.RLock()\n\tp := b.engine\n\tb.mu.RUnlock()\n\tif native, ok := p.(*player.Player); ok { return native }\n\treturn nil\n}\n\nfunc (b *PlayerBackend) engineSnapshot() PlayerEngine {
+func (b *PlayerBackend) Player() *player.Player {
+	b.mu.RLock()
+	p := b.engine
+	b.mu.RUnlock()
+	if native, ok := p.(*player.Player); ok { return native }
+	return nil
+}
+
+func (b *PlayerBackend) engineSnapshot() PlayerEngine {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.engine
@@ -229,12 +240,16 @@ func (b *PlayerBackend) SetRate(rate float64) error {
 }
 func (b *PlayerBackend) OnEnd(fn func()) (off func()) {
 	b.mu.Lock()
+	b.nextEndID++
+	id := b.nextEndID
+	b.activeEndID = id
 	b.onEnd = fn
 	b.mu.Unlock()
 	return func() {
 		b.mu.Lock()
-		if b.onEnd == fn {
+		if b.activeEndID == id {
 			b.onEnd = nil
+			b.activeEndID = 0
 		}
 		b.mu.Unlock()
 	}
