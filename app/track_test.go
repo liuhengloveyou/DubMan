@@ -35,6 +35,7 @@ func setupGenerationTest(t *testing.T) (*app, *ui.Tester, *fakeEngine) {
 		t.Fatal(err)
 	}
 	a := newApp()
+	t.Cleanup(func() { _ = a.Close() })
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +76,6 @@ func waitTrack(t *testing.T, a *app, tt *ui.Tester, want int) {
 
 func TestGenerationAppendsAndDeletesAudioTrack(t *testing.T) {
 	a, tt, _ := setupGenerationTest(t)
-	defer a.Close()
 	if err := tt.Click("测试项目"); err != nil {
 		t.Fatal(err)
 	}
