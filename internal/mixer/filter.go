@@ -104,8 +104,22 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 			if sourceInNS < 0 {
 				sourceInNS = 0
 			}
-			sourceOutNS := sourceInNS + durNS
+			playbackRate := in.PlaybackRate
+			if playbackRate == 0 {
+				playbackRate = 1
+			}
+			sourceOutNS := in.SourceOutNS
+			if sourceOutNS <= sourceInNS {
+				sourceOutNS = sourceInNS + int64(float64(durNS)*playbackRate+0.5)
+			}
+			if sourceOutNS <= sourceInNS {
+				return p, fmt.Errorf("片段素材范围无效: %s", in.Path)
+			}
 			f = append(f, fmt.Sprintf("%satrim=start=%s:end=%s", inLabel, nsFloat(sourceInNS), nsFloat(sourceOutNS)))
+			// atempo 改变时长但保持音高；限制范围由 Timeline Compiler 保证。
+			if playbackRate < 0.999999 || playbackRate > 1.000001 {
+				f = append(f, fmt.Sprintf("atempo=%s", fmtFloat(playbackRate)))
+			}
 			f = append(f, "asetpts=PTS-STARTPTS")
 			vol := clampVolume(in.Volume) * trackVol
 			if vol != 1 {
