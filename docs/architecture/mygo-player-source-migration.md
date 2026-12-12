@@ -13,8 +13,8 @@
 职责分为三层：
 
 1. **`player/`：通用媒体播放器内核。** libmpv 动态库加载与 FFI、播放器实例生命周期、媒体解码、视频渲染、音频输出、音轨/字幕轨管理、播放状态/时钟、诊断统计。
-2. **`internal/playback/`：DubMan 播放编排。** 将 DubMan 的视频、配音版本、音轨选择、预览会话和 UI 操作映射到通用 Player API；处理会话 generation、业务状态和回退策略。它可以依赖 `player/`，反向依赖禁止。
-3. **`internal/playback/timeline/`、`internal/playback/mixer/` 及配音业务：** SpeechClip、Timeline、Track、Asset、逐句语速适配、离线 Time Stretch、时间轴编译、离线混音和导出。它们不依赖具体播放器实现。
+2. **`internal/playback/`：DubMan 播放子系统。** 根 package 负责 Controller、会话 generation、播放状态和统一媒体时钟；它可以依赖 `player/`，反向依赖禁止。
+3. **`internal/playback/timeline/` 与 `internal/playback/mixer/`：** 时间轴编译、派生链解析、编译缓存和 FFmpeg 离线多轨混音。它们不管理播放生命周期，也不依赖具体播放器实现。
 
 播放器只认识“媒体文件”和“媒体轨道”，不认识“配音版本”“角色”“台词句子”等业务概念。DubMan 当前可以把每条已编译配音轨作为外部音频文件交给 Player；未来若要直接播放时间轴片段，再设计通用 playlist/segment API，不能把 DubMan 的 SpeechClip 类型塞进内核。
 
@@ -91,7 +91,7 @@ app/                         # 编辑器 UI 与业务交互
 
 ## 5. DubMan 播放编排接入
 
-保留 `internal/playback.Controller` 作为唯一播放入口。`Source` 显式表达视频路径、外部音轨集合、选中的业务音轨 ID 和是否暂停打开；`PlayerBackend` 将这些信息映射到一个 `player.Player` 实例。独立 TTS/VC 试听仍使用 AudioBackend，但不能与视频会话同时输出声音。
+`internal/playback.Controller` 是唯一播放入口。旧的 `ModeTimeline`、`SyncTimeline` 和 `FollowClock` 双时钟纠偏路径已删除。`Source` 显式表达视频路径、外部音轨集合、选中的业务音轨 ID 和是否暂停打开；`PlayerBackend` 将这些信息映射到一个 `player.Player` 实例。独立 TTS/VC 试听仍使用 AudioBackend，但不能与视频会话同时输出声音。
 
 目标行为：
 
