@@ -48,7 +48,10 @@ func TestBuildFilterPlanSkipsDisabledAndMuted(t *testing.T) {
 	cfg := cfgWithTracks(3_000_000_000,
 		Track{Enabled: false, Inputs: []Input{{Path: "/off.wav", EndNS: 1_000_000_000}}},
 		Track{Enabled: true, Muted: true, Inputs: []Input{{Path: "/muted.wav", EndNS: 1_000_000_000}}},
-		Track{Enabled: true, Volume: 1, Inputs: []Input{{Path: "/on.wav", EndNS: 1_000_000_000}}},
+		Track{Enabled: true, Volume: 1, Inputs: []Input{
+			{Path: "/muted-clip.wav", EndNS: 1_000_000_000, Muted: true},
+			{Path: "/on.wav", EndNS: 1_000_000_000},
+		}},
 	)
 	p, err := buildFilterPlan(cfg)
 	if err != nil {
