@@ -69,6 +69,7 @@ type timelineMixProvider struct {
 }
 
 func (p *timelineMixProvider) Mix(ctx context.Context, project model.Project, output string, progress func(float64)) error {
+	if p.mixer == nil { return fmt.Errorf("时间轴混音器未初始化") }
 	if len(project.Timeline.Tracks) == 0 {
 		return fmt.Errorf("项目没有时间轴数据，无法按时间轴混音")
 	}
