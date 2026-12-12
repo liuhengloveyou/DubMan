@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"DubMan/internal/export"
-	"DubMan/internal/mixer"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
-	"DubMan/internal/timeline"
+	"DubMan/internal/playback/timeline"
 )
 
 // Result 是一次成功构建的结果。Duration 是实际重建耗时，Budget 是

@@ -120,14 +120,14 @@ func TestViewReportsPhysicalViewportSizeEvenPixels(t *testing.T) {
 	if calls == 0 || w != 160 || h != 120 {
 		t.Fatalf("1x odd viewport: got (%d,%d) calls=%d, want (160,120) calls>0", w, h, calls)
 	}
-	tt.SetSize(160, 120)
+	tt = ui.NewTester(func() { testView(p) }, 160, 120)
 	tt.SetScale(2)
 	tt.Frame()
 	w, h, _ = stub.lastViewport()
 	if w != 320 || h != 240 {
 		t.Fatalf("2x viewport: got (%d,%d), want (320,240)", w, h)
 	}
-	tt.SetSize(100, 80)
+	tt = ui.NewTester(func() { testView(p) }, 100, 80)
 	tt.SetScale(1.25)
 	tt.Frame()
 	w, h, _ = stub.lastViewport()

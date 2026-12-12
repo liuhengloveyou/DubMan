@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"DubMan/internal/mixer"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
-	"DubMan/internal/timeline"
+	"DubMan/internal/playback/timeline"
 )
 
 type fakeMixer struct {

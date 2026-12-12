@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 
-	"DubMan/internal/mixer"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
 	"DubMan/internal/render"
-	"DubMan/internal/timeline"
+	"DubMan/internal/playback/timeline"
 )
 
 // timelineMixProvider 把 timeline.Compiler 适配成 render.MixProvider。

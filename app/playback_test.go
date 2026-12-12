@@ -6,11 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"DubMan/internal/model"
 	"DubMan/internal/playback"
-	"github.com/egoist/mygo/ui"
 )
 
 type previewSessionBackend struct {
@@ -151,5 +149,3 @@ func TestVideoPreviewOpenFailureIsReported(t *testing.T) {
 type failingPreviewBackend struct{ previewSessionBackend }
 func (b *failingPreviewBackend) Open(context.Context, playback.Source) error { return errors.New("open failed") }
 
-var _ = time.Second
-var _ = ui.NewSignal
