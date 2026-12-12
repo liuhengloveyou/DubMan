@@ -163,6 +163,7 @@ func TestViewOverlayCompositing(t *testing.T) {
 				style.Width(20), style.Height(20), style.Background(style.RGB(0, 255, 0)))
 		})
 	}, 160, 120)
+	p.notifyFrame()
 	tt.Frame()
 	img := tt.Image()
 	if img == nil { t.Fatal("missing rendered image") }

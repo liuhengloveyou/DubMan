@@ -55,7 +55,7 @@ func TestSWRendererDoubleBufferNV12UpdateYUV(t *testing.T) {
 	r.publishWriteIndex(idx0, 64, 64)
 
 	tt := ui.NewTester(func() {
-		ui.Image(func() ui.ImageSource { return r.ImageSource() }).Fit(ui.Contain)
+		ui.Image(func() ui.ImageSource { frameVersion.Get(); return r.ImageSource() }).Fit(ui.Contain)
 	}, 64, 64)
 	tt.Frame()
 
@@ -108,7 +108,7 @@ func TestSWRendererDoubleBufferRGBA(t *testing.T) {
 
 	fillSolid(48, 32, 255, 0, 0)
 	tt := ui.NewTester(func() {
-		ui.Image(func() ui.ImageSource { return r.ImageSource() }).Fit(ui.Contain)
+		ui.Image(func() ui.ImageSource { frameVersion.Get(); return r.ImageSource() }).Fit(ui.Contain)
 	}, 64, 48)
 	tt.Frame()
 	if got := tt.Image().RGBAAt(32, 24); got.R < 220 || got.B > 20 {
@@ -346,7 +346,7 @@ func TestIntegrationSWRendererRealLibmpv(t *testing.T) {
 		t.Logf("cycle %d: detected %d bright subtitle pixels in lower third", cycle, subPixels)
 
 		tt := ui.NewTester(func() {
-			ui.Image(func() ui.ImageSource { return r.ImageSource() }).Fit(ui.Contain)
+			ui.Image(func() ui.ImageSource { frameVersion.Get(); return r.ImageSource() }).Fit(ui.Contain)
 		}, 320, 240)
 		tt.Frame()
 		img := tt.Image()
