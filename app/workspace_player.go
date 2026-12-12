@@ -354,7 +354,7 @@ func (a *app) timelineTrackLane(tr model.Track) {
 			ui.For(
 				func() []model.Clip { return tr.Clips },
 				func(cl model.Clip) string { return cl.ID },
-				func(cl model.Clip) { a.timelineClipBlock(tr.ID, cl, func() float32 { return lane.Bounds().W }) },
+				func(cl model.Clip) { a.timelineClipBlock(tr.ID, cl, tr.Enabled, func() float32 { return lane.Bounds().W }) },
 			)
 		})
 	})
@@ -362,10 +362,12 @@ func (a *app) timelineTrackLane(tr model.Track) {
 
 // timelineClipBlock 的几何位置完全由 Clip.StartNS / DurationNS 决定。
 // 拖动只更新 Clip.StartNS，不触碰 Line.Start / Line.End。
-func (a *app) timelineClipBlock(trackID string, cl model.Clip, laneWidth func() float32) {
+func (a *app) timelineClipBlock(trackID string, cl model.Clip, trackEnabled bool, laneWidth func() float32) {
 	var pressX, laneW float32
 	var moved bool
 	lineID, _ := strconv.Atoi(cl.LineID)
+	fillColor, borderColor, labelColor := s.RGBA(18, 166, 111, 0.18), okBorder, okInk
+	if !trackEnabled { fillColor, borderColor, labelColor = s.RGBA(120, 130, 140, 0.10), rule, ink3 }
 	ui.Box().
 		Role(ui.RoleButton).
 		Focusable().
@@ -411,12 +413,12 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, laneWidth func() 
 				width := float32(float64(cl.DurationNS()) / float64(duration) * 100)
 				if width < 0.35 { width = 0.35 }
 				if left + width > 100 { width = max(0.0, 100-left) }
-				return s.Of(s.Left(s.Percent(left)), s.Width(s.Percent(width)), s.Background(s.RGBA(18, 166, 111, 0.18)), s.BorderWidth(1), s.BorderColor(okBorder))
+				return s.Of(s.Left(s.Percent(left)), s.Width(s.Percent(width)), s.Background(fillColor), s.BorderWidth(1), s.BorderColor(borderColor))
 			}),
 		).
 		Children(func() {
 			ui.Text(func() string { if lineID > 0 { return fmt.Sprintf("台词 %02d", lineID) }; return "音频片段" }).
-				Style(s.FontSize(fsMicro-1), s.TextColor(okInk), s.NoWrap(true), s.MaxLines(1))
+				Style(s.FontSize(fsMicro-1), s.TextColor(labelColor), s.NoWrap(true), s.MaxLines(1))
 			trimHandle := func(left bool) ui.Element {
 				var fromX, width float32
 				return ui.Box().
