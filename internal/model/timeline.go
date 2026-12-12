@@ -110,7 +110,10 @@ func NSToSamples(ns int64, sampleRate int) int64 {
 		return math.MaxInt64
 	}
 	base := whole * rate
-	fraction := (rem*rate + 500_000_000) / 1_000_000_000
+	fraction := rem * rate / 1_000_000_000
+	if rem*rate%1_000_000_000 >= 500_000_000 {
+		fraction++
+	}
 	if base > math.MaxInt64-fraction {
 		return math.MaxInt64
 	}
@@ -129,7 +132,10 @@ func SamplesToNS(samples int64, sampleRate int) int64 {
 		return math.MaxInt64
 	}
 	base := whole * 1_000_000_000
-	fraction := (rem*1_000_000_000 + rate/2) / rate
+	fraction := rem * 1_000_000_000 / rate
+	if rem*1_000_000_000%rate >= (rate+1)/2 {
+		fraction++
+	}
 	if base > math.MaxInt64-fraction {
 		return math.MaxInt64
 	}
@@ -138,12 +144,15 @@ func SamplesToNS(samples int64, sampleRate int) int64 {
 
 // SecondsToNS 把秒（float64）换算成纳秒。仅用于读取旧的 float64 字段。
 func SecondsToNS(sec float64) int64 {
-	if sec <= 0 || math.IsNaN(sec) || math.IsInf(sec, 0) {
+	if math.IsNaN(sec) || math.IsInf(sec, 0) {
 		return 0
 	}
 	ns := sec * 1_000_000_000
 	if ns >= float64(math.MaxInt64) {
 		return math.MaxInt64
+	}
+	if ns <= float64(math.MinInt64) {
+		return math.MinInt64
 	}
 	return int64(math.Round(ns))
 }
