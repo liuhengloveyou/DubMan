@@ -36,11 +36,14 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test ./player ./internal/playback/...
-      - name: Test app playback integration
+      - name: Test app video session integration
         env:
           CGO_ENABLED: "1"
-        run: go test ./app -run '^(TestWorkspaceUsesOneVideoSessionForExternalAudioTracks|TestSampleAuditionDoesNotReplaceVideoControllerSession)
-
+        run: go test ./app -run TestWorkspaceUsesOneVideoSessionForExternalAudioTracks
+      - name: Test sample audition isolation
+        env:
+          CGO_ENABLED: "1"
+        run: go test ./app -run TestSampleAuditionDoesNotReplaceVideoControllerSession
       - name: Test
         env:
           CGO_ENABLED: "1"
