@@ -43,7 +43,7 @@ go tool mygo build -platform windows/amd64
 
 `go run ./cmd/fetch-engine -target darwin-arm64` 或 `-target windows-amd64` 会下载官方 audio.cpp `v0.9.8` 资产、校验固定 SHA-256，并只提取需要的引擎文件。`go run ./cmd/fetch-ffmpeg -target <target>` 同样下载并校验成片导出用的 ffmpeg（两个平台都用 ffmpeg-static b6.1.1 构建：macOS 为 arm64 静态二进制，Windows 为 x64 静态 exe；只保留 ffmpeg 二进制与许可证文件）。这两个工具在打包前由开发者或发布流程执行；二进制不进入 Git。macOS 发行还需要签名与公证。
 
-发行前还需核查第三方许可证：AAC 解码依赖包含 LGPL-2.1-or-later 代码；ffmpeg 随包附带各自的 LICENSE 文件（Windows 构建为 GPLv3）。发行包应一并附带相应许可证与声明。
+发行前还需核查第三方许可证：AAC 解码依赖包含 LGPL-2.1-or-later 代码；ffmpeg 随包附带各自的 LICENSE 文件（Windows 构建为 GPLv3）；miniaudio 与 malgo 分别采用 public domain/MIT-0 与 Unlicense 授权。发行包应一并附带相应许可证与声明。
 
 ## 文本转语音
 
