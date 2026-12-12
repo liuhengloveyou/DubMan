@@ -137,10 +137,8 @@ func (c *Controller) SyncTimeline(ctx context.Context, key string, source Source
 		(c.state == StatePlaying || c.state == StatePaused) {
 		backend := c.backend
 		state := c.state
-		pos := int64(0)
-		if backend != nil {
-			pos = backend.PositionNS()
-		}
+		if backend == nil { c.mu.Unlock(); return nil }
+		pos := backend.PositionNS()
 		c.mu.Unlock()
 
 		// 暂停态只记录位置，不做 Seek：恢复时由 Resume 前的显式 Seek 对齐。
