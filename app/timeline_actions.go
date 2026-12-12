@@ -263,7 +263,8 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 	if !found { return }
 	// 重建目标版本时临时启用该轨；版本是否被选中只影响项目总混音，不影响其独立试听文件。
 	selected.Enabled, selected.Muted = true, false
-	projectSnapshot := p
+	projectSnapshot := cloneProjectSnapshot(p)
+	selected.Clips = append([]model.Clip(nil), selected.Clips...)
 	projectSnapshot.Timeline.Tracks = []model.Track{selected}
 	version := p.Timeline.Version
 	selectedForPlayback := a.audioTrackSel.Peek() == versionID
