@@ -11,7 +11,7 @@ func View(_ *ui.Context, p *Player) ui.Element {
 	if p == nil {
 		return ui.Box()
 	}
-	return ui.Image(p.ImageSource()).Fit(ui.Contain).Draw(func(_ *ui.Painter, r ui.Rect) {
+	return ui.Image(func() ui.ImageSource { return p.ImageSource() }).Fit(ui.Contain).Draw(func(_ *ui.Painter, r ui.Rect) {
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
