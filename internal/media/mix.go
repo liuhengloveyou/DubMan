@@ -56,7 +56,7 @@ func (s *Service) MixTakes(clips []TakeClip, duration float64, out string) error
 	sorted := append([]TakeClip(nil), clips...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Start < sorted[j].Start })
 
-	for i, c := range sorted {
+	for _, c := range sorted {
 		samples, rate, err := s.decodeMono(c.Path)
 		if err != nil {
 			return fmt.Errorf("解码 %s 失败: %w", filepath.Base(c.Path), err)
