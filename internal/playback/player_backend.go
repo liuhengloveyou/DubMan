@@ -48,8 +48,9 @@ type PlayerEngine interface {
 // PlayerBackend drives video, embedded audio and external DubMan audio tracks
 // through one libmpv instance. It never creates a second audio clock.
 type PlayerBackend struct {
-	mu sync.RWMutex
+	mu        sync.RWMutex
 	trackOpMu sync.Mutex
+	closed    bool
 
 	newEngine func(player.Options) (PlayerEngine, error)
 	engine    PlayerEngine
@@ -79,6 +80,9 @@ func NewPlayerBackendWithFactory(factory func(player.Options) (PlayerEngine, err
 }
 
 func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -87,11 +91,16 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 	}
 
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return errors.New("播放器后端已经关闭")
+	}
 	if b.engine != nil {
 		b.mu.Unlock()
 		return errors.New("播放器后端已经打开")
 	}
 	factory := b.newEngine
+	volume, muted := b.volume, b.muted
 	b.mu.Unlock()
 
 	engine, err := factory(player.Options{
@@ -108,57 +117,63 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 	if err != nil {
 		return fmt.Errorf("创建媒体播放器失败：%w", err)
 	}
-	if err := ctx.Err(); err != nil {
+	closeOnError := func(err error) error {
 		_ = engine.Close()
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return closeOnError(err)
+	}
 	if err := engine.Open(source.VideoPath, player.OpenOptions{Paused: true}); err != nil {
-		_ = engine.Close()
-		return fmt.Errorf("打开视频失败：%w", err)
+		return closeOnError(fmt.Errorf("打开视频失败：%w", err))
 	}
 
 	paths := make(map[string]audioTrackRef, len(source.AudioTracks))
 	for _, track := range source.AudioTracks {
 		if track.ID == "" || track.Path == "" {
-			_ = engine.Close()
-			return errors.New("配音音轨缺少 ID 或文件路径")
+			return closeOnError(errors.New("配音音轨缺少 ID 或文件路径"))
 		}
 		abs, err := filepath.Abs(track.Path)
 		if err != nil {
-			_ = engine.Close()
-			return fmt.Errorf("解析配音音轨路径失败：%w", err)
+			return closeOnError(fmt.Errorf("解析配音音轨路径失败：%w", err))
 		}
 		if _, exists := paths[track.ID]; exists {
-			_ = engine.Close()
-			return fmt.Errorf("配音音轨 ID 重复：%s", track.ID)
+			return closeOnError(fmt.Errorf("配音音轨 ID 重复：%s", track.ID))
 		}
 		paths[track.ID] = audioTrackRef{path: abs, revision: track.Revision}
 	}
 	for _, track := range source.AudioTracks {
-		path := paths[track.ID].path
 		if err := ctx.Err(); err != nil {
-			_ = engine.Close()
-			return err
+			return closeOnError(err)
 		}
-		if err := engine.AddAudioFile(path); err != nil {
-			_ = engine.Close()
-			return fmt.Errorf("添加配音音轨 %s 失败：%w", track.ID, err)
+		if err := engine.AddAudioFile(paths[track.ID].path); err != nil {
+			return closeOnError(fmt.Errorf("添加配音音轨 %s 失败：%w", track.ID, err))
 		}
 	}
-
-	b.mu.Lock()
-	b.engine = engine
-	b.tracks = paths
-	volume, muted := b.volume, b.muted
-	b.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return closeOnError(err)
+	}
 	if err := engine.SetVolume(volume * 100); err != nil {
-		_ = b.Close()
-		return err
+		return closeOnError(err)
 	}
 	if err := engine.SetMuted(muted); err != nil {
-		_ = b.Close()
-		return err
+		return closeOnError(err)
 	}
+
+	// Close and Open share trackOpMu. A concurrent Stop either marks this
+	// backend closed before Open begins, or waits here and closes the newly
+	// published engine immediately after Open finishes.
+	b.mu.Lock()
+	if b.closed || ctx.Err() != nil {
+		b.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return closeOnError(err)
+		}
+		return closeOnError(errors.New("播放器后端已经关闭"))
+	}
+	b.engine = engine
+	b.tracks = paths
+	b.mu.Unlock()
 	return nil
 }
 
@@ -428,6 +443,7 @@ func (b *PlayerBackend) Close() error {
 	b.trackOpMu.Lock()
 	defer b.trackOpMu.Unlock()
 	b.mu.Lock()
+	b.closed = true
 	p := b.engine
 	b.engine = nil
 	b.tracks = make(map[string]audioTrackRef)
