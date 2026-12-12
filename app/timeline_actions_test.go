@@ -157,7 +157,7 @@ func TestMoveTimelineClipDoesNotChangeOriginalLineTime(t *testing.T) {
 
 func TestSetTimelineClipRange(t *testing.T) {
 	p := project{Lines: []line{{ID: 7, Start: 1.25, End: 2.5}}, Timeline: model.Timeline{Tracks: []model.Track{{ID: "track", Clips: []model.Clip{{ID: "clip", LineID: "7", StartNS: 1_000_000_000, SourceInNS: 250_000_000, SourceOutNS: 3_250_000_000}}}}}}
-	if !setTimelineClipRange(&p, 7, 2_000_000_000, 4_000_000_000) { t.Fatal("expected clip range to be updated") }
+	if !setTimelineClipRange(&p, "track", 7, 2_000_000_000, 4_000_000_000) { t.Fatal("expected clip range to be updated") }
 	cl := p.Timeline.Tracks[0].Clips[0]
 	if cl.StartNS != 2_000_000_000 || cl.DurationNS() != 2_000_000_000 { t.Fatalf("unexpected clip range: %+v", cl) }
 	if p.Lines[0].Start != 1.25 || p.Lines[0].End != 2.5 { t.Fatal("editing clip changed original line timing") }
