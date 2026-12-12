@@ -81,15 +81,31 @@ func setSelectedAudioVersion(p *project, selected string) {
 	}
 }
 
-func (a *app) toggleAudioTrack(id string) {
-	selected := id
-	if a.audioTrackSel.Peek() == id { selected = audioTrackOriginal }
+// selectAudioTrack 明确选择一条播放版本。原声也是一个真实可选项。
+// 选择状态同时写入 Timeline，保证后续预览和导出使用同一份项目状态。
+func (a *app) selectAudioTrack(id string) {
+	if id != audioTrackOriginal {
+		found := false
+		for _, track := range a.currentPeek().AudioTracks {
+			if track.ID == id { found = true; break }
+		}
+		if !found { return }
+	}
 	a.update(func(p *project) {
-		setSelectedAudioVersion(p, selected)
+		setSelectedAudioVersion(p, id)
 		p.Timeline.Version++
 	})
-	a.audioTrackSel.Set(selected)
+	a.audioTrackSel.Set(id)
 	a.syncDubPlayback(a.positionPeek())
+}
+
+// toggleAudioTrack 保留片段点击时“再次点击取消选择”的交互。
+func (a *app) toggleAudioTrack(id string) {
+	if a.audioTrackSel.Peek() == id {
+		a.selectAudioTrack(audioTrackOriginal)
+		return
+	}
+	a.selectAudioTrack(id)
 }
 
 // selectedTrackFile 返回选中音轨的 WAV 路径；原声或文件缺失时返回空。
