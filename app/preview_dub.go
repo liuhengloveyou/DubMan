@@ -75,14 +75,8 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 	if !ok {
 		return
 	}
-	if a.media == nil {
-		return
-	}
 	voices := a.voices.Peek()
 	build := func(sp speaker) {
-		if len(clips) == 0 {
-			return
-		}
 		voiceName := "未命名声音"
 		if v, ok := findVoiceIn(voices, sp.VoiceID); ok {
 			voiceName = v.Name
