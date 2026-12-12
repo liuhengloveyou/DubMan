@@ -344,7 +344,7 @@ func (a *app) timelineTrackLane(tr model.Track) {
 			ui.For(
 				func() []model.Clip { return tr.Clips },
 				func(cl model.Clip) string { return cl.ID },
-				func(cl model.Clip) { a.timelineClipBlock(tr.ID, cl, lane) },
+				func(cl model.Clip) { a.timelineClipBlock(tr.ID, cl, func() float32 { return lane.Bounds().W }) },
 			)
 		})
 	})
@@ -352,7 +352,7 @@ func (a *app) timelineTrackLane(tr model.Track) {
 
 // timelineClipBlock 的几何位置完全由 Clip.StartNS / DurationNS 决定。
 // 拖动只更新 Clip.StartNS，不触碰 Line.Start / Line.End。
-func (a *app) timelineClipBlock(trackID string, cl model.Clip, lane ui.Element) {
+func (a *app) timelineClipBlock(trackID string, cl model.Clip, laneWidth func() float32) {
 	var pressX, laneW float32
 	var moved bool
 	lineID, _ := strconv.Atoi(cl.LineID)
@@ -373,7 +373,7 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, lane ui.Element) 
 			case ui.PointerPress:
 				if ev.Button != 0 { return }
 				pressX = ev.Window.X
-				laneW = lane.Bounds().W
+				laneW = laneWidth()
 				if laneW <= 0 { laneW = 1 }
 				moved = false
 			case ui.PointerMove:
@@ -415,7 +415,7 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, lane ui.Element) 
 						switch ev.Kind {
 						case ui.PointerPress:
 							if ev.Button != 0 { return }
-							fromX, width = ev.Window.X, lane.Bounds().W
+							fromX, width = ev.Window.X, laneWidth()
 						case ui.PointerRelease:
 							if width <= 0 { return }
 							duration := a.currentPeek().Timeline.DurationNS
