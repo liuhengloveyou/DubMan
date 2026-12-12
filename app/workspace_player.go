@@ -279,7 +279,6 @@ func (a *app) timelineClipTimeEditor() {
 			ev, ee := strconv.ParseFloat(strings.TrimSpace(end.Peek()), 64)
 			if es != nil || ee != nil || sv < 0 || ev <= sv { return }
 			a.update(func(p *project) { setTimelineClipRange(p, selectedTrackID, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) })
-			a.rebuildTimelineVersionAudio(selectedTrackID)
 		}
 		ui.Watch(start.Get, func(_, _ string) { apply() })
 		ui.Watch(end.Get, func(_, _ string) { apply() })
@@ -288,6 +287,7 @@ func (a *app) timelineClipTimeEditor() {
 			ui.TextInput(start).Placeholder("开始秒").Label("配音片段开始时间，秒").Style(s.Width(64), s.Height(24), s.FontSize(fsMicro), s.Padding(2, 4))
 			ui.Text("—").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 			ui.TextInput(end).Placeholder("结束秒").Label("配音片段结束时间，秒").Style(s.Width(64), s.Height(24), s.FontSize(fsMicro), s.Padding(2, 4))
+			ui.Button("更新试听").OnClick(func() { a.rebuildTimelineVersionAudio(selectedTrackID) }).Style(s.PaddingX(6), s.Height(24), s.FontSize(fsMicro))
 		})
 	})
 }
