@@ -40,12 +40,28 @@ func (a *app) audioTrackPillsGet() []audioTrack {
 }
 
 // toggleAudioTrack 勾选/取消勾选一条配音音轨：再点一次已选中的就取消，回到原声。
-func (a *app) toggleAudioTrack(id string) {
-	if a.audioTrackSel.Peek() == id {
-		a.audioTrackSel.Set(audioTrackOriginal)
-	} else {
-		a.audioTrackSel.Set(id)
+// audioVersionTrackID 将新式逐句版本轨道和旧项目迁移的整轨映射回 AudioTrack.ID。
+func audioVersionTrackID(p *project, trackID string) string {
+	for _, at := range p.AudioTracks {
+		if trackID == "track_version_"+at.ID || trackID == "track_"+at.ID { return at.ID }
 	}
+	return ""
+}
+
+func (a *app) toggleAudioTrack(id string) {
+	selected := id
+	if a.audioTrackSel.Peek() == id { selected = audioTrackOriginal }
+	a.update(func(p *project) {
+		for i := range p.Timeline.Tracks {
+			tr := &p.Timeline.Tracks[i]
+			if audioVersionTrackID(p, tr.ID) == "" { continue }
+			active := selected != audioTrackOriginal && audioVersionTrackID(p, tr.ID) == selected
+			tr.Enabled = active
+			tr.Muted = !active
+		}
+		p.Timeline.Version++
+	})
+	a.audioTrackSel.Set(selected)
 	a.syncDubPlayback(a.positionPeek())
 }
 
@@ -145,11 +161,16 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 			c.Post(func() {
 				a.update(func(p *project) {
 					p.AudioTracks = append(p.AudioTracks, model.AudioTrack{ID: id, Name: name, File: file, Created: time.Now().Format("15:04"), SpeakerID: sp.ID})
-					p.Assets = append(p.Assets, versionAssets...)
-					p.Timeline.Tracks = append(p.Timeline.Tracks, versionTrack)
-					p.Timeline.Version++
+				for i := range p.Timeline.Tracks {
+					tr := &p.Timeline.Tracks[i]
+					if audioVersionTrackID(p, tr.ID) != "" { tr.Enabled = false; tr.Muted = true }
+				}
+				p.Assets = append(p.Assets, versionAssets...)
+				p.Timeline.Tracks = append(p.Timeline.Tracks, versionTrack)
+				p.Timeline.Version++
 				})
 			})
+			uiContext.Post(func() { a.audioTrackSel.Set(id); a.syncDubPlayback(a.positionPeek()) })
 		}()
 	}
 	for _, sp := range cur.Speakers {
