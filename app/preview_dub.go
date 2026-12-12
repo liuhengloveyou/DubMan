@@ -152,9 +152,7 @@ func (a *app) refreshTimelinePreview() {
 	}
 	if a.renderer == nil { return }
 
-	position, playing := a.positionPeek(), false
 	if player := a.player.Peek(); player != nil {
-		playing = player.Playing()
 		// 预览编译期间不允许旧视频/旧版本继续发声；画面可继续播放。
 		player.SetMuted(true)
 	}
