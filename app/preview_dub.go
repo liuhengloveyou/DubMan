@@ -188,9 +188,10 @@ func (a *app) syncDubPlayback(pos float64) {
 		a.dubPlayerTrack = sel
 		return
 	}
-	// 漂移校正：音轨和视频差得太多就对齐。
+	// 漂移校正：音轨和视频差得太多就对齐。阈值不能宽：配音叠到下一句
+	// 头上 0.3 秒人耳就能听出来，这里收紧到 80ms。
 	dubPos := a.dubPlayer.Position().Seconds()
-	if math.Abs(dubPos-pos) > 0.3 {
+	if math.Abs(dubPos-pos) > 0.08 {
 		a.dubPlayer.Seek(time.Duration(pos * float64(time.Second)))
 	}
 	// 音轨播完（比视频短）就让它安静地停着——绝不能从头重放，

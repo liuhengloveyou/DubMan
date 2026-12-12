@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/egoist/mygo/audio"
@@ -20,12 +21,17 @@ type TakeClip struct {
 	Start float64
 }
 
+// 槽位压缩的容忍上限：句子最多加速到 1.15 倍塞进自己的槽位
+// （变速 ≤15% 音调只轻微抬高，听感自然）；实在塞不下才截断淡出。
+const slotSpeedLimit = 1.15
+
 // MixTakes 把每句配音按各自的开始时间摆到一条与视频等长的新音轨上，
 // 输出 16-bit 单声道 WAV。
 //
-// 刻意保持简单健壮：每句去两头静音后，从它台词的开始时间起**完整**放进音轨，
-// 不截断、不变速——句子永远说得完。个别比句间空隙长的句子，尾巴自然延到
-// 下一句的开头（按采样相加），这比把一句话拦腰切断听感好得多。
+// 每句的槽位是它开始到下一句开始之间的时间（最后一句可以到音轨末尾）：
+// 句子比槽位短就完整放进去；超了先做轻度变速压缩（≤1.15 倍，音调
+// 轻微抬高但自然），还超就把剩下的截断并淡出——配音绝不能压到下一句
+// 开头上，否则同一时刻听到两句话。
 // duration <= 0 时按最晚一句的结束时间算总长。
 func (s *Service) MixTakes(clips []TakeClip, duration float64, out string) error {
 	if len(clips) == 0 {
@@ -54,7 +60,17 @@ func (s *Service) MixTakes(clips []TakeClip, duration float64, out string) error
 	frames := int64(math.Ceil(total * float64(targetRate)))
 	buf := make([]float32, frames)
 
-	for _, c := range clips {
+	// 槽位边界：按开始时间排序，每句的槽位到下一句开始为止。
+	sorted := append([]TakeClip(nil), clips...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Start < sorted[j].Start })
+	slotEnd := func(i int) float64 {
+		if i+1 < len(sorted) {
+			return sorted[i+1].Start
+		}
+		return total
+	}
+
+	for i, c := range sorted {
 		samples, rate, err := s.decodeMono(c.Path)
 		if err != nil {
 			return fmt.Errorf("解码 %s 失败: %w", filepath.Base(c.Path), err)
@@ -67,8 +83,26 @@ func (s *Service) MixTakes(clips []TakeClip, duration float64, out string) error
 		if peak := peakOf(samples); peak > 0.95 {
 			gain = 0.95 / peak
 		}
-		// 统一重采样到目标采样率（线性插值；ratio=1 时就是原样拷贝）。
+
+		// 槽位时长：塞不下时先加速压缩，超过容忍上限才截断淡出。
+		gap := slotEnd(i) - c.Start
 		mono := resampleLinear(samples, float64(rate)/float64(targetRate))
+		if gap > 0 {
+			speed := float64(len(mono)) / float64(targetRate) / gap
+			if speed > 1 {
+				if speed <= slotSpeedLimit {
+					// 轻度加速：按压缩比重采样，句子完整说完，不与下一句重叠。
+					mono = resampleLinear(mono, speed)
+				} else {
+					// 差得太多：加速到上限，剩余部分截断并淡出。
+					mono = resampleLinear(mono, slotSpeedLimit)
+					if maxLen := int64(gap * float64(targetRate)); int64(len(mono)) > maxLen {
+						mono = mono[:maxLen]
+					}
+				}
+			}
+		}
+
 		start := int64(math.Floor(c.Start * float64(targetRate)))
 		if start < 0 {
 			start = 0
