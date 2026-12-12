@@ -357,17 +357,17 @@ func (a *app) audioTrackSelector() {
 		ui.Button("原声").
 			OnClick(func() { a.selectAudioTrack(audioTrackOriginal) }).
 			Style(s.Height(25), s.PaddingX(9), s.Radius(6), s.FontSize(fsMicro),
-				s.Dynamic(func() s.Attr { if selected(audioTrackOriginal) { return s.Background(accentSoft), s.TextColor(accentInk), s.BorderWidth(1), s.BorderColor(okBorder) }; return s.Background(surfaceSubtle), s.TextColor(ink2), s.BorderWidth(1), s.BorderColor(rule) }))
+				s.Dynamic(func() s.Attr { if selected(audioTrackOriginal) { return s.Of(s.Background(accentSoft), s.TextColor(accentInk), s.BorderWidth(1), s.BorderColor(okBorder)) }; return s.Of(s.Background(surfaceSubtle), s.TextColor(ink2), s.BorderWidth(1), s.BorderColor(rule)) }))
 		ui.For(
 			func() []model.AudioTrack { return a.currentGet().AudioTracks },
 			func(track model.AudioTrack) string { return track.ID },
 			func(track model.AudioTrack) {
 				ui.Row().Style(s.Gap(3), s.Align(s.Center), s.Radius(6), s.PaddingX(3),
-					s.Dynamic(func() s.Attr { if selected(track.ID) { return s.Background(accentSoft), s.BorderWidth(1), s.BorderColor(okBorder) }; return s.Background(surfaceSubtle), s.BorderWidth(1), s.BorderColor(rule) })).
+					s.Dynamic(func() s.Attr { if selected(track.ID) { return s.Of(s.Background(accentSoft), s.BorderWidth(1), s.BorderColor(okBorder)) }; return s.Of(s.Background(surfaceSubtle), s.BorderWidth(1), s.BorderColor(rule)) })).
 					Children(func() {
 						ui.Button(track.Name).OnClick(func() { a.selectAudioTrack(track.ID) }).
 							Style(s.Height(23), s.PaddingX(6), s.FontSize(fsMicro), s.Background(s.Transparent), s.BorderWidth(0),
-								s.Dynamic(func() s.Attr { if selected(track.ID) { return s.TextColor(accentInk) }; return s.TextColor(ink2) }))
+								s.Dynamic(func() s.Attr { if selected(track.ID) { return s.Of(s.TextColor(accentInk)) }; return s.Of(s.TextColor(ink2)) }))
 						rowActionIcon("删除配音版本 "+track.Name, icoTrash, func() { a.deleteAudioTrack(track.ID) })
 					})
 			},
