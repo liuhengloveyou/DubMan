@@ -132,8 +132,7 @@ func (a *app) setupDub(path string) {
 	}
 	if old := a.dub.Peek(); old != nil && old.ID != "" {
 		// 旧任务可能有正在播放的段/整轨：先停掉所有播放器再删文件。
-		a.stopDubPlayer()
-		a.closeAudioPlayer()
+			a.closeAudioPlayer()
 		_ = os.RemoveAll(filepath.Join(a.dubDir(), old.ID))
 	}
 	voiceID := a.dubVoiceID.Peek()
