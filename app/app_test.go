@@ -89,8 +89,14 @@ func TestProjectsAndWorkspaceRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("台词内容") || !tt.HasText("结束时间") {
-		t.Fatalf("script row lacks inline editing controls: %q", tt.Texts())
+	if !tt.HasText("台词内容") {
+		t.Fatalf("script row lacks dialogue text editor: %q", tt.Texts())
+	}
+	if tt.HasText("开始时间") || tt.HasText("结束时间") {
+		t.Fatalf("original recognition times should not be edited in the dialogue panel: %q", tt.Texts())
+	}
+	if !tt.HasText("原始台词") {
+		t.Fatalf("timeline lacks original dialogue reference lane: %q", tt.Texts())
 	}
 	if untracked := tt.Untracked(); len(untracked) > 0 {
 		t.Errorf("workspace has untracked signal reads: %v", untracked)
