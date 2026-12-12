@@ -53,6 +53,8 @@ internal/
     mixer/                   # FFmpeg 离线多轨混音
     timeline/                # 时间轴编译、派生链解析与缓存
 app/                         # 编辑器 UI 与业务交互
+  player_session.go          # 原视频与外部音轨的统一会话
+  audio_tracks.go             # 配音版本与音轨选择业务
 ```
 
 **为什么 renderer 文件暂时留在 `player` 根 package：** 上游渲染器与 Player 的私有状态、回调、锁和生命周期紧密耦合。强行拆成 `internal/render` 会迫使大量内部接口导出或引入循环依赖，反而降低可控性。等移植完成、边界稳定后，再评估是否值得拆包。

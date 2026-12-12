@@ -113,6 +113,17 @@ func TestPlayerBackendUpdatesExternalTracksWithoutReopeningVideo(t *testing.T) {
 	for _, track := range engine.tracks { if track.External { paths[track.ExternalFilename] = true } }
 	if !paths[a] || !paths[c] || paths[b] { t.Fatalf("external tracks after update = %v", paths) }
 	if engine.selected == 0 { t.Fatal("selected business track was not restored after replacement") }
+	// Removing the currently selected business track must fall back to the
+	// embedded/original track instead of leaving a stale libmpv track ID.
+	if err := backend.UpdateAudioTracks([]AudioTrackSource{{ID:"voice-c",Path:c,Revision:1}}); err != nil {
+		t.Fatal(err)
+	}
+	if engine.selected != 1 {
+		t.Fatalf("selected track after deleting active voice = %d, want embedded track 1", engine.selected)
+	}
+	if len(engine.tracks) != 2 {
+		t.Fatalf("tracks after deletion = %+v, want embedded + voice-c", engine.tracks)
+	}
 	if err := backend.Close(); err != nil { t.Fatal(err) }
 }
 
