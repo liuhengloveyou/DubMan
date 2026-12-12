@@ -35,7 +35,6 @@ func setupGenerationTest(t *testing.T) (*app, *ui.Tester, *fakeEngine) {
 		t.Fatal(err)
 	}
 	a := newApp()
-	defer a.Close()
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
