@@ -71,6 +71,9 @@ func TestMigrateProjectCreatesAllTracks(t *testing.T) {
 	if len(dt.Clips) != 2 {
 		t.Fatalf("dub clips = %d, want 2", len(dt.Clips))
 	}
+	if dt.Clips[0].LineID != "1" || dt.Clips[1].LineID != "2" {
+		t.Fatalf("clips are not linked to dialogue lines: %+v", dt.Clips)
+	}
 	if dt.Clips[0].SourceOutNS != model.SecondsToNS(1.3) {
 		t.Fatalf("clip0 duration = %d, want 1.3s", dt.Clips[0].SourceOutNS)
 	}
