@@ -191,7 +191,7 @@ func (a *app) stepBar() {
 					Children(func() {
 						ui.Box().Style(
 							s.Width(func() float32 {
-								if stepOn(i) {
+								if stepOnPeek(i) {
 									return 26
 								}
 								return 0
