@@ -114,25 +114,25 @@ func (a *app) timeline() {
 				Style(s.Width(s.Fill), s.Position(s.Relative), s.Overflow(s.Clip)).
 				Children(func() {
 						ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).TrackScroll(a.timelineScroll).Children(func() {
-							ui.Column().Style(s.Gap(4), s.Width(func() float32 { return a.timelineCanvasWidth() })).Children(func() {
-								a.rulerRow()
-						a.originalLineLane()
-						// 每条 Timeline Track 独立显示；片段位置和长度直接来自 Clip，
-						// 不再借用 Line.Start/End 绘制配音块。
-						ui.For(
-							func() []model.Track {
-								all := a.currentGet().Timeline.Tracks
-								visible := make([]model.Track, 0, len(all))
-								for _, tr := range all { if tr.Enabled { visible = append(visible, tr) } }
-								return visible
-							},
-							func(tr model.Track) string { return tr.ID },
-							func(tr model.Track) { a.timelineTrackLane(tr) },
-						)
+							ui.Box().Style(s.Width(func() float32 { return a.timelineCanvasWidth() }), s.Position(s.Relative)).Children(func() {
+								ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
+									a.rulerRow()
+									a.originalLineLane()
+									ui.For(
+										func() []model.Track {
+										all := a.currentGet().Timeline.Tracks
+										visible := make([]model.Track, 0, len(all))
+										for _, tr := range all { if tr.Enabled { visible = append(visible, tr) } }
+										return visible
+									},
+									func(tr model.Track) string { return tr.ID },
+									func(tr model.Track) { a.timelineTrackLane(tr) },
+								)
 								ui.Show(func() bool { return len(a.currentGet().Lines) == 0 }, func() { a.timelineEmpty() })
+								})
+								a.playheadOverlay()
 							})
 						})
-						a.playheadOverlay()
 				})
 		})
 }
