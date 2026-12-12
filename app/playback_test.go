@@ -40,6 +40,7 @@ func (b *previewSessionBackend) SetRate(float64) error { return nil }
 func (b *previewSessionBackend) OnEnd(fn func()) func() { b.end = fn; return func() { b.end = nil } }
 func (b *previewSessionBackend) Close() error { b.closed++; return nil }
 func (b *previewSessionBackend) SelectAudioTrack(id string) error { b.selected = id; return nil }
+func (b *previewSessionBackend) UpdateAudioTracks(tracks []playback.AudioTrackSource) error { b.source.AudioTracks = append([]playback.AudioTrackSource(nil), tracks...); return nil }
 
 func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	a, tt, dir, _, _ := dubTestApp(t)
@@ -89,7 +90,7 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 
 	// Selecting original audio must switch the active track in-place, not reopen video.
 	a.audioTrackSel.Set(audioTrackOriginal)
-	a.refreshPreview(a.computePreviewIdentity())
+	a.refreshPreview(a.computePlaybackIdentity())
 	tt.Frame()
 	if len(backends) != 1 {
 		t.Fatalf("switching audio tracks reopened video: sessions=%d", len(backends))
@@ -98,24 +99,26 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 		t.Fatalf("selected track after switch = %q, want %q", first.selected, audioTrackOriginal)
 	}
 
-	// When the timeline version changes, the external audio source set may have changed.
-	// Reopen exactly one new session so libmpv attaches the refreshed WAV files.
+	// Adding a new version updates libmpv's external track-list in place.
 	projects := append([]project(nil), a.projects.Peek()...)
+	secondWAV := filepath.Join(dir, "take-2.wav")
+	if err := os.WriteFile(secondWAV, mustWAVBytes(t, 2), 0o600); err != nil { t.Fatal(err) }
+	projects[0].AudioTracks = append(projects[0].AudioTracks, model.AudioTrack{ID:"v2",Name:"第二版",File:secondWAV})
 	projects[0].Timeline.Version++
 	a.projects.Set(projects)
-	a.refreshPreview(a.computePreviewIdentity())
+	a.refreshPreview(a.computePlaybackIdentity())
 	tt.Frame()
-	if len(backends) != 2 {
-		t.Fatalf("timeline source refresh sessions = %d, want 2", len(backends))
+	if len(backends) != 1 {
+		t.Fatalf("updating external tracks reopened video: sessions=%d", len(backends))
 	}
-	if first.closed != 1 {
-		t.Fatalf("old player session not closed: %+v", first)
+	if len(first.source.AudioTracks) != 2 || first.source.AudioTracks[1].ID != "v2" {
+		t.Fatalf("updated external tracks = %+v", first.source.AudioTracks)
 	}
 
 	a.closePlayer()
 	tt.Frame()
-	if backends[1].closed != 1 {
-		t.Fatalf("current player session not closed: %+v", backends[1])
+	if first.closed != 1 {
+		t.Fatalf("current player session not closed: %+v", first)
 	}
 	if got := a.playback.Snapshot(); got.State != playback.StateIdle {
 		t.Fatalf("after close = %+v", got)
