@@ -267,17 +267,14 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 	projectSnapshot.Timeline.Tracks = []model.Track{selected}
 	version := p.Timeline.Version
 	selectedForPlayback := a.audioTrackSel.Peek() == versionID
-	if selectedForPlayback { a.stopDubPlayer() }
+	if selectedForPlayback { a.refreshTimelinePreview() }
 	tmp := fmt.Sprintf("%s.timeline-%d.tmp", output, time.Now().UnixNano())
 	uiContext := ui.Current()
 	go func() {
 		provider := &timelineMixProvider{mixer: a.timelineMixer, cache: nil}
 		if err := provider.Mix(context.Background(), projectSnapshot, tmp, nil); err != nil {
 			_ = os.Remove(tmp)
-			uiContext.Post(func() {
-				ui.Current().Toast("更新配音预览失败：" + err.Error())
-				if selectedForPlayback { a.refreshTimelinePreview() }
-			})
+			uiContext.Post(func() { ui.Current().Toast("更新版本试听 WAV 失败：" + err.Error()) })
 			return
 		}
 		current, ok := findProject(a.projects.Peek(), projectSnapshot.ID)
@@ -297,24 +294,16 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 			if err := os.Rename(tmp, output); err != nil {
 				_ = os.Rename(backup, output)
 				_ = os.Remove(tmp)
-				uiContext.Post(func() {
-					ui.Current().Toast("替换配音预览失败：" + err.Error())
-					if selectedForPlayback { a.refreshTimelinePreview() }
-				})
+				uiContext.Post(func() { ui.Current().Toast("替换版本试听 WAV 失败：" + err.Error()) })
 				return
 			}
 			_ = os.Remove(backup)
 		} else if err := os.Rename(tmp, output); err != nil {
 			_ = os.Remove(tmp)
-			uiContext.Post(func() {
-				ui.Current().Toast("替换配音预览失败：" + err.Error())
-				if selectedForPlayback { a.refreshTimelinePreview() }
-			})
+			uiContext.Post(func() { ui.Current().Toast("替换版本试听 WAV 失败：" + err.Error()) })
 			return
 		}
-		uiContext.Post(func() {
-			if selectedForPlayback && a.audioTrackSel.Peek() == versionID { a.refreshTimelinePreview() }
-		})
+		uiContext.Post(func() {})
 	}()
 }
 
