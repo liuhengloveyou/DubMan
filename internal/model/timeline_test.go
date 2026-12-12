@@ -1,6 +1,9 @@
 package model
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestClipDurationAndEnd(t *testing.T) {
 	c := Clip{StartNS: 5_000_000_000, SourceInNS: 2_000_000_000, SourceOutNS: 6_000_000_000}
@@ -75,7 +78,7 @@ func TestClipDurationUsesPlaybackRate(t *testing.T) {
 }
 
 func TestTimeConversionsSaturateInsteadOfOverflowing(t *testing.T) {
-	if got := NSToSamples(1<<62, 192_000); got != int64(^uint64(0)>>1) {
+	if got := NSToSamples(1<<62, int(^uint(0)>>1)); got != int64(^uint64(0)>>1) {
 		t.Fatalf("NSToSamples overflow = %d, want MaxInt64", got)
 	}
 	if got := SamplesToNS(1<<62, 8_000); got != int64(^uint64(0)>>1) {
@@ -90,7 +93,7 @@ func TestClipDurationRejectsInvalidAndOverflowingRanges(t *testing.T) {
 	for _, c := range []Clip{
 		{SourceInNS: -1, SourceOutNS: 1_000_000_000},
 		{SourceInNS: 2, SourceOutNS: 1},
-		{SourceInNS: 0, SourceOutNS: 1_000_000_000, PlaybackRate: 0.0 / 0.0},
+		{SourceInNS: 0, SourceOutNS: 1_000_000_000, PlaybackRate: math.NaN()},
 		{SourceInNS: 0, SourceOutNS: int64(^uint64(0) >> 1), PlaybackRate: 0.5},
 	} {
 		if got := c.DurationNS(); got != 0 {
