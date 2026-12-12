@@ -13,13 +13,13 @@ import (
 
 // MixerVersion 标识混音算法/参数版本。算法变化（如 filter 结构、
 // 内部采样率）时递增它，使旧缓存自动失效。
-const MixerVersion = 1
+const MixerVersion = 2
 
 // CacheKey 唯一标识一次混音结果。任一因子变化都会得到不同的键。
 type CacheKey struct {
-	ProjectID      string
-	TimelineVersion int64
-	MixerVersion    int
+	ProjectID          string
+	TimelineVersion    int64
+	MixerVersion       int
 	ContentFingerprint string
 }
 
@@ -93,7 +93,7 @@ func (c *Cache) Invalidate(projectID string) error {
 	return nil
 }
 
- // ProjectCacheKey fingerprints the complete mix input, not only the manually
+// ProjectCacheKey fingerprints the complete mix input, not only the manually
  // maintained timeline version. This prevents stale previews when an asset is
  // replaced in place or a clip field changes without a version increment.
 func ProjectCacheKey(p model.Project) CacheKey {
