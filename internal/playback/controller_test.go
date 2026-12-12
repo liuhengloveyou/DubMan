@@ -20,6 +20,7 @@ type fakeBackend struct {
 
 	endFn   func()
 	endOffs int
+	onStop  func()
 
 	openErr  error
 	playErr  error
@@ -47,8 +48,10 @@ func (f *fakeBackend) Pause() error {
 }
 func (f *fakeBackend) Stop() error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.stopped++
+	fn := f.onStop
+	f.mu.Unlock()
+	if fn != nil { fn() }
 	return nil
 }
 func (f *fakeBackend) Seek(n int64) error {
@@ -352,4 +355,18 @@ func TestOnChangeNotified(t *testing.T) {
 	if snaps[len(snaps)-1].State != StateIdle {
 		t.Fatalf("last notification = %+v", snaps[len(snaps)-1])
 	}
+}
+
+
+// Stop 期间后端可能同步完成一个已在途的结束回调；控制器不能持锁调用 Stop/Close。
+func TestStopCleansBackendOutsideControllerLock(t *testing.T) {
+	c, bs := newFakeController()
+	if err := c.PlayAudio(context.Background(), "a.wav"); err != nil { t.Fatal(err) }
+	b := (*bs)[0]
+	b.mu.Lock()
+	b.onStop = b.endFn // 模拟注销前已经进入设备线程的回调
+	b.mu.Unlock()
+	c.Stop()
+	if got := c.Snapshot(); got.State != StateIdle { t.Fatalf("state after stop = %+v", got) }
+	if b.stopped != 1 || b.closed != 1 { t.Fatalf("backend cleanup incomplete: %+v", b) }
 }
