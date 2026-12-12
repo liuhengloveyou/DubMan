@@ -383,9 +383,11 @@ func (b *PlayerBackend) UpdateAudioTracks(sources []AudioTrackSource) error {
 		if _, exists := next[selected]; exists {
 			return b.selectAudioTrackLocked(selected)
 		}
-		return b.selectAudioTrackLocked("original")
 	}
-	return nil
+	// Reassert the embedded/default selection after audio-add: when the source
+	// video has no embedded audio, libmpv's "auto" mode may select a new external
+	// track, which must not silently override an explicit original/muted choice.
+	return b.selectAudioTrackLocked("original")
 }
 
 func waitExternalTrack(p PlayerEngine, path string, timeout time.Duration) (player.Track, error) {
