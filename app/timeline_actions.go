@@ -292,7 +292,7 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 
 // mixTimelineTrackSnapshot 用 Timeline Compiler 生成某个配音版本的整轨试听文件。
 // 初次生成、时间轴编辑后的重建与最终导出共用同一套 Clip 编译规则。
-func mixTimelineTrackSnapshot(projectID string, duration float64, assets []model.Asset, track model.Track, output string) error {
+func mixTimelineTrackSnapshot(mix mixer.Mixer, projectID string, duration float64, assets []model.Asset, track model.Track, output string) error {
 	durationNS := model.SecondsToNS(duration)
 	if durationNS <= 0 { return fmt.Errorf("项目时长无效") }
 	projectSnapshot := model.Project{
@@ -301,6 +301,6 @@ func mixTimelineTrackSnapshot(projectID string, duration float64, assets []model
 		Assets: assets,
 		Timeline: model.Timeline{DurationNS: durationNS, Version: 1, Tracks: []model.Track{track}},
 	}
-	provider := &timelineMixProvider{mixer: mixer.NewFFmpeg(""), cache: nil}
+	provider := &timelineMixProvider{mixer: mix, cache: nil}
 	return provider.Mix(context.Background(), projectSnapshot, output, nil)
 }
