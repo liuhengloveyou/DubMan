@@ -202,21 +202,13 @@ func TestAssembleTrackFillsGapsWithSilence(t *testing.T) {
 	}
 }
 
-func TestAssembleTrackTruncatesLongPartsAndRejectsEmpty(t *testing.T) {
+func TestAssembleTrackRejectsLongPartsAndRejectsEmpty(t *testing.T) {
 	svc := New()
 	dir := t.TempDir()
 	src := writeSineWAV(t, dir, 8000, 0.5, 0.5)
-	// 把 0.5 秒的段放到 0.2 秒的槽位：应被截断成 0.2 秒。
-	out := filepath.Join(dir, "track.wav")
-	duration, _, err := svc.AssembleTrack(out, 0.2, []TrackPart{{Start: 0, Path: src}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if duration.Seconds() != 0.2 {
-		t.Fatalf("duration = %v, want 0.2", duration)
-	}
-	if got := readSamples(t, out); len(got) != 1600 {
-		t.Fatalf("frames = %d, want 1600", len(got))
+	// 0.5 秒片段不能被静默截成 0.2 秒。
+	if _, _, err := svc.AssembleTrack(filepath.Join(dir, "track.wav"), 0.2, []TrackPart{{Start: 0, Path: src}}, nil); err == nil {
+		t.Fatal("long part must be rejected instead of truncated")
 	}
 	if _, _, err := svc.AssembleTrack(filepath.Join(dir, "t2.wav"), 1, nil, nil); err == nil {
 		t.Fatal("no parts should fail")
@@ -225,7 +217,6 @@ func TestAssembleTrackTruncatesLongPartsAndRejectsEmpty(t *testing.T) {
 		t.Fatal("total<=0 should fail")
 	}
 }
-
 func TestAssembleTrackRejectsMixedRates(t *testing.T) {
 	svc := New()
 	dir := t.TempDir()
