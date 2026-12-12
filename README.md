@@ -6,7 +6,7 @@
 
 - 仅支持 **macOS arm64（Apple Silicon）** 与 **Windows x64**。
 - 不支持 Linux、Intel Mac、Windows arm64。
-- 导入视频后可点「自动识别台词」，用本地识别模型转写台词、时间戳和说话人；首次使用会引导下载模型（约 1.1 GB），之后可离线复用。识别结果仍可逐句修改。
+- 导入视频后可点「自动识别台词」，用本地识别模型转写台词、时间戳和说话人；首次使用会引导下载模型（约 1.1 GB），之后可离线复用。识别结果仍可逐句修改。右侧面板编辑台词文字和角色；原始识别时间保留在底部参考轨，配音片段的实际位置与长度在底部时间轴单独编辑。
 - 克隆样本可通过上传音频/视频文件，也可在克隆弹窗里朗读文字用麦克风录制；录音只保存在本机，朗读文字会自动填入样本台词。
 - 启动时检测一次本机 GPU/CPU 后端；常驻引擎在首次合成时才启动。引擎随发行包提供，不会在运行时下载；模型可在转语音页的模型弹窗或设置页选择并下载。
 - 失败会显示真实错误并允许重试，不会自动切换模型，也不会生成占位音频。
@@ -22,7 +22,7 @@ go vet ./...
 go tool mygo vet .
 ```
 
-麦克风录音由 miniaudio 提供（通过 `github.com/gen2brain/malgo` 调用），WAV 文件由 Go 写入；不再依赖 Rust、Cargo 或 `cargo-zigbuild`。该绑定使用 cgo：macOS 开发需安装 Xcode Command Line Tools；Windows 交叉构建需准备匹配目标架构的 C 编译器/链接器。麦克风录音需在 `mygo dev` 或打包后的应用里测试，裸 `go run` 的 macOS 麦克风权限说明仍需单独确认。
+麦克风录音由 miniaudio 提供（通过 `github.com/gen2brain/malgo` 调用），WAV 文件由 Go 写入；不再依赖 Rust、Cargo 或 `cargo-zigbuild`。该绑定使用 cgo，而 MyGo 默认将 `CGO_ENABLED` 设为 `0`，因此开发和打包时必须显式开启：`CGO_ENABLED=1 go tool mygo dev`、`CGO_ENABLED=1 go tool mygo build -platform darwin/arm64`。macOS 开发需安装 Xcode Command Line Tools；Windows 交叉构建需准备匹配目标架构的 C 编译器/链接器，并设置合适的 `CC`。麦克风录音需在 `mygo dev` 或打包后的应用里测试，裸 `go run` 的 macOS 麦克风权限说明仍需单独确认。
 
 开发时需提供与当前系统匹配的 `audiocpp_server`：
 
@@ -73,7 +73,7 @@ go tool mygo build -platform windows/amd64
 
 1. 首次点右侧「台词与角色」面板里的「自动识别台词」：若识别模型未下载，弹窗会说明大小并直接下载，完成后自动开始识别。
 2. 识别在本机完成，会把视频音轨转写成逐句台词，并按说话人分好角色、填好时间。
-3. 给每个角色选择或克隆声音，再逐句生成配音；识别结果可以继续改文字、时间或角色。长视频识别时间与视频长度接近，期间可取消。
+3. 给每个角色选择或克隆声音，再逐句生成配音；识别结果可以继续改文字或角色；配音片段的开始、结束和位置在底部时间轴独立调整。长视频识别时间与视频长度接近，期间可取消。
 
 识别模型（MOSS-Transcribe-Diarize）与转语音模型、改音色模型分开，标签为「自动识别」；同一个本地引擎按需加载，显存紧张时会自动换入换出。
 
