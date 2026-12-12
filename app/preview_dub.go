@@ -170,7 +170,7 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 				p.Timeline.Version++
 				})
 			})
-			uiContext.Post(func() { a.audioTrackSel.Set(id); a.syncDubPlayback(a.positionPeek()) })
+			c.Post(func() { a.audioTrackSel.Set(id); a.syncDubPlayback(a.positionPeek()) })
 		}()
 	}
 	for _, sp := range cur.Speakers {
