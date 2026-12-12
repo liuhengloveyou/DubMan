@@ -110,7 +110,7 @@ func syncTakesToTimeline(p *project) int {
 		}
 		tr := &p.Timeline.Tracks[ti]
 		clip := model.Clip{
-			ID: takeClipID(ln.ID), AssetID: assetID,
+			ID: takeClipID(ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID),
 			StartNS: model.SecondsToNS(ln.Start),
 			SourceInNS: 0, SourceOutNS: durNS,
 			Volume: 1, Enabled: true,
