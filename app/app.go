@@ -15,7 +15,7 @@ import (
 	"DubMan/internal/history"
 	"DubMan/internal/jobs"
 	"DubMan/internal/media"
-	"DubMan/internal/mixer"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
 	"DubMan/internal/platform"
 	"DubMan/internal/playback"
@@ -23,7 +23,7 @@ import (
 	"DubMan/internal/preview"
 	"DubMan/internal/render"
 	"DubMan/internal/store"
-	"DubMan/internal/timeline"
+	"DubMan/internal/playback/timeline"
 	"DubMan/internal/voicerec"
 
 	"github.com/egoist/mygo/audio"
