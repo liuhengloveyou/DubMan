@@ -73,3 +73,32 @@ func TestClipDurationUsesPlaybackRate(t *testing.T) {
 		t.Fatalf("legacy zero-rate clip duration = %d, want 4s", got)
 	}
 }
+
+func TestTimeConversionsSaturateInsteadOfOverflowing(t *testing.T) {
+	if got := NSToSamples(1<<62, 192_000); got != int64(^uint64(0)>>1) {
+		t.Fatalf("NSToSamples overflow = %d, want MaxInt64", got)
+	}
+	if got := SamplesToNS(1<<62, 8_000); got != int64(^uint64(0)>>1) {
+		t.Fatalf("SamplesToNS overflow = %d, want MaxInt64", got)
+	}
+	if got := SecondsToNS(-1.25); got != -1_250_000_000 {
+		t.Fatalf("negative legacy timestamp = %d, want -1250000000", got)
+	}
+}
+
+func TestClipDurationRejectsInvalidAndOverflowingRanges(t *testing.T) {
+	for _, c := range []Clip{
+		{SourceInNS: -1, SourceOutNS: 1_000_000_000},
+		{SourceInNS: 2, SourceOutNS: 1},
+		{SourceInNS: 0, SourceOutNS: 1_000_000_000, PlaybackRate: 0.0 / 0.0},
+		{SourceInNS: 0, SourceOutNS: int64(^uint64(0) >> 1), PlaybackRate: 0.5},
+	} {
+		if got := c.DurationNS(); got != 0 {
+			t.Errorf("invalid clip %+v duration = %d, want 0", c, got)
+		}
+	}
+	c := Clip{StartNS: int64(^uint64(0) >> 1), SourceOutNS: 1}
+	if got := c.EndNS(); got != 0 {
+		t.Fatalf("overflowing clip end = %d, want 0", got)
+	}
+}
