@@ -18,7 +18,7 @@
 
 | 模块 | 当前职责 | 当前限制 |
 |---|---|---|
-| `internal/model/timeline.go` | Timeline、Track、Clip，时间使用纳秒 | Clip 尚无 LineID、播放速率和适配模式 |
+| `internal/model/timeline.go` | Timeline、Track、Clip，时间使用纳秒；Clip 已增加 LineID | 尚无播放速率和适配模式 |
 | `internal/model/asset.go` | 媒体素材及音频格式信息 | Asset 引用生命周期仍需完善 |
 | `internal/timeline/compiler.go` | 将启用的音频轨与 Clip 编译为 Mixer 配置 | 目前只支持基础音频裁剪、定位和音量/淡化参数 |
 | `internal/mixer` | 通过 FFmpeg filter graph 混音 | 时间参数仍按毫秒格式化；尚未实现保音高变速 |
@@ -33,12 +33,13 @@
 3. `internal/mixer/filter.go` 使用素材入点构造 `atrim`，不再固定从文件头取音频。
 4. 编译器和混音滤镜测试增加了素材入点的断言。
 5. README 更新了开发说明、数据目录说明和重构文档入口。
+6. `Clip.LineID` 已加入模型；逐句配音同步与旧项目迁移都会写入台词 ID，并增加迁移关联测试。
 
 ## 已确认的问题与处理顺序
 
 ### P0：先修复数据与时间语义
 
-- 为 Clip 增加稳定的台词关联标识 `LineID`，并保证迁移、生成、删除和重建操作维持关联。
+- `LineID` 已在模型、逐句配音同步和旧项目迁移中接入；后续仍需覆盖删除、重新识别、拆分/合并台词时的关联维护。
 - 明确 Clip 时间区间采用左闭右开语义。
 - 明确素材入点/出点、时间轴起点/终点、播放速率之间的关系。
 - 统一纳秒、音频采样点和视频 PTS 的转换规则，处理舍入和溢出边界。
