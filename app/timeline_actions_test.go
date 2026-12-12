@@ -138,3 +138,30 @@ func TestSyncTakesUpdatesOnRegenerate(t *testing.T) {
 		t.Fatalf("clip not updated: %d", got)
 	}
 }
+
+
+func TestMoveTimelineClipDoesNotChangeOriginalLineTime(t *testing.T) {
+	p := project{
+		Lines: []line{{ID: 7, Start: 1.25, End: 2.5}},
+		Timeline: model.Timeline{Tracks: []model.Track{{ID: "track", Clips: []model.Clip{{ID: "clip", LineID: "7", StartNS: 1_000_000_000, SourceInNS: 0, SourceOutNS: 3_000_000_000}}}}},
+	}
+	if !moveTimelineClip(&p, "track", "clip", 2_000_000_000) { t.Fatal("expected clip to be moved") }
+	if got := p.Timeline.Tracks[0].Clips[0].StartNS; got != 2_000_000_000 { t.Fatalf("clip start = %d", got) }
+	if p.Lines[0].Start != 1.25 || p.Lines[0].End != 2.5 { t.Fatal("moving clip changed original line timing") }
+}
+
+func TestSetTimelineClipRange(t *testing.T) {
+	p := project{Lines: []line{{ID: 7, Start: 1.25, End: 2.5}}, Timeline: model.Timeline{Tracks: []model.Track{{ID: "track", Clips: []model.Clip{{ID: "clip", LineID: "7", StartNS: 1_000_000_000, SourceInNS: 250_000_000, SourceOutNS: 3_250_000_000}}}}}}
+	if !setTimelineClipRange(&p, 7, 2_000_000_000, 4_000_000_000) { t.Fatal("expected clip range to be updated") }
+	cl := p.Timeline.Tracks[0].Clips[0]
+	if cl.StartNS != 2_000_000_000 || cl.DurationNS() != 2_000_000_000 { t.Fatalf("unexpected clip range: %+v", cl) }
+	if p.Lines[0].Start != 1.25 || p.Lines[0].End != 2.5 { t.Fatal("editing clip changed original line timing") }
+}
+
+func TestTrimTimelineClip(t *testing.T) {
+	p := project{Assets: []model.Asset{{ID: "asset", DurationNS: 5_000_000_000}}, Timeline: model.Timeline{Tracks: []model.Track{{ID: "track", Clips: []model.Clip{{ID: "clip", AssetID: "asset", StartNS: 1_000_000_000, SourceInNS: 0, SourceOutNS: 3_000_000_000}}}}}}
+	if !trimTimelineClip(&p, "track", "clip", 500_000_000, true) { t.Fatal("expected left trim") }
+	cl := p.Timeline.Tracks[0].Clips[0]
+	if cl.StartNS != 1_500_000_000 || cl.SourceInNS != 500_000_000 || cl.EndNS() != 4_000_000_000 { t.Fatalf("unexpected trim result: %+v", cl) }
+	if trimTimelineClip(&p, "track", "clip", 2_000_000_000, false) { t.Fatal("trim beyond source duration should fail") }
+}
