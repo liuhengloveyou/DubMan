@@ -292,9 +292,10 @@ func (a *app) timelineClipTimeEditor() {
 
 // timelineCanvasWidth 将项目时长映射为可横向滚动的像素宽度。
 func (a *app) timelineCanvasWidth() float32 {
-	duration := a.currentGet().Duration
-	if duration <= 0 { duration = model.NStoSeconds(a.currentGet().Timeline.DurationNS) }
-	width := duration * 100 * a.timelineZoom.Get()
+	current := a.currentPeek()
+	duration := current.Duration
+	if duration <= 0 { duration = model.NStoSeconds(current.Timeline.DurationNS) }
+	width := duration * 100 * a.timelineZoom.Peek()
 	if width < 320 { width = 320 }
 	if width > 200000 { width = 200000 }
 	return float32(width) + timelineLabelW
