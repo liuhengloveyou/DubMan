@@ -30,7 +30,7 @@ go tool mygo vet .
 DubMan_AUDIOCPP_DIR=/path/to/audiocpp go run .
 ```
 
-应用数据（SQLite、上传样本、模型和生成音频）存放于 MyGo 的用户数据目录。模型下载会按固定顺序自动重试可用来源；设置页只展示下载状态、进度与错误。
+应用数据（SQLite、上传样本、模型和生成音频）默认存放于程序目录下的 `data/`；开发模式定位到项目根目录，可通过 `DubMan_DATA_DIR` 覆盖。模型下载会按固定顺序自动重试可用来源；设置页只展示下载状态、进度与错误。
 
 ## 构建
 
@@ -41,7 +41,7 @@ go tool mygo build -platform darwin/arm64
 go tool mygo build -platform windows/amd64
 ```
 
-`go run ./cmd/fetch-engine -target darwin-arm64` 或 `-target windows-amd64` 会下载官方 audio.cpp `v0.9.8` 资产、校验固定 SHA-256，并只提取需要的引擎文件。`go run ./cmd/fetch-ffmpeg -target <target>` 同样下载并校验成片导出用的 ffmpeg（两个平台都用 ffmpeg-static b6.1.1 构建：macOS 为 arm64 静态二进制，Windows 为 x64 静态 exe；只保留 ffmpeg 二进制与许可证文件）。CI 会在打包前运行这两个 Go 工具；二进制不进入 Git。macOS 发行还需要签名与公证。
+`go run ./cmd/fetch-engine -target darwin-arm64` 或 `-target windows-amd64` 会下载官方 audio.cpp `v0.9.8` 资产、校验固定 SHA-256，并只提取需要的引擎文件。`go run ./cmd/fetch-ffmpeg -target <target>` 同样下载并校验成片导出用的 ffmpeg（两个平台都用 ffmpeg-static b6.1.1 构建：macOS 为 arm64 静态二进制，Windows 为 x64 静态 exe；只保留 ffmpeg 二进制与许可证文件）。这两个工具在打包前由开发者或发布流程执行；二进制不进入 Git。macOS 发行还需要签名与公证。
 
 发行前还需核查第三方许可证：AAC 解码依赖包含 LGPL-2.1-or-later 代码；ffmpeg 随包附带各自的 LICENSE 文件（Windows 构建为 GPLv3）。发行包应一并附带相应许可证与声明。
 
@@ -84,3 +84,5 @@ go tool mygo build -platform windows/amd64
 ## 设计与实施文档
 
 - [实施计划](doc/implementation-plan.md)
+- [时间轴与播放重构进度](doc/timeline-refactor-progress.md)
+- [时间轴重构方案](doc/重构方案.md)
