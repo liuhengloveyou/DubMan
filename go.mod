@@ -5,6 +5,7 @@ go 1.27.4
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
+	github.com/gen2brain/malgo v0.11.24
 	github.com/egoist/mygo v1.0.0-beta.10
 	modernc.org/sqlite v1.64.0
 )
