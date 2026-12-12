@@ -269,11 +269,12 @@ func (a *app) timelineTrackLane(tr model.Track) {
 			dot(okCol, 6)
 			ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true))
 		})
-		ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
+		var lane ui.Element
+		lane = ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
 			ui.For(
 				func() []model.Clip { return tr.Clips },
 				func(cl model.Clip) string { return cl.ID },
-				func(cl model.Clip) { a.timelineClipBlock(tr.ID, cl) },
+				func(cl model.Clip) { a.timelineClipBlock(tr.ID, cl, lane) },
 			)
 		})
 	})
@@ -281,7 +282,7 @@ func (a *app) timelineTrackLane(tr model.Track) {
 
 // timelineClipBlock 的几何位置完全由 Clip.StartNS / DurationNS 决定。
 // 拖动只更新 Clip.StartNS，不触碰 Line.Start / Line.End。
-func (a *app) timelineClipBlock(trackID string, cl model.Clip) {
+func (a *app) timelineClipBlock(trackID string, cl model.Clip, lane ui.Element) {
 	var pressX, laneW float32
 	var moved bool
 	lineID, _ := strconv.Atoi(cl.LineID)
@@ -296,7 +297,7 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip) {
 			case ui.PointerPress:
 				if ev.Button != 0 { return }
 				pressX = ev.Window.X
-				laneW = ui.Current().Size().Get().Width
+				laneW = lane.Bounds().W
 				if laneW <= 0 { laneW = 1 }
 				moved = false
 			case ui.PointerMove:
@@ -313,7 +314,7 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip) {
 		}).
 		Style(
 			s.Position(s.Absolute), s.Top(3), s.Height(22), s.Radius(5),
-			s.PaddingX(5), s.Overflow(s.Clip), s.Cursor(s.CursorGrab),
+			s.PaddingX(5), s.Overflow(s.Clip), s.Cursor(s.CursorPointer),
 			s.Dynamic(func() s.Attr {
 				p := a.currentGet()
 				duration := p.Timeline.DurationNS
