@@ -29,14 +29,12 @@ func (a *app) openProject(id string) {
 	}
 	// 有已生成配音时，清掉上一个项目的音轨选择并停止跟随。
 	a.audioTrackSel.Set(audioTrackOriginal)
-	a.stopDubPlayer()
 }
 
 func (a *app) closeProject() {
 	a.cancelGeneration()
 	a.ttsSampleID.Set("")
 	a.closeAudioPlayer()
-	a.stopDubPlayer()
 	if a.engine != nil {
 		a.engine.Close()
 	}
@@ -150,7 +148,6 @@ func (a *app) playAudio(path, label string) {
 	// 同一时间只播一路声音：开始试听就把视频（和跟随的配音轨）暂停。
 	if p := a.player.Peek(); p != nil && p.Playing() {
 		p.Pause()
-		a.syncDubPlayback(a.positionPeek())
 	}
 	if err := a.playback.PlayAudio(context.Background(), path); err != nil {
 		ui.Current().Toast("无法播放" + label + "：" + err.Error())
@@ -270,7 +267,6 @@ func (a *app) togglePlay() {
 			p.Play()
 		}
 		// 配音音轨跟随视频的播放状态。
-		a.syncDubPlayback(a.positionPeek())
 		return
 	}
 	ui.Current().Toast("请先导入可播放的视频文件")
@@ -287,7 +283,6 @@ func (a *app) seek(t float64) {
 	if p := a.player.Peek(); p != nil {
 		p.Seek(time.Duration(t * float64(time.Second)))
 		// 配音音轨跟着跳到同一位置。
-		a.syncDubPlayback(a.positionPeek())
 		return
 	}
 	a.playhead.Set(t)
