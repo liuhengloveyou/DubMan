@@ -106,20 +106,40 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 		name := fmt.Sprintf("%s-%d", base, seq+1)
 		id := fmt.Sprintf("t%d", time.Now().UnixNano())
 		file := filepath.Join(a.userData, "tracks", cur.ID, id+".wav")
+		// 每个配音版本保存一份逐句素材快照，后续重新生成不会改变旧版本。
+		versionDir := filepath.Join(a.userData, "takes", cur.ID, "versions", id)
+		versionAssets := make([]model.Asset, 0, len(cur.Lines))
+		versionClips := make([]model.Clip, 0, len(cur.Lines))
+		versionFiles := make([]string, 0, len(cur.Lines))
+		for _, ln := range cur.Lines {
+			if ln.Status != takeReady || ln.TakePath == "" || ln.SpeakerID != sp.ID { continue }
+			data, readErr := os.ReadFile(ln.TakePath)
+			if readErr != nil { ui.Current().Toast("读取配音素材失败：" + readErr.Error()); return }
+			dst := filepath.Join(versionDir, fmt.Sprintf("%d.wav", ln.ID))
+			if err := os.MkdirAll(versionDir, 0o700); err != nil { ui.Current().Toast("创建版本素材目录失败：" + err.Error()); return }
+			if err := os.WriteFile(dst, data, 0o600); err != nil { ui.Current().Toast("保存版本素材失败：" + err.Error()); return }
+			versionFiles = append(versionFiles, dst)
+			durNS := model.SecondsToNS(ln.TakeDuration)
+			if durNS <= 0 { if d, err := probeAudioDuration(dst); err == nil { durNS = d } }
+			assetID := fmt.Sprintf("asset_%s_%d", id, ln.ID)
+			versionAssets = append(versionAssets, model.Asset{ID: assetID, Type: model.AssetAudio, Name: fmt.Sprintf("%s·台词%d", name, ln.ID), Path: dst, DurationNS: durNS, Audio: audioFormatOf(dst)})
+			versionClips = append(versionClips, model.Clip{ID: fmt.Sprintf("clip_%s_%d", id, ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID), StartNS: model.SecondsToNS(ln.Start), SourceOutNS: durNS, Volume: 1, Enabled: true})
+		}
+		if len(versionClips) == 0 { ui.Current().Toast("没有可保存到该版本的逐句配音"); return }
+		versionTrack := model.Track{ID: "track_version_" + id, Name: name, Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: versionClips}
 		c := ui.Current()
 		go func() {
 			if err := a.media.MixTakes(clips, cur.Duration, file); err != nil {
-				c.Post(func() {
-					ui.Current().Toast("配音音轨合成失败：" + err.Error())
-				})
+				for _, path := range versionFiles { _ = os.Remove(path) }
+				c.Post(func() { ui.Current().Toast("配音音轨合成失败：" + err.Error()) })
 				return
 			}
 			c.Post(func() {
 				a.update(func(p *project) {
-					p.AudioTracks = append(p.AudioTracks, model.AudioTrack{
-						ID: id, Name: name, File: file,
-						Created: time.Now().Format("15:04"), SpeakerID: sp.ID,
-					})
+					p.AudioTracks = append(p.AudioTracks, model.AudioTrack{ID: id, Name: name, File: file, Created: time.Now().Format("15:04"), SpeakerID: sp.ID})
+					p.Assets = append(p.Assets, versionAssets...)
+					p.Timeline.Tracks = append(p.Timeline.Tracks, versionTrack)
+					p.Timeline.Version++
 				})
 			})
 		}()
