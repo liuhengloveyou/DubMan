@@ -194,41 +194,55 @@ func (b *PlayerBackend) engineSnapshot() PlayerEngine {
 }
 
 func (b *PlayerBackend) Play() error {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
 	if p := b.engineSnapshot(); p != nil {
 		return p.Play()
 	}
 	return errors.New("播放器未打开")
 }
+
 func (b *PlayerBackend) Pause() error {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
 	if p := b.engineSnapshot(); p != nil {
 		return p.Pause()
 	}
 	return nil
 }
+
 func (b *PlayerBackend) Stop() error {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
 	if p := b.engineSnapshot(); p != nil {
 		return p.Stop()
 	}
 	return nil
 }
+
 func (b *PlayerBackend) SeekNS(ns int64) error {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
 	if p := b.engineSnapshot(); p != nil {
 		return p.Seek(time.Duration(ns))
 	}
 	return nil
 }
+
 func (b *PlayerBackend) PositionNS() int64 {
 	if p := b.engineSnapshot(); p != nil {
 		return int64(p.Snapshot().Position)
 	}
 	return 0
 }
+
 func (b *PlayerBackend) DurationNS() int64 {
 	if p := b.engineSnapshot(); p != nil {
 		return int64(p.Snapshot().Duration)
 	}
 	return 0
 }
+
 func (b *PlayerBackend) SetVolume(volume float64) error {
 	if volume < 0 {
 		volume = 0
@@ -236,6 +250,8 @@ func (b *PlayerBackend) SetVolume(volume float64) error {
 	if volume > 1 {
 		volume = 1
 	}
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
 	b.mu.Lock()
 	b.volume = volume
 	p := b.engine
@@ -245,7 +261,10 @@ func (b *PlayerBackend) SetVolume(volume float64) error {
 	}
 	return nil
 }
+
 func (b *PlayerBackend) SetMuted(muted bool) error {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
 	b.mu.Lock()
 	b.muted = muted
 	p := b.engine
@@ -255,17 +274,27 @@ func (b *PlayerBackend) SetMuted(muted bool) error {
 	}
 	return nil
 }
+
 func (b *PlayerBackend) SetRate(rate float64) error {
 	if rate < 0.5 || rate > 2 {
 		return fmt.Errorf("播放倍率超出范围：%.3f", rate)
 	}
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
 	if p := b.engineSnapshot(); p != nil {
 		return p.SetSpeed(rate)
 	}
 	return nil
 }
+
 func (b *PlayerBackend) OnEnd(fn func()) (off func()) {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return func() {}
+	}
 	b.nextEndID++
 	id := b.nextEndID
 	b.activeEndID = id

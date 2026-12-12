@@ -147,6 +147,8 @@ func (a *app) playAudio(path, label string) {
 	if a.audition.Snapshot().Mode == playback.ModeAudioPreview {
 		a.audition.Stop()
 	}
+	a.audioPlayer.Set(nil)
+	a.audioPlayingLabel.Set("")
 	a.finishAudioAudition(false)
 	video := a.playback.Snapshot()
 	a.resumeVideoAfterAudition = video.Mode == playback.ModeVideo && video.State == playback.StatePlaying

@@ -486,7 +486,6 @@ func (a *app) Close() error {
 	a.cancelDub()
 	a.cancelDubExport()
 	a.closePlayer()
-	a.closeAudioPlayer()
 	if a.playback != nil {
 		a.playback.Close()
 	}
