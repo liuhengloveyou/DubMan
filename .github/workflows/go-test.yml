@@ -1,0 +1,42 @@
+name: Go tests
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: go-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve MyGo module checksum
+        run: |
+          go mod download github.com/egoist/mygo
+          grep '^github.com/egoist/mygo v1.0.0-beta.12 ' go.sum
+          grep '^github.com/egoist/mygo v1.0.0-beta.12/go.mod ' go.sum
+      - name: Tidy module metadata
+        run: |
+          go mod tidy -diff
+          git diff -- go.mod go.sum
+      - name: Test
+        env:
+          CGO_ENABLED: "1"
+        run: go test ./...
+      - name: Vet
+        env:
+          CGO_ENABLED: "1"
+        run: go vet ./...
