@@ -280,8 +280,23 @@ func (a *app) timelineClipTimeEditor() {
 			if es != nil || ee != nil || sv < 0 || ev <= sv { return }
 			a.update(func(p *project) { setTimelineClipRange(p, selectedTrackID, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) })
 		}
-		ui.Watch(start.Get, func(_, _ string) { apply() })
-		ui.Watch(end.Get, func(_, _ string) { apply() })
+		syncing := false
+		ui.Watch(start.Get, func(_, _ string) { if !syncing { apply() } })
+		ui.Watch(end.Get, func(_, _ string) { if !syncing { apply() } })
+		ui.Watch(func() string {
+			for _, tr := range a.currentGet().Timeline.Tracks {
+				if tr.ID != selectedTrackID { continue }
+				for _, cl := range tr.Clips { if cl.LineID == strconv.Itoa(lineID) { return fmt.Sprintf("%.3f|%.3f", model.NStoSeconds(cl.StartNS), model.NStoSeconds(cl.EndNS())) } }
+			}
+			return ""
+		}, func(value, _ string) {
+			parts := strings.SplitN(value, "|", 2)
+			if len(parts) != 2 { return }
+			syncing = true
+			if start.Peek() != parts[0] { start.Set(parts[0]) }
+			if end.Peek() != parts[1] { end.Set(parts[1]) }
+			syncing = false
+		})
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 			ui.Text("片段").Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true))
 			ui.TextInput(start).Placeholder("开始秒").Label("配音片段开始时间，秒").Style(s.Width(64), s.Height(24), s.FontSize(fsMicro), s.Padding(2, 4))
