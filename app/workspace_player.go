@@ -116,7 +116,7 @@ func (a *app) timeline() {
 						ui.ScrollView().Style(s.Width(s.Fill), s.Height(156), s.NoShrink(true)).TrackScroll(a.timelineScroll).Children(func() {
 							ui.DynamicOn(func() string {
 								cur := a.currentGet()
-								return fmt.Sprintf("%.6f|%.2f", cur.Duration, a.timelineZoom.Get())
+								return fmt.Sprintf("%.6f|%d|%d|%.2f", cur.Duration, cur.Timeline.Version, len(cur.Lines), a.timelineZoom.Get())
 							}, func(_ string) {
 							ui.Box().Style(s.Width(a.timelineCanvasWidth()), s.Position(s.Relative)).Children(func() {
 								ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
@@ -339,7 +339,7 @@ func (a *app) originalLineLane() {
 		})
 		ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
 			ui.For(
-				func() []line { return a.currentGet().Lines },
+				func() []line { return a.currentPeek().Lines },
 				func(ln line) int { return ln.ID },
 				func(ln line) { sp := a.speakerGet(ln.SpeakerID); a.lineBlock(sp, ln) },
 			)
