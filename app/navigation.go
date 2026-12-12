@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"DubMan/internal/playback"
+	mediaPlayer "DubMan/player"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -149,30 +150,25 @@ func (a *app) playAudio(path, label string) {
 		ui.Current().Toast(label + "音频文件不存在")
 		return
 	}
-	// 同一时间只播一路声音：开始试听就把视频（和跟随的配音轨）暂停。
-	if p := a.player.Peek(); p != nil && p.Playing() {
-		p.Pause()
-		a.syncDubPlayback(a.positionPeek())
-	}
 	if err := a.playback.PlayAudio(context.Background(), path); err != nil {
 		ui.Current().Toast("无法播放" + label + "：" + err.Error())
 		return
 	}
-	// audioPlayer 信号是给 UI / 测试读取的镜像：同一时刻只有一路试听。
+	// 独立试听替换视频会话；Controller 的状态通知会同步清空视频视图。
+	a.player.Set(nil)
+	a.playerPath = ""
+	a.playerSourceIdentity = ""
 	a.audioPlayer.Set(a.playback.ActivePlayer())
 	a.audioPlayingLabel.Set(label)
 }
 
-// closeAudioPlayer 停止当前试听会话，并清空所有试听相关的 UI 状态。
 func (a *app) closeAudioPlayer() {
-	if a.playback != nil {
+	if a.playback != nil && a.playback.Snapshot().Mode == playback.ModeAudioPreview {
 		a.playback.Stop()
 	}
 	a.clearPreviewUI()
 }
 
-// clearPreviewUI 清除所有“正在试听”的 UI 标志。由统一回调在播放结束、
-// 被新会话替换或 Stop 时调用（已在 UI 线程）。
 func (a *app) clearPreviewUI() {
 	a.audioPlayer.Set(nil)
 	a.audioPlayingLabel.Set("")
@@ -181,29 +177,50 @@ func (a *app) clearPreviewUI() {
 	a.clonePreview.Set(false)
 }
 
-// syncPlaybackUI 把控制器状态镜像回 UI。运行在 UI 线程。
-// 所有“试听结束”的清理都在这里统一完成，避免各入口各自注册 OnEnd。
+// syncPlaybackUI 将 Controller 的单一会话状态镜像到 UI。
 func (a *app) syncPlaybackUI(s playback.Snapshot) {
-	// 旧会话的异步通知若晚于新会话到达，直接忽略，防止清掉新会话的状态。
 	if a.playback != nil && s.Generation != a.playback.Snapshot().Generation {
 		return
 	}
-	// 视频跟随（ModeTimeline）不占用试听镜像；试听标志只由独立试听会话驱动。
-	if s.Mode == playback.ModeTimeline {
-		return
-	}
-	switch s.State {
-	case playback.StatePlaying, playback.StatePaused:
-		a.audioPlayer.Set(a.playback.ActivePlayer())
-	case playback.StateIdle, playback.StateError, playback.StateStopping:
+	switch s.Mode {
+	case playback.ModeVideo:
+		if s.State == playback.StatePlaying || s.State == playback.StatePaused {
+			a.player.Set(a.playback.ActiveMediaPlayer())
+			a.audioPlayer.Set(nil)
+			a.audioPlayingLabel.Set("")
+			return
+		}
+		a.player.Set(nil)
+		a.playerPath = ""
+		a.playerSourceIdentity = ""
 		a.clearPreviewUI()
+	case playback.ModeAudioPreview:
+		a.player.Set(nil)
+		a.playerPath = ""
+		a.playerSourceIdentity = ""
+		switch s.State {
+		case playback.StatePlaying, playback.StatePaused:
+			a.audioPlayer.Set(a.playback.ActivePlayer())
+		case playback.StateIdle, playback.StateError, playback.StateStopping:
+			a.clearPreviewUI()
+		}
+	case playback.ModeTimeline:
+		// 兼容旧会话；新视频配音不再创建独立时间轴音频会话。
+		return
+	default:
+		if s.State == playback.StateIdle || s.State == playback.StateError || s.State == playback.StateStopping {
+			a.player.Set(nil)
+			a.playerPath = ""
+			a.playerSourceIdentity = ""
+			a.clearPreviewUI()
+		}
 	}
 }
 
 func (a *app) loadVideo(path string) {
 	a.openVideoSource(path, false)
 	if p := a.player.Peek(); p != nil {
-		if duration := p.Duration().Seconds(); duration > 0 {
+		if duration := p.Snapshot().Duration.Seconds(); duration > 0 {
 			a.update(func(project *project) { project.Duration = duration })
 		}
 	}
@@ -249,15 +266,13 @@ func (a *app) exportTooltip() string {
 
 func (a *app) position() float64 {
 	if p := a.player.Get(); p != nil {
-		return p.Position().Seconds()
+		return p.Snapshot().Position.Seconds()
 	}
 	return a.playhead.Get()
 }
 
-// displayPosition 只给播放头与时间读数用：采样间用单调时钟插值，
-// 绝不用于音频 Seek 或同步纠偏（方案 §11.3）。
 func (a *app) displayPosition() float64 {
-	if p := a.player.Peek(); p != nil && p.Playing() && a.playheadTrack != nil {
+	if p := a.player.Peek(); p != nil && p.Snapshot().State == mediaPlayer.StatePlaying && a.playheadTrack != nil {
 		if pos, ok := a.playheadTrack.At(time.Now()); ok {
 			return float64(pos) / float64(time.Second)
 		}
@@ -265,19 +280,17 @@ func (a *app) displayPosition() float64 {
 	return a.position()
 }
 
-// anchorPlayhead 在收到播放器位置采样时重新锚定插值器。
 func (a *app) anchorPlayhead(pos time.Duration) {
 	if a.playheadTrack == nil {
 		return
 	}
 	rate := 1.0
-	if p := a.player.Peek(); p != nil && p.Rate() > 0 {
-		rate = p.Rate()
+	if p := a.player.Peek(); p != nil && p.Snapshot().Speed > 0 {
+		rate = p.Snapshot().Speed
 	}
 	a.playheadTrack.Observe(int64(pos), rate, time.Now())
 }
 
-// resetPlayhead 在 Seek/暂停/关闭时用真实位置覆盖插值。
 func (a *app) resetPlayhead() {
 	if a.playheadTrack == nil {
 		return
@@ -285,13 +298,12 @@ func (a *app) resetPlayhead() {
 	a.playheadTrack.Reset(int64(a.positionPeek()*float64(time.Second)), time.Now())
 }
 
-// framePlayhead 每帧推进显示位置；只更新播放头信号，不触发工作区重建。
 func (a *app) framePlayhead(now time.Time) {
 	if a.playheadTrack == nil {
 		return
 	}
 	p := a.player.Peek()
-	if p == nil || !p.Playing() {
+	if p == nil || p.Snapshot().State != mediaPlayer.StatePlaying {
 		return
 	}
 	if pos, ok := a.playheadTrack.At(now); ok {
@@ -301,27 +313,36 @@ func (a *app) framePlayhead(now time.Time) {
 
 func (a *app) playingNow() bool {
 	if p := a.player.Get(); p != nil {
-		return p.IsPlaying()
+		return p.Snapshot().State == mediaPlayer.StatePlaying
 	}
 	return false
 }
 
 func (a *app) togglePlay() {
-	if p := a.player.Peek(); p != nil {
-		if p.Playing() {
-			p.Pause()
-			a.resetPlayhead()
-		} else {
-			// 同一时间只播一路声音：视频出声前，正在放的试听先停。
-			a.closeAudioPlayer()
-			a.anchorPlayhead(p.Position()) // 速率/位置变化时重新锚定，避免累积漂移
-			p.Play()
-		}
-		// 配音音轨跟随视频的播放状态。
-		a.syncDubPlayback(a.positionPeek())
+	if a.player.Peek() == nil || a.playback == nil {
+		ui.Current().Toast("请先导入可播放的视频文件")
 		return
 	}
-	ui.Current().Toast("请先导入可播放的视频文件")
+	snap := a.playback.Snapshot()
+	if snap.Mode != playback.ModeVideo {
+		ui.Current().Toast("当前没有打开的视频会话")
+		return
+	}
+	if snap.State == playback.StatePlaying {
+		if err := a.playback.Pause(); err != nil {
+			ui.Current().Toast("暂停失败：" + err.Error())
+			return
+		}
+		a.resetPlayhead()
+		return
+	}
+	if snap.State == playback.StatePaused {
+		if err := a.playback.Resume(); err != nil {
+			ui.Current().Toast("播放失败：" + err.Error())
+			return
+		}
+		a.anchorPlayhead(time.Duration(snap.PositionNS))
+	}
 }
 
 func (a *app) seek(t float64) {
@@ -332,12 +353,12 @@ func (a *app) seek(t float64) {
 	if cur.Duration > 0 && t > cur.Duration {
 		t = cur.Duration
 	}
-	if p := a.player.Peek(); p != nil {
-		p.Seek(time.Duration(t * float64(time.Second)))
-		// Seek 立即覆盖插值，不让旧锚点把播放头带向错误位置。
+	if a.player.Peek() != nil && a.playback != nil {
+		if err := a.playback.SeekNS(int64(t * float64(time.Second))); err != nil {
+			ui.Current().Toast("定位失败：" + err.Error())
+			return
+		}
 		a.resetPlayhead()
-		// 配音音轨跟着跳到同一位置。
-		a.syncDubPlayback(a.positionPeek())
 		return
 	}
 	a.playhead.Set(t)

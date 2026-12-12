@@ -6,150 +6,140 @@ import (
 	"strings"
 	"time"
 
+	"DubMan/internal/playback"
+	mediaPlayer "DubMan/player"
+
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/video"
 )
 
-// computePreviewIdentity 是“当前应该播什么”的签名。它只用于调度预览重建，
-// 不参与混音缓存：真正的缓存键由 timeline.Cache 按输入内容计算。
-// 读取全部用被跟踪的信号，音轨选择、时间轴编辑、素材替换都会触发重算。
+// computePreviewIdentity 描述当前视频预览选择。它用于触发音轨切换或媒体源更新，
+// 不再生成 muxed preview：视频和每条配音 WAV 由同一个 Player 实例管理。
 func (a *app) computePreviewIdentity() string {
 	p := a.currentGet()
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s|%s|%s|%d|", p.ID, p.VideoPath, a.audioTrackSel.Get(), p.Timeline.Version)
-	for _, tr := range p.Timeline.Tracks {
-		fmt.Fprintf(&b, "t:%s,%t,%t,%.17g;", tr.ID, tr.Enabled, tr.Muted, tr.Volume)
-		for _, cl := range tr.Clips {
-			fmt.Fprintf(&b, "c:%s,%s,%d,%d,%d;", cl.ID, cl.AssetID, cl.StartNS, cl.SourceInNS, cl.SourceOutNS)
-		}
+	for _, track := range p.AudioTracks {
+		fmt.Fprintf(&b, "track:%s,%s;", track.ID, track.File)
 	}
 	for _, asset := range p.Assets {
-		fmt.Fprintf(&b, "a:%s,%s,%d;", asset.ID, asset.Path, asset.Revision)
+		fmt.Fprintf(&b, "asset:%s,%s,%d;", asset.ID, asset.Path, asset.Revision)
 	}
 	return b.String()
 }
 
-// refreshPreview 按当前身份调度预览。原声直接打开源视频；配音版本先异步
-// 编译 Timeline 混音并封装，完成后才切换播放器，重建期间不播放过期文件。
-func (a *app) refreshPreview(id string) {
-	if id == a.previewIdentity {
-		return
+func videoSourceIdentity(p project) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s|%d|", p.VideoPath, p.Timeline.Version)
+	for _, track := range p.AudioTracks {
+		fmt.Fprintf(&b, "%s:%s;", track.ID, track.File)
 	}
-	a.previewIdentity = id
-	a.previewJob++
-	job := a.previewJob
-	if a.previewCancel != nil {
-		a.previewCancel()
-		a.previewCancel = nil
-	}
-
-	p := a.currentPeek()
-	if p.ID == "" || p.VideoPath == "" {
-		return
-	}
-	if a.audioTrackSel.Peek() == audioTrackOriginal || len(p.Timeline.Tracks) == 0 {
-		a.previewBuilding.Set(false)
-		a.previewError.Set("")
-		a.openVideoSource(p.VideoPath, true)
-		return
-	}
-	if a.previewer == nil {
-		a.previewError.Set("预览渲染服务未初始化")
-		return
-	}
-
-	a.previewBuilding.Set(true)
-	a.previewError.Set("")
-	ctx, cancel := context.WithCancel(context.Background())
-	a.previewCancel = cancel
-	c := ui.Current()
-	go func() {
-		res, err := a.previewer.Build(ctx, p, nil)
-		c.Post(func() {
-			if job != a.previewJob {
-				return // 已有更新的选择/编辑，丢弃旧结果
-			}
-			a.previewCancel = nil
-			a.previewBuilding.Set(false)
-			if err != nil {
-				msg := err.Error()
-				a.previewError.Set(msg)
-				// 不播放与当前选择不符的旧预览：暂停播放器并明确报错。
-				// 保留用户选择，不擅自切回原声——选择状态属于用户意图。
-				if p := a.player.Peek(); p != nil && p.Playing() {
-					p.Pause()
-					a.resetPlayhead()
-				}
-				c.Toast("预览重建失败：" + msg)
-				return
-			}
-			a.previewError.Set("")
-			a.previewPath.Set(res.Path)
-			a.openVideoSource(res.Path, true)
-			if res.Duration > res.Budget {
-				c.Toast(fmt.Sprintf("预览重建耗时 %.1fs，超过 %.1fs 预算", res.Duration.Seconds(), res.Budget.Seconds()))
-			}
-		})
-	}()
+	return b.String()
 }
 
-// openVideoSource 把单个 VideoPlayer 切到新的媒体源并尽量保留播放位置/状态。
-// 这是统一播放的关键：画面和配音来自同一个媒体会话，不存在双时钟纠偏。
+// refreshPreview 只在媒体源/音轨素材集合变化时重开媒体。
+// 单纯切换原声或配音版本时只切换 libmpv 音轨，不重开视频。
+func (a *app) refreshPreview(identity string) {
+	if identity == a.previewIdentity {
+		return
+	}
+	a.previewIdentity = identity
+	p := a.currentPeek()
+	if p.ID == "" || p.VideoPath == "" {
+		a.closePlayerForSwitch()
+		return
+	}
+	a.previewBuilding.Set(false)
+	a.previewError.Set("")
+
+	sourceIdentity := videoSourceIdentity(p)
+	if a.player.Peek() != nil && a.playerPath == p.VideoPath && a.playerSourceIdentity == sourceIdentity {
+		if err := a.playback.SelectAudioTrack(a.audioTrackSel.Peek()); err != nil {
+			a.previewError.Set(err.Error())
+			ui.Current().Toast("切换音轨失败：" + err.Error())
+		}
+		return
+	}
+	a.openVideoSource(p.VideoPath, true)
+}
+
+// openVideoSource 在一个 Player 会话中打开原视频并挂载所有可用配音版本。
+// 首帧暂停打开，位置与播放状态由 Controller 恢复，避免打开时自动抢播。
 func (a *app) openVideoSource(path string, preserve bool) {
-	if path == "" {
+	if path == "" || a.playback == nil {
 		return
 	}
-	if path == a.playerPath && a.player.Peek() != nil {
-		return
-	}
-	var pos time.Duration
+	var position time.Duration
 	wasPlaying := false
 	if preserve {
+		snap := a.playback.Snapshot()
+		wasPlaying = snap.Mode == playback.ModeVideo && snap.State == playback.StatePlaying
+		position = time.Duration(snap.PositionNS)
 		if p := a.player.Peek(); p != nil {
-			pos = p.Position()
-			wasPlaying = p.Playing()
+			position = p.Snapshot().Position
 		}
 	}
-	// 切源前先停独立试听，保证同一时刻只有一路声音。
+
 	a.closeAudioPlayer()
 	a.closePlayerForSwitch()
-	a.playerPath = path
-	p, err := video.Open(path)
-	if err != nil {
+
+	cur := a.currentPeek()
+	source := playback.Source{
+		VideoPath: path,
+		StartPaused: true,
+		SelectedAudioTrack: a.audioTrackSel.Peek(),
+	}
+	available := make(map[string]bool, len(cur.AudioTracks))
+	for _, track := range cur.AudioTracks {
+		if track.ID == "" || track.File == "" {
+			continue
+		}
+		source.AudioTracks = append(source.AudioTracks, playback.AudioTrackSource{ID: track.ID, Path: track.File})
+		available[track.ID] = true
+	}
+	if source.SelectedAudioTrack != "" && source.SelectedAudioTrack != audioTrackOriginal && !available[source.SelectedAudioTrack] {
+		ui.Current().Toast("所选配音文件不存在，已切回原声")
+		source.SelectedAudioTrack = audioTrackOriginal
+		a.audioTrackSel.Set(audioTrackOriginal)
+	}
+
+	if err := a.playback.PlayVideo(context.Background(), source, int64(position)); err != nil {
 		ui.Current().Toast("无法打开预览视频：" + err.Error())
 		a.playerPath = ""
+		a.playerSourceIdentity = ""
 		return
 	}
-	// VideoPlayer 一挂上去就自动播放；先暂停，再决定是否恢复。
-	p.Pause()
-	a.player.Set(p)
-	if pos > 0 {
-		p.Seek(pos)
-	}
+	a.player.Set(a.playback.ActiveMediaPlayer())
+	a.playerPath = path
+	a.playerSourceIdentity = videoSourceIdentity(cur)
+	a.previewPath.Set("")
 	if wasPlaying {
-		p.Play()
+		if err := a.playback.Resume(); err != nil {
+			ui.Current().Toast("恢复视频播放失败：" + err.Error())
+		}
 	}
 	a.resetPlayhead()
 }
 
-// closePlayerForSwitch 只关闭播放器句柄，不清理预览文件：
-// 新预览可能正在使用它自己的文件，清理统一由 closePlayer / Cleanup 完成。
+// closePlayerForSwitch 只释放当前媒体会话，不清理音频素材文件。
 func (a *app) closePlayerForSwitch() {
-	if p := a.player.Peek(); p != nil {
-		p.Pause()
-		p.Close()
-		a.player.Set(nil)
+	if a.playback != nil && a.playback.Snapshot().Mode != playback.ModeNone {
+		a.playback.Stop()
 	}
+	a.player.Set(nil)
 	a.playerPath = ""
+	a.playerSourceIdentity = ""
 }
 
-// cancelPreviewBuild 使在途构建作废，供项目关闭/播放器关闭调用。
+// cancelPreviewBuild 兼容尚未移除的旧预览构建任务。
 func (a *app) cancelPreviewBuild() {
 	if a.previewCancel != nil {
 		a.previewCancel()
 		a.previewCancel = nil
 	}
 	a.previewJob++
-	a.previewIdentity = "" // 项目重开时重新调度，不复用上次签名
+	a.previewIdentity = ""
 	a.previewBuilding.Set(false)
 }
+
+// Keep this compile-time assertion close to the app integration boundary.
+var _ = (*mediaPlayer.Player)(nil)

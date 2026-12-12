@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"DubMan/internal/model"
+	mediaPlayer "DubMan/player"
 
 	s "github.com/egoist/mygo/style"
 
@@ -35,10 +36,9 @@ func (a *app) screen() {
 			s.NoShrink(true),
 		).
 		Children(func() {
-			ui.DynamicOn(func() *ui.VideoPlayer { return a.player.Get() }, func(player *ui.VideoPlayer) {
+			ui.DynamicOn(func() *mediaPlayer.Player { return a.player.Get() }, func(player *mediaPlayer.Player) {
 				if player != nil {
-					ui.Video(player).Fit(ui.Contain).
-						Style(s.Width(s.Fill), s.Height(s.Fill))
+					mediaPlayer.View(ui.Current(), player)
 					return
 				}
 				ui.Box().
@@ -806,7 +806,8 @@ func (a *app) lineBlock(ln line) {
 // videoAspect 返回视频的宽高比；还没拿到元数据时按 16:9。
 func (a *app) videoAspect() float32 {
 	if p := a.player.Get(); p != nil {
-		if w, h := p.Size(); w > 0 && h > 0 {
+		snap := p.Snapshot()
+		if w, h := snap.VideoWidth, snap.VideoHeight; w > 0 && h > 0 {
 			return float32(w) / float32(h)
 		}
 	}

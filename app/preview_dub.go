@@ -501,7 +501,7 @@ func (a *app) syncDubPlayback(_ float64) {
 // positionPeek 读取当前播放位置，不做被追踪的信号读取（事件回调里用）。
 func (a *app) positionPeek() float64 {
 	if p := a.player.Peek(); p != nil {
-		return p.Position().Seconds()
+		return p.Snapshot().Position.Seconds()
 	}
 	return a.playhead.Peek()
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"DubMan/internal/model"
+	"DubMan/internal/playback"
 
 	s "github.com/egoist/mygo/style"
 
@@ -14,12 +15,16 @@ import (
 )
 
 func (a *app) workspace() {
+	ctx := ui.Current()
+	if a.playback != nil {
+		a.playback.SetOnChange(func(s playback.Snapshot) { ctx.Post(func() { a.syncPlaybackUI(s) }) })
+	}
 	ui.Watch(func() float64 {
 		player := a.player.Get()
 		if player == nil {
 			return 0
 		}
-		return player.Duration().Seconds()
+		return player.Snapshot().Duration.Seconds()
 	}, func(duration, _ float64) {
 		if duration <= 0 {
 			return
@@ -82,7 +87,7 @@ func (a *app) workspace() {
 		if player == nil {
 			return 0
 		}
-		return player.Position()
+		return player.Snapshot().Position
 	}, func(pos, _ time.Duration) {
 		a.anchorPlayhead(pos)
 	})

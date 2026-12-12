@@ -25,6 +25,7 @@ import (
 	"DubMan/internal/store"
 	"DubMan/internal/playback/timeline"
 	"DubMan/internal/voicerec"
+	mediaPlayer "DubMan/player"
 
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
@@ -113,8 +114,9 @@ type app struct {
 	timelineZoom      *ui.Signal[float64] // 时间轴缩放倍数
 	playhead          *ui.Signal[float64]
 	playheadTrack     *playhead.Tracker // 播放头显示插值，不是同步时钟（§11.3）
-	player            *ui.Signal[*ui.VideoPlayer]
-	playerPath        string // 当前 VideoPlayer 打开的源文件（原视频或 muxed preview）
+	player            *ui.Signal[*mediaPlayer.Player]
+	playerPath        string // 当前 Player 打开的原始视频源
+	playerSourceIdentity string // 视频与外部音轨集合签名；切换选择不改变它
 	previewDir        string // 当前 muxed preview 的临时目录，关闭播放器后清理
 	previewCancel     context.CancelFunc
 	previewJob        int
@@ -248,7 +250,7 @@ func newApp() *app {
 		timelineZoom:      ui.NewSignal(1.0),
 		playhead:          ui.NewSignal(0.0),
 		playheadTrack:     playhead.New(0), // 默认 250ms 采样周期
-		player:            ui.NewSignal[*ui.VideoPlayer](nil),
+		player:            ui.NewSignal[*mediaPlayer.Player](nil),
 		previewBuilding:   ui.NewSignal(false),
 		previewError:      ui.NewSignal(""),
 		previewPath:       ui.NewSignal(""),
