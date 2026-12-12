@@ -27,8 +27,8 @@ func TestBuildFilterPlanTwoOverlappingTracks(t *testing.T) {
 	if len(p.inputs) != 2 {
 		t.Fatalf("inputs = %d, want 2", len(p.inputs))
 	}
-	// 片段被放到各自 StartNS：adelay 参数单位是毫秒，1 秒 = 1000ms。
-	if !strings.Contains(p.filter, "adelay=1000|1000:all=1") {
+	// 片段被放到各自 StartNS：adelay 使用项目采样率下的 sample index。
+	if !strings.Contains(p.filter, "aresample=48000,adelay=48000S:all=1") {
 		t.Fatalf("missing adelay for second track: %s", p.filter)
 	}
 	// 真正混音用 amix 而非 amerge。
@@ -90,7 +90,7 @@ func TestBuildFilterPlanUsesSourceIn(t *testing.T) {
 	if !strings.Contains(p.filter, "atrim=start=0.75:end=2.25") {
 		t.Fatalf("source in-point was not applied: %s", p.filter)
 	}
-	if !strings.Contains(p.filter, "adelay=1000|1000:all=1") {
+	if !strings.Contains(p.filter, "adelay=48000S:all=1") {
 		t.Fatalf("timeline start was not preserved: %s", p.filter)
 	}
 }
@@ -180,4 +180,22 @@ func TestFFmpegRunsFakeBinary(t *testing.T) {
 			t.Errorf("ffmpeg args missing %q: %s", want, text)
 		}
 	}
+}
+
+
+func TestNSFloatKeepsNanosecondPrecision(t *testing.T) {
+	for _, tc := range []struct{ ns int64; want string }{
+		{1, "0.000000001"},
+		{123_456_789, "0.123456789"},
+		{1_234_567_890, "1.23456789"},
+		{2_000_000_000, "2"},
+	} {
+		if got := nsFloat(tc.ns); got != tc.want { t.Errorf("nsFloat(%d) = %q, want %q", tc.ns, got, tc.want) }
+	}
+}
+
+func TestNSToSamplesRoundsWithoutMultiplicationOverflow(t *testing.T) {
+	if got := nsToSamples(1_000_000_000, 48_000); got != 48_000 { t.Fatalf("one second = %d samples", got) }
+	if got := nsToSamples(10_416_667, 48_000); got != 500 { t.Fatalf("half-millisecond = %d samples, want 500", got) }
+	if got := nsToSamples(86_400_000_000_000, 48_000); got != 4_147_200_000 { t.Fatalf("one day = %d samples", got) }
 }
