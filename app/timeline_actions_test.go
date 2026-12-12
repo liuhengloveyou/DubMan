@@ -127,7 +127,9 @@ func TestSyncTakesUpdatesOnRegenerate(t *testing.T) {
 		TakePath: wav1, TakeDuration: 1.0, Start: 1.0, End: 2.0,
 	}}}
 	syncTakesToTimeline(&p)
-	// 重新生成：换路径和时长。
+	// 用户先把片段移到新位置，再重新生成。
+	moveTimelineClip(&p, dubTrackID("s1"), takeClipID(1), 4_000_000_000)
+	// 重新生成：换路径和时长，但不能覆盖用户调整的位置。
 	p.Lines[0].TakePath = wav2
 	p.Lines[0].TakeDuration = 2.0
 	syncTakesToTimeline(&p)
@@ -136,6 +138,9 @@ func TestSyncTakesUpdatesOnRegenerate(t *testing.T) {
 	}
 	if got := p.Timeline.Tracks[0].Clips[0].SourceOutNS; got != model.SecondsToNS(2.0) {
 		t.Fatalf("clip not updated: %d", got)
+	}
+	if got := p.Timeline.Tracks[0].Clips[0].StartNS; got != model.SecondsToNS(4.0) {
+		t.Fatalf("manual clip position was overwritten: %d", got)
 	}
 }
 
