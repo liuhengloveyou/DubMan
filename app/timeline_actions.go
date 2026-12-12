@@ -7,9 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"DubMan/internal/mixer"
 	"DubMan/internal/model"
 
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/ui"
 )
 
 // 素材/片段/轨道的 ID 与迁移逻辑（store/migrate_timeline.go）保持一致，
