@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+
+	"DubMan/internal/model"
 )
 
 // MixerVersion 标识混音算法/参数版本。算法变化（如 filter 结构、
@@ -17,12 +20,13 @@ type CacheKey struct {
 	ProjectID      string
 	TimelineVersion int64
 	MixerVersion    int
+	ContentFingerprint string
 }
 
 // String 返回稳定的十六进制键串。
 func (k CacheKey) String() string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%d\x00%d", k.ProjectID, k.TimelineVersion, k.MixerVersion)
+	fmt.Fprintf(h, "%s\x00%d\x00%d\x00%s", k.ProjectID, k.TimelineVersion, k.MixerVersion, k.ContentFingerprint)
 	return hex.EncodeToString(h.Sum(nil))[:24]
 }
 
@@ -87,4 +91,36 @@ func (c *Cache) Invalidate(projectID string) error {
 		}
 	}
 	return nil
+}
+
+ // ProjectCacheKey fingerprints the complete mix input, not only the manually
+ // maintained timeline version. This prevents stale previews when an asset is
+ // replaced in place or a clip field changes without a version increment.
+func ProjectCacheKey(p model.Project) CacheKey {
+	h := sha256.New()
+	fmt.Fprintf(h, "duration=%d;", p.Timeline.DurationNS)
+	for _, tr := range p.Timeline.Tracks {
+		fmt.Fprintf(h, "track=%q,%q,%q,%t,%t,%.17g;", tr.ID, tr.Name, tr.Type, tr.Enabled, tr.Muted, tr.Volume)
+		for _, cl := range tr.Clips {
+			fmt.Fprintf(h, "clip=%q,%q,%q,%d,%d,%d,%.17g,%.17g,%d,%d,%t;",
+				cl.ID, cl.AssetID, cl.LineID, cl.StartNS, cl.SourceInNS, cl.SourceOutNS,
+				cl.EffectivePlaybackRate(), cl.Volume, cl.FadeInNS, cl.FadeOutNS, cl.Enabled)
+		}
+	}
+	assets := append([]model.Asset(nil), p.Assets...)
+	sort.Slice(assets, func(i, j int) bool { return assets[i].ID < assets[j].ID })
+	for _, asset := range assets {
+		fmt.Fprintf(h, "asset=%q,%q,%q,%d;", asset.ID, asset.Type, asset.Path, asset.DurationNS)
+		if st, err := os.Stat(asset.Path); err == nil && !st.IsDir() {
+			fmt.Fprintf(h, "file=%d,%d;", st.Size(), st.ModTime().UnixNano())
+		} else {
+			fmt.Fprintf(h, "file=missing;")
+		}
+	}
+	return CacheKey{
+		ProjectID: p.ID,
+		TimelineVersion: p.Timeline.Version,
+		MixerVersion: MixerVersion,
+		ContentFingerprint: hex.EncodeToString(h.Sum(nil)),
+	}
 }
