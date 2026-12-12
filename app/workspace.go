@@ -44,6 +44,18 @@ func (a *app) workspace() {
 		}
 	})
 
+	// 打开项目时恢复当前启用的配音版本，确保预览与导出使用同一条版本轨道。
+	ui.Watch(func() string { return a.openID.Get() }, func(projectID, _ string) {
+		p, ok := findProject(a.projects.Peek(), projectID)
+		if !ok { a.audioTrackSel.Set(audioTrackOriginal); return }
+		selected := audioTrackOriginal
+		for _, tr := range p.Timeline.Tracks {
+			if !tr.Enabled { continue }
+			if id := audioVersionTrackID(&p, tr.ID); id != "" { selected = id; break }
+		}
+		a.audioTrackSel.Set(selected)
+	})
+
 	// 选中音轨与视频保持同步：位置变化时校正漂移，暂停/换轨时跟随。
 	ui.Watch(func() float64 { return a.position() }, func(pos, _ float64) {
 		a.syncDubPlayback(pos)
