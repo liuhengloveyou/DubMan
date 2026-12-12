@@ -11,6 +11,7 @@ import (
 
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
+	"DubMan/internal/export"
 	"DubMan/internal/history"
 	"DubMan/internal/jobs"
 	"DubMan/internal/media"
@@ -117,6 +118,7 @@ type app struct {
 	playerSourceIdentity string // 视频与外部音轨集合签名；切换选择不改变它
 	playbackIdentity string // 当前视频源/外部音轨集合及选中音轨签名
 	playbackError    *ui.Signal[string]
+	muxer             export.Muxer
 	audioPlayer       *ui.Signal[*audio.Player]
 	audioPlayingLabel *ui.Signal[string] // 正在播的音频标签（声音样本 / 克隆试听…），空表示没在播
 	generating        *ui.Signal[bool]
@@ -442,6 +444,7 @@ func New(userData string) (*Application, error) {
 		a.darkMode.Set(v == "dark")
 	}
 	a.timelineMixer = mixer.NewFFmpeg("")
+	a.muxer = export.NewFFmpeg("")
 	a.mixCache = timeline.NewCache(filepath.Join(userData, "mixcache"))
 	a.renderer = newRenderer("", a.mixCache)
 	a.dubModelID.Set(defaultDubModel(a.modelAvailableIDs.Peek()))

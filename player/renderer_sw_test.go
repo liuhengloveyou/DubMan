@@ -53,6 +53,7 @@ func TestSWRendererDoubleBufferNV12UpdateYUV(t *testing.T) {
 	}
 	fillNV12Split(&r.bufs[idx0], 64, 64, 81, 90, 240, 41, 240, 110)
 	r.publishWriteIndex(idx0, 64, 64)
+	frameVersion := ui.NewSignal(uint64(0))
 
 	tt := ui.NewTester(func() {
 		ui.Image(func() ui.ImageSource { frameVersion.Get(); return r.ImageSource() }).Fit(ui.Contain)
@@ -76,6 +77,7 @@ func TestSWRendererDoubleBufferNV12UpdateYUV(t *testing.T) {
 	}
 	fillNV12Split(&r.bufs[idx1], 64, 64, 41, 240, 110, 81, 90, 240)
 	r.publishWriteIndex(idx1, 64, 64)
+	frameVersion.Set(1)
 
 	tt.Frame()
 	topC2 := tt.Image().RGBAAt(32, 16)
@@ -107,6 +109,7 @@ func TestSWRendererDoubleBufferRGBA(t *testing.T) {
 	}
 
 	fillSolid(48, 32, 255, 0, 0)
+	frameVersion := ui.NewSignal(uint64(0))
 	tt := ui.NewTester(func() {
 		ui.Image(func() ui.ImageSource { frameVersion.Get(); return r.ImageSource() }).Fit(ui.Contain)
 	}, 64, 48)
@@ -117,6 +120,7 @@ func TestSWRendererDoubleBufferRGBA(t *testing.T) {
 
 	// Resize + color flip in second slot.
 	fillSolid(64, 48, 0, 0, 255)
+	frameVersion.Set(1)
 	if w, h := r.FrameSize(); w != 64 || h != 48 {
 		t.Fatalf("FrameSize = %dx%d, want 64x48", w, h)
 	}
@@ -290,9 +294,11 @@ func TestIntegrationSWRendererRealLibmpv(t *testing.T) {
 			<-evDone
 		}
 
+		frameVersion := ui.NewSignal(uint64(0))
 		var frameNotifies atomic.Uint64
 		r, err := newSWRenderer(client, func() {
 			frameNotifies.Add(1)
+			frameVersion.Set(frameVersion.Peek() + 1)
 		})
 		if err != nil {
 			stopEvents()
