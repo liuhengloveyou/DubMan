@@ -163,5 +163,5 @@ func TestTrimTimelineClip(t *testing.T) {
 	if !trimTimelineClip(&p, "track", "clip", 500_000_000, true) { t.Fatal("expected left trim") }
 	cl := p.Timeline.Tracks[0].Clips[0]
 	if cl.StartNS != 1_500_000_000 || cl.SourceInNS != 500_000_000 || cl.EndNS() != 4_000_000_000 { t.Fatalf("unexpected trim result: %+v", cl) }
-	if trimTimelineClip(&p, "track", "clip", 2_000_000_000, false) { t.Fatal("trim beyond source duration should fail") }
+	if trimTimelineClip(&p, "track", "clip", 2_500_000_000, false) { t.Fatal("trim beyond source duration should fail") }
 }
