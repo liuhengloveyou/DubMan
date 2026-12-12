@@ -247,7 +247,7 @@ func newApp() *app {
 		playheadTrack:     playhead.New(0), // 默认 250ms 采样周期
 		player:            ui.NewSignal[*mediaPlayer.Player](nil),
 		playbackError:     ui.NewSignal(""),
-		playback:          playback.New(nil),
+		playback:          playback.New(func() playback.Backend { return playback.NewPlayerBackend() }),
 		audition:          playback.New(func() playback.Backend { return playback.NewAudioBackend() }),
 		jobs:              jobs.New(nil),
 		audioPlayer:       ui.NewSignal[*audio.Player](nil),
