@@ -124,7 +124,7 @@ func (a *app) timeline() {
 									a.originalLineLane()
 									ui.For(
 										func() []model.Track {
-										current := a.currentGet()
+										current := a.currentPeek()
 										all := current.Timeline.Tracks
 										visible := make([]model.Track, 0, len(all))
 										for _, tr := range all {
