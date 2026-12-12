@@ -99,8 +99,13 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 			inLabel := addInput(in.Path)
 			outLabel := fmt.Sprintf("[t%d_%d]", ti, len(streamLabels))
 			var f []string
-			// atrim 用素材自身时间 0..dur；片段的内容从素材开头取。
-			f = append(f, fmt.Sprintf("%satrim=start=0:end=%s", inLabel, msFloat(durNS)))
+			// 按素材内部入点裁剪，再重置 PTS；不能总从文件开头取音频。
+			sourceInNS := in.SourceInNS
+			if sourceInNS < 0 {
+				sourceInNS = 0
+			}
+			sourceOutNS := sourceInNS + durNS
+			f = append(f, fmt.Sprintf("%satrim=start=%s:end=%s", inLabel, msFloat(sourceInNS), msFloat(sourceOutNS)))
 			f = append(f, "asetpts=PTS-STARTPTS")
 			vol := clampVolume(in.Volume) * trackVol
 			if vol != 1 {
