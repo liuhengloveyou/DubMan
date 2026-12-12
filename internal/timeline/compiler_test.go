@@ -83,6 +83,32 @@ func TestCompilerSelectsEnabledAudioOnly(t *testing.T) {
 	}
 }
 
+func TestCompilerRejectsInvalidClipRanges(t *testing.T) {
+	tests := []struct {
+		name string
+		clip model.Clip
+		assetDuration int64
+	}{
+		{name: "negative timeline start", clip: model.Clip{ID: "c", AssetID: "a", StartNS: -1, SourceOutNS: 1_000_000_000, Enabled: true}},
+		{name: "empty source range", clip: model.Clip{ID: "c", AssetID: "a", SourceInNS: 1_000_000_000, SourceOutNS: 1_000_000_000, Enabled: true}},
+		{name: "source out exceeds asset", clip: model.Clip{ID: "c", AssetID: "a", SourceOutNS: 3_000_000_000, Enabled: true}, assetDuration: 2_000_000_000},
+		{name: "clip exceeds timeline", clip: model.Clip{ID: "c", AssetID: "a", StartNS: 9_000_000_000, SourceOutNS: 2_000_000_000, Enabled: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tl := model.Timeline{DurationNS: 10_000_000_000, Tracks: []model.Track{{
+				Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: []model.Clip{tt.clip},
+			}}}
+			assets := []model.Asset{{ID: "a", Type: model.AssetAudio, Path: "/a.wav", DurationNS: tt.assetDuration}}
+			c := NewCompiler(&fakeMixer{}, NewResolver(assets))
+			err := c.CompileAudio(context.Background(), tl, filepath.Join(t.TempDir(), "mix.wav"), nil)
+			if !errors.Is(err, ErrInvalidClip) {
+				t.Fatalf("error = %v, want ErrInvalidClip", err)
+			}
+		})
+	}
+}
+
 func TestCompilerReportsMissingAsset(t *testing.T) {
 	tl, _ := sampleTimeline()
 	// resolver 解析不到任何素材。
