@@ -281,9 +281,9 @@ func (a *app) timelineClipTimeEditor() {
 				sv, es := strconv.ParseFloat(strings.TrimSpace(start.Peek()), 64)
 				ev, ee := strconv.ParseFloat(strings.TrimSpace(end.Peek()), 64)
 				if es != nil || ee != nil || sv < 0 || ev <= sv { ui.Current().Toast("请输入有效的开始和结束时间"); return }
-				if !a.update(func(p *project) { setTimelineClipRange(p, trackID, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) }) {
-					ui.Current().Toast("时间范围超出素材或项目时长"); return
-				}
+				updated := false
+				a.update(func(p *project) { updated = setTimelineClipRange(p, trackID, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) })
+				if !updated { ui.Current().Toast("时间范围超出素材或项目时长"); return }
 				a.rebuildTimelineVersionAudio(trackID)
 			}).Style(s.PaddingX(6), s.Height(24), s.FontSize(fsMicro))
 		})
