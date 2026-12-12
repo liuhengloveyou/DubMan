@@ -170,6 +170,7 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 // 如果删的是正在播放的那条，切回原声。
 func (a *app) deleteAudioTrack(id string) {
 	var removed model.AudioTrack
+	var removedAssets []model.Asset
 	found := false
 	a.update(func(p *project) {
 		for i, t := range p.AudioTracks {
@@ -177,14 +178,27 @@ func (a *app) deleteAudioTrack(id string) {
 				removed = t
 				p.AudioTracks = append(p.AudioTracks[:i], p.AudioTracks[i+1:]...)
 				found = true
-				return
+				break
 			}
 		}
+		if !found { return }
+		trackID := "track_version_" + id
+		for i, tr := range p.Timeline.Tracks {
+			if tr.ID == trackID { p.Timeline.Tracks = append(p.Timeline.Tracks[:i], p.Timeline.Tracks[i+1:]...); p.Timeline.Version++; break }
+		}
+		referenced := make(map[string]bool)
+		for _, tr := range p.Timeline.Tracks { for _, cl := range tr.Clips { referenced[cl.AssetID] = true } }
+		kept := p.Assets[:0]
+		for _, asset := range p.Assets {
+			if strings.HasPrefix(asset.ID, "asset_"+id+"_") && !referenced[asset.ID] { removedAssets = append(removedAssets, asset); continue }
+			kept = append(kept, asset)
+		}
+		p.Assets = kept
 	})
-	if !found {
-		return
-	}
+	if !found { return }
 	_ = os.Remove(removed.File)
+	for _, asset := range removedAssets { _ = os.Remove(asset.Path) }
+	_ = os.RemoveAll(filepath.Join(a.userData, "takes", a.openID.Peek(), "versions", id))
 	a.persist()
 	if a.audioTrackSel.Peek() == id {
 		a.audioTrackSel.Set(audioTrackOriginal)
