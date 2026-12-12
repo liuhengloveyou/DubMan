@@ -281,6 +281,8 @@ func (a *app) syncDubPlayback(pos float64) {
 
 	// 原声或音轨文件缺失：停止跟随会话。
 	if file == "" {
+		// 切回原声或选中版本文件缺失时，必须恢复视频原速。
+		if p != nil { p.SetRate(1) }
 		a.stopDubPlayer()
 		return
 	}
