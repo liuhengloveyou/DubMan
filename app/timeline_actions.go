@@ -260,7 +260,7 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 	tmp := fmt.Sprintf("%s.timeline-%d.tmp", output, time.Now().UnixNano())
 	uiContext := ui.Current()
 	go func() {
-		provider := &timelineMixProvider{mixer: mixer.NewFFmpeg(""), cache: nil}
+		provider := &timelineMixProvider{mixer: a.timelineMixer, cache: nil}
 		if err := provider.Mix(context.Background(), projectSnapshot, tmp, nil); err != nil {
 			_ = os.Remove(tmp)
 			uiContext.Post(func() {
