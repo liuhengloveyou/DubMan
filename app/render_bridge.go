@@ -73,11 +73,7 @@ func (p *timelineMixProvider) Mix(ctx context.Context, project model.Project, ou
 	if len(project.Timeline.Tracks) == 0 {
 		return fmt.Errorf("项目没有时间轴数据，无法按时间轴混音")
 	}
-	key := timeline.CacheKey{
-		ProjectID:       project.ID,
-		TimelineVersion: project.Timeline.Version,
-		MixerVersion:    timeline.MixerVersion,
-	}
+	key := timeline.ProjectCacheKey(project)
 	// 缓存命中：直接复用已有混音，不重复完整混音。
 	if p.cache != nil {
 		if cached, ok := p.cache.Get(key); ok {
