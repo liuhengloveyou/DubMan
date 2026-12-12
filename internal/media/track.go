@@ -224,8 +224,8 @@ func (s *Service) SplitTrack(src, dir string, segLen float64, onProgress func(do
 }
 
 // AssembleTrack 把换声后的段按 Start 放回一条 [0, total) 的整轨：
-// 段与段之间是静音；某段比它的槽位长就在下一段开始处（或整轨末尾）截断，
-// 重叠时先放的段优先；每段首尾做 10ms 淡入淡出避免咔哒声。
+// 段与段之间是静音；段超出下一段起点或整轨末尾时返回错误，不截断。
+// 重叠由调用方明确处理；每段首尾做 10ms 淡入淡出避免咔哒声。
 // 输出采样率取第一段的采样率，段间采样率不一致视为错误。
 // 段文件逐个流式读取，不会整轨载入内存。返回时长与整轨波形峰值。
 func (s *Service) AssembleTrack(out string, total float64, parts []TrackPart, onProgress func(done, total float64)) (time.Duration, []Peak, error) {
@@ -391,7 +391,7 @@ func (w *trackWriter) writeSilence(n int64) (int64, error) {
 	return written, nil
 }
 
-// copyPart 把一段换声 WAV 流式写进整轨，最多 slot 帧；首尾 10ms 淡入淡出。
+// copyPart 把一段换声 WAV 流式写进整轨；若超过可用区间则报错，不截断。首尾 10ms 淡入淡出。
 func (w *trackWriter) copyPart(path string, slot int64, fade int64) (int64, error) {
 	in, err := os.Open(path)
 	if err != nil {
@@ -409,6 +409,11 @@ func (w *trackWriter) copyPart(path string, slot int64, fade int64) (int64, erro
 	total, _ := d.Len(), d.SampleRate()
 	if total < 0 {
 		total = 0
+	}
+	// 片段比当前可用区间长时不能静默截断。调用方必须调整时间轴，
+	// 或显式执行保音高时长适配后再交给拼接器。
+	if total > slot {
+		return 0, fmt.Errorf("换声片段 %s 长度超过可用区间：%d > %d samples；拒绝截断", filepath.Base(path), total, slot)
 	}
 	buf := make([]float32, 8192/channels*channels)
 	written := int64(0)
