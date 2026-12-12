@@ -81,12 +81,6 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 	}
 	voices := a.voices.Peek()
 	build := func(sp speaker) {
-		clips := make([]media.TakeClip, 0, len(cur.Lines))
-		for _, ln := range cur.Lines {
-			if ln.Status == takeReady && ln.TakePath != "" && ln.SpeakerID == sp.ID {
-				clips = append(clips, media.TakeClip{Path: ln.TakePath, Start: ln.Start})
-			}
-		}
 		if len(clips) == 0 {
 			return
 		}
@@ -142,12 +136,12 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 				versionAssets = append(versionAssets, model.Asset{ID: assetID, Type: model.AssetAudio, Name: fmt.Sprintf("%s·台词%d", name, ln.ID), Path: dst, DurationNS: durNS, Audio: audioFormatOf(dst)})
 				versionClips = append(versionClips, model.Clip{ID: fmt.Sprintf("clip_%s_%d", id, ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID), StartNS: model.SecondsToNS(ln.Start), SourceOutNS: durNS, Volume: 1, Enabled: true})
 			}
-			if err := a.media.MixTakes(clips, cur.Duration, file); err != nil {
+			versionTrack := model.Track{ID: "track_version_" + id, Name: name, Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: versionClips}
+			if err := mixTimelineTrackSnapshot(cur.ID, cur.Duration, versionAssets, versionTrack, file); err != nil {
 				for _, path := range versionFiles { _ = os.Remove(path) }
 				c.Post(func() { ui.Current().Toast("配音音轨合成失败：" + err.Error()) })
 				return
 			}
-			versionTrack := model.Track{ID: "track_version_" + id, Name: name, Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: versionClips}
 			c.Post(func() {
 				a.update(func(p *project) {
 					p.AudioTracks = append(p.AudioTracks, model.AudioTrack{ID: id, Name: name, File: file, Created: time.Now().Format("15:04"), SpeakerID: sp.ID})
