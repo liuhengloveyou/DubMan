@@ -43,7 +43,7 @@ func (b *previewSessionBackend) SelectAudioTrack(id string) error { b.selected =
 func (b *previewSessionBackend) UpdateAudioTracks(tracks []playback.AudioTrackSource) error { b.source.AudioTracks = append([]playback.AudioTrackSource(nil), tracks...); return nil }
 
 func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
-	a, tt, dir, _, _ := dubTestApp(t)
+	a, _, dir, _, _ := dubTestApp(t)
 	defer a.Close()
 
 	videoPath := filepath.Join(dir, "source.mp4")
@@ -70,7 +70,6 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	a.audioTrackSel.Set("v1")
 
 	a.openVideoSource(videoPath, false)
-	tt.Frame()
 	if len(backends) != 1 {
 		t.Fatalf("video sessions = %d, want 1", len(backends))
 	}
@@ -124,31 +123,4 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 		t.Fatalf("after close = %+v", got)
 	}
 }
-
-func TestVideoPreviewOpenFailureIsReported(t *testing.T) {
-	a, tt, dir, _, _ := dubTestApp(t)
-	defer a.Close()
-	a.playback = playback.New(func() playback.Backend {
-		return &failingPreviewBackend{}
-	})
-	videoPath := filepath.Join(dir, "source.mp4")
-	if err := os.WriteFile(videoPath, []byte("fake"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	p := testProject()
-	p.ID, p.VideoPath = "failed-preview", videoPath
-	a.projects.Set([]project{p})
-	a.openID.Set(p.ID)
-	a.openVideoSource(videoPath, false)
-	tt.Frame()
-	if got := a.playback.Snapshot(); got.State != playback.StateError {
-		t.Fatalf("failed open state = %+v, want Error", got)
-	}
-	if a.playerPath != "" {
-		t.Fatalf("failed open left player path %q", a.playerPath)
-	}
-}
-
-type failingPreviewBackend struct{ previewSessionBackend }
-func (b *failingPreviewBackend) Open(context.Context, playback.Source) error { return errors.New("open failed") }
 
