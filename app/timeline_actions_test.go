@@ -170,3 +170,31 @@ func TestTrimTimelineClip(t *testing.T) {
 	if cl.StartNS != 1_500_000_000 || cl.SourceInNS != 500_000_000 || cl.EndNS() != 4_000_000_000 { t.Fatalf("unexpected trim result: %+v", cl) }
 	if trimTimelineClip(&p, "track", "clip", 2_500_000_000, false) { t.Fatal("trim beyond source duration should fail") }
 }
+
+
+func TestSetSelectedAudioVersionEnablesOnlyOneDubTrack(t *testing.T) {
+	p := project{
+		AudioTracks: []model.AudioTrack{{ID: "legacy"}, {ID: "v1"}, {ID: "v2"}},
+		Timeline: model.Timeline{Tracks: []model.Track{
+			{ID: "track_legacy", Type: model.TrackAudio, Enabled: true},
+			{ID: "track_version_v1", Type: model.TrackAudio, Enabled: true},
+			{ID: "track_version_v2", Type: model.TrackAudio, Enabled: true},
+			{ID: "track_dub_speaker", Type: model.TrackAudio, Enabled: false},
+		}},
+	}
+	setSelectedAudioVersion(&p, "v2")
+	for _, tr := range p.Timeline.Tracks {
+		switch tr.ID {
+		case "track_version_v2":
+			if !tr.Enabled || tr.Muted { t.Fatalf("selected version should be active: %+v", tr) }
+		case "track_legacy", "track_version_v1":
+			if tr.Enabled || !tr.Muted { t.Fatalf("inactive version should be muted: %+v", tr) }
+		case "track_dub_speaker":
+			if tr.Enabled || tr.Muted { t.Fatalf("non-version track should remain unchanged: %+v", tr) }
+		}
+	}
+	setSelectedAudioVersion(&p, audioTrackOriginal)
+	for _, tr := range p.Timeline.Tracks {
+		if audioVersionTrackID(&p, tr.ID) != "" && (tr.Enabled || !tr.Muted) { t.Fatalf("original audio selection should disable every dub version: %+v", tr) }
+	}
+}
