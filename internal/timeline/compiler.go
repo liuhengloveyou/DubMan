@@ -12,7 +12,7 @@ import (
 	"math"
 
 	"DubMan/internal/audioformat"
-	"DubMan/internal/mixer"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
 )
 

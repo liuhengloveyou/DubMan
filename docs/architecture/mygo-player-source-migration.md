@@ -14,13 +14,13 @@
 
 1. **`player/`：通用媒体播放器内核。** libmpv 动态库加载与 FFI、播放器实例生命周期、媒体解码、视频渲染、音频输出、音轨/字幕轨管理、播放状态/时钟、诊断统计。
 2. **`internal/playback/`：DubMan 播放编排。** 将 DubMan 的视频、配音版本、音轨选择、预览会话和 UI 操作映射到通用 Player API；处理会话 generation、业务状态和回退策略。它可以依赖 `player/`，反向依赖禁止。
-3. **`internal/timeline/`、`internal/mixer/` 及配音业务：** SpeechClip、Timeline、Track、Asset、逐句语速适配、离线 Time Stretch、时间轴编译、离线混音和导出。它们不依赖具体播放器实现。
+3. **`internal/playback/timeline/`、`internal/playback/mixer/` 及配音业务：** SpeechClip、Timeline、Track、Asset、逐句语速适配、离线 Time Stretch、时间轴编译、离线混音和导出。它们不依赖具体播放器实现。
 
 播放器只认识“媒体文件”和“媒体轨道”，不认识“配音版本”“角色”“台词句子”等业务概念。DubMan 当前可以把每条已编译配音轨作为外部音频文件交给 Player；未来若要直接播放时间轴片段，再设计通用 playlist/segment API，不能把 DubMan 的 SpeechClip 类型塞进内核。
 
 ## 2. 目标目录结构
 
-采用“保留上游内部结构 + DubMan 业务边界独立”的方式，不为目录整齐而拆散上游紧密耦合的渲染实现：
+采用“通用播放器内核独立 + DubMan 播放子系统聚合”的方式，不为目录整齐而拆散上游紧密耦合的渲染实现。时间轴编译与离线混音目前只服务于播放预览、配音版本重建和导出，因此归入 `internal/playback/`，不再作为 `internal/` 下的平级顶层模块：
 
 ```
 player/
@@ -57,7 +57,7 @@ app/                         # 编辑器与 UI
 
 示例播放器 UI 依赖上游 MyGo v0.11.1 的旧 DSL，与 DubMan 的 beta.12 不兼容；源码保留并加上 `mygo_player_legacy_demo` 构建标签，避免影响正式包和 CI。播放器内核本身按 beta.12 适配，示例 UI 后续单独迁移。
 
-## 3. Player 公共 API 设计原则
+### 子包依赖约束\n\n- `internal/playback/timeline` 可以依赖 `internal/playback/mixer`、`internal/model` 和 `internal/audioformat`。\n- `internal/playback/mixer` 只依赖音频格式与平台基础设施，不依赖 `app` 或 Player。\n- `internal/playback` 根 package 负责播放控制；不得反向依赖 `timeline`/`mixer` 的具体实现来驱动媒体时钟。\n- `app` 是该子系统的调用方，不拥有播放器、编译器或混音器的生命周期实现。\n\n## 3. Player 公共 API 设计原则
 
 - `New(Options) (*Player, error)` 创建独立实例；每个实例拥有自己的 mpv handle、事件循环和 renderer。
 - `Open(path, OpenOptions) error` 打开一个媒体源，并明确重置上一媒体的轨道、位置、时长、EOF 和错误状态。

@@ -11,9 +11,9 @@ import (
 
 	"DubMan/internal/audioformat"
 	"DubMan/internal/media"
-	"DubMan/internal/mixer"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
-	"DubMan/internal/timeline"
+	"DubMan/internal/playback/timeline"
 
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
