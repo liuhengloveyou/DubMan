@@ -55,7 +55,7 @@ func (f *fakeBackend) Stop() error {
 	if fn != nil { fn() }
 	return nil
 }
-func (f *fakeBackend) Seek(n int64) error {
+func (f *fakeBackend) SeekNS(n int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seeks = append(f.seeks, n)
@@ -219,7 +219,7 @@ func TestPauseResumeSeek(t *testing.T) {
 	if s := c.Snapshot(); s.State != StatePlaying || b.played != 2 {
 		t.Fatalf("resume failed: state=%+v played=%d", s, b.played)
 	}
-	if err := c.Seek(3_000_000_000); err != nil {
+	if err := c.SeekNS(3_000_000_000); err != nil {
 		t.Fatal(err)
 	}
 	if len(b.seeks) == 0 || b.seeks[0] != 3_000_000_000 {
