@@ -187,3 +187,30 @@ func setTimelineClipRange(p *project, lineID int, startNS, endNS int64) bool {
 	}
 	return false
 }
+
+
+// trimTimelineClip 裁剪素材入点/出点。左侧裁剪同时推进时间轴起点，
+// 但不改变台词的原始识别区间。
+func trimTimelineClip(p *project, trackID, clipID string, deltaNS int64, left bool) bool {
+	for ti := range p.Timeline.Tracks {
+		tr := &p.Timeline.Tracks[ti]
+		if tr.ID != trackID { continue }
+		for ci := range tr.Clips {
+			cl := &tr.Clips[ci]
+			if cl.ID != clipID { continue }
+			if left {
+				newIn := cl.SourceInNS + deltaNS
+				newStart := cl.StartNS + deltaNS
+				if newIn < 0 || newIn >= cl.SourceOutNS || newStart < 0 { return false }
+				cl.SourceInNS, cl.StartNS = newIn, newStart
+			} else {
+				newOut := cl.SourceOutNS + deltaNS
+				if newOut <= cl.SourceInNS { return false }
+				cl.SourceOutNS = newOut
+			}
+			p.Timeline.Version++
+			return true
+		}
+	}
+	return false
+}
