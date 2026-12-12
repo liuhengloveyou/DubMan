@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"DubMan/internal/model"
 
@@ -364,6 +365,27 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, lane ui.Element) 
 		Children(func() {
 			ui.Text(func() string { if lineID > 0 { return fmt.Sprintf("台词 %02d", lineID) }; return "音频片段" }).
 				Style(s.FontSize(fsMicro-1), s.TextColor(okInk), s.NoWrap(true), s.MaxLines(1))
+			trimHandle := func(left bool) ui.Element {
+				var fromX, width float32
+				return ui.Box().
+					Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Width(5), s.Cursor(s.CursorResizeEW), s.Background(s.RGBA(18, 166, 111, 0.75))).
+					OnPointer(func(ev ui.PointerEvent) {
+						switch ev.Kind {
+						case ui.PointerPress:
+							if ev.Button != 0 { return }
+							fromX, width = ev.Window.X, lane.Bounds().W
+						case ui.PointerRelease:
+							if width <= 0 { return }
+							duration := a.currentPeek().Timeline.DurationNS
+							if duration <= 0 { duration = model.SecondsToNS(a.currentPeek().Duration) }
+							delta := int64(float64(ev.Window.X-fromX) / float64(width) * float64(duration))
+							a.update(func(p *project) { trimTimelineClip(p, trackID, cl.ID, delta, left) })
+						}
+					}).
+					Style(s.Dynamic(func() s.Attr { if left { return s.Left(0) }; return s.Right(0) }))
+			}
+			trimHandle(true)
+			trimHandle(false)
 		})
 }
 
