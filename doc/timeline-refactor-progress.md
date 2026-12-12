@@ -33,8 +33,17 @@
 3. `internal/mixer/filter.go` 使用素材入点构造 `atrim`，不再固定从文件头取音频。
 4. 编译器和混音滤镜测试增加了素材入点的断言。
 5. Timeline Compiler 增加片段范围校验：拒绝负起点、空/反向素材范围、超出已知素材时长以及超出项目时间轴的片段，并补充对应测试。
-6. README 更新了开发说明、数据目录说明和重构文档入口。
 6. `Clip.LineID` 已加入模型；逐句配音同步与旧项目迁移都会写入台词 ID，并增加迁移关联测试。
+7. README 更新了开发说明、数据目录说明和重构文档入口。
+8. 原 Rust 麦克风录音插件已替换为 miniaudio（malgo/cgo）：Go 负责录音生命周期、峰值电平和 WAV 写入；录音回调只复制 PCM 到有界队列，后台 goroutine 写文件；新增 WAV Header 与峰值计算单元测试。已删除 Rust crate、Cargo 配置及 MyGo 生成的 Rust 原生模块。
+
+### 麦克风录音依赖替换（本轮新增）
+
+- `internal/voicerec` 不再是 MyGo Rust 原生模块，改为普通 Go 包，通过 `github.com/gen2brain/malgo v0.11.24` 使用 miniaudio。
+- 录音格式请求为 48 kHz、单声道、16-bit PCM；实际设备采样率/声道数从已初始化设备读取，并写入 WAV Header。
+- 音频回调不做磁盘 I/O；PCM 数据进入有界队列，由后台 goroutine 写 WAV。队列溢出会在 Stop 时返回错误，避免静默生成缺帧样本。
+- 已增加 WAV Header、采样率/数据长度和峰值电平测试；尚未在真实麦克风设备上验证权限、采样格式、设备切换和停止收尾。
+- miniaudio 的 malgo 绑定使用 cgo，因此构建需要 C 编译器；Windows 交叉构建还需要目标平台 C 工具链。Rust/Cargo 依赖已从录音模块移除。
 
 ## 已确认的问题与处理顺序
 
@@ -81,7 +90,7 @@
 
 截至本次文档更新：
 
-- 已通过 GitHub 内容接口提交源码和文档修改。
+- 已通过 GitHub 内容接口提交源码和文档修改。录音模块改用 miniaudio 的代码已提交，但尚未在本地编译验证。
 - 当前执行环境没有在仓库工作树中运行 Go 编译与测试的结果；**不能据此宣称测试已通过**。
 - 仓库当前没有发现 `.github/workflows/` 工作流文件，因此尚无 GitHub Actions CI 结果。
 - 涉及真实音频设备、视频 PTS、Seek 漂移和听感的测试，仍需在 macOS arm64 与 Windows x64 环境完成。
