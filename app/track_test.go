@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 
 	"DubMan/internal/engine"
 	"DubMan/internal/media"
+	"DubMan/internal/mixer"
 	"DubMan/internal/model"
 	"DubMan/internal/store"
 
@@ -41,6 +43,7 @@ func setupGenerationTest(t *testing.T) (*app, *ui.Tester, *fakeEngine) {
 	a.store = st
 	a.userData = dir
 	a.media = media.New()
+	a.timelineMixer = fakeTimelineMixer{}
 	fake := &fakeEngine{wav: wav.Bytes(), requests: make(chan engine.Synthesis, 1)}
 	a.engine = fake
 	a.modelPath.Set(modelPath)
@@ -160,4 +163,11 @@ func TestTrackPersistsAcrossRestart(t *testing.T) {
 	if !ok || len(got.AudioTracks) != 1 || got.AudioTracks[0].Name != "配音 1" {
 		t.Fatalf("tracks after restart = %#v", got.AudioTracks)
 	}
+}
+
+
+type fakeTimelineMixer struct{}
+
+func (fakeTimelineMixer) Render(_ context.Context, _ mixer.Config, output string, _ func(float64)) error {
+	return os.WriteFile(output, []byte("timeline-mix"), 0o600)
 }
