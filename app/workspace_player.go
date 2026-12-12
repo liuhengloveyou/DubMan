@@ -119,7 +119,12 @@ func (a *app) timeline() {
 						// 每条 Timeline Track 独立显示；片段位置和长度直接来自 Clip，
 						// 不再借用 Line.Start/End 绘制配音块。
 						ui.For(
-							func() []model.Track { return a.currentGet().Timeline.Tracks },
+							func() []model.Track {
+								all := a.currentGet().Timeline.Tracks
+								visible := make([]model.Track, 0, len(all))
+								for _, tr := range all { if tr.Enabled { visible = append(visible, tr) } }
+								return visible
+							},
 							func(tr model.Track) string { return tr.ID },
 							func(tr model.Track) { a.timelineTrackLane(tr) },
 						)
@@ -300,10 +305,17 @@ func (a *app) originalLineLane() {
 // timelineTrackLane 显示一条真实 Timeline 轨道及其 Clip。
 func (a *app) timelineTrackLane(tr model.Track) {
 	ui.Row().Style(s.Height(28), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Row().Style(s.Width(timelineLabelW), s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			dot(okCol, 6)
-			ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true))
-		})
+		versionID := strings.TrimPrefix(tr.ID, "track_version_")
+		isVersion := versionID != tr.ID
+		selected := func() bool { return isVersion && a.audioTrackSel.Get() == versionID }
+		ui.Row().
+			Style(s.Width(timelineLabelW), s.Gap(5), s.Align(s.Center), s.NoShrink(true), s.PaddingX(4), s.Radius(5), s.Cursor(s.CursorPointer), s.Dynamic(func() s.Attr { if selected() { return s.Background(accentSoft) }; return s.Attr{} })).
+			OnClick(func() { if isVersion { a.toggleAudioTrack(versionID) } }).
+			Children(func() {
+				dot(okCol, 6)
+				ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true), s.Grow(1))
+				ui.Show(func() bool { return isVersion }, func() { rowActionIcon("删除配音版本", icoTrash, func() { a.deleteAudioTrack(versionID) }) })
+			})
 		var lane ui.Element
 		lane = ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
 			ui.For(
