@@ -35,7 +35,8 @@
 5. Timeline Compiler 增加片段范围校验：拒绝负起点、空/反向素材范围、超出已知素材时长以及超出项目时间轴的片段，并补充对应测试。
 6. `Clip.LineID` 已加入模型；逐句配音同步与旧项目迁移都会写入台词 ID，并增加迁移关联测试。
 7. README 更新了开发说明、数据目录说明和重构文档入口。
-8. 原 Rust 麦克风录音插件已替换为 miniaudio（malgo/cgo）：Go 负责录音生命周期、峰值电平和 WAV 写入；录音回调只复制 PCM 到有界队列，后台 goroutine 写文件；新增 WAV Header 与峰值计算单元测试。已删除 Rust crate、Cargo 配置及 MyGo 生成的 Rust 原生模块。
+8. Playback Controller 的后端 Stop/Close 与结束回调注销已改为在控制器锁外执行，避免设备回调重入时形成锁等待；增加同步结束回调的回归测试。
+9. 原 Rust 麦克风录音插件已替换为 miniaudio（malgo/cgo）：Go 负责录音生命周期、峰值电平和 WAV 写入；录音回调只复制 PCM 到有界队列，后台 goroutine 写文件；新增 WAV Header 与峰值计算单元测试。已删除 Rust crate、Cargo 配置及 MyGo 生成的 Rust 原生模块。
 
 ### 台词编辑器与时间轴 UI（本轮新增）
 
@@ -105,7 +106,7 @@
 截至本次文档更新：
 
 - 已通过 GitHub 内容接口提交源码和文档修改。录音模块改用 miniaudio 的代码已提交，但尚未在本地编译验证。
-- 当前执行环境没有在仓库工作树中运行 Go 编译与测试的结果；**不能据此宣称测试已通过**。
+- GitHub Actions 已实际执行全仓 `go test ./...`：早期运行发现 UI 测试仍引用旧控件标签，以及初次迁移混音时遗留的变量引用；对应测试和源码已修正，最新一轮 CI 正在重新验证。**在最新一轮结束前不能宣称全仓测试通过**。本地 macOS MyGo 开发构建和真实设备验证仍需用户环境完成。
 - 已新增 `.github/workflows/go-test.yml`，在 push、PR 或手动触发时以 `CGO_ENABLED=1` 执行 `go test ./...` 与 `go vet ./...`。截至本次检查，GitHub 尚未返回该分支的 workflow run，因此仍没有 CI 通过结果。
 - 涉及真实音频设备、视频 PTS、Seek 漂移和听感的测试，仍需在 macOS arm64 与 Windows x64 环境完成。
 
