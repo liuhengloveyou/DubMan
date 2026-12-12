@@ -198,7 +198,6 @@ func (a *app) deleteAudioTrack(id string) {
 	if !found { return }
 	_ = os.Remove(removed.File)
 	for _, asset := range removedAssets { _ = os.Remove(asset.Path) }
-	_ = os.RemoveAll(filepath.Join(a.userData, "takes", a.openID.Peek(), "versions", id))
 	a.persist()
 	if a.audioTrackSel.Peek() == id {
 		a.audioTrackSel.Set(audioTrackOriginal)
