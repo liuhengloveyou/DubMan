@@ -125,3 +125,31 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	}
 }
 
+
+func TestSampleAuditionDoesNotReplaceVideoControllerSession(t *testing.T) {
+	videoBackend := &previewSessionBackend{}
+	auditionBackend := &previewSessionBackend{}
+	video := playback.New(func() playback.Backend { return videoBackend })
+	audition := playback.New(func() playback.Backend { return auditionBackend })
+
+	if err := video.PlayVideo(context.Background(), playback.Source{
+		VideoPath:"movie.mp4",
+		StartPaused:true,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := audition.PlayAudio(context.Background(), filepath.Join(t.TempDir(), "sample.wav")); err != nil {
+		t.Fatal(err)
+	}
+	if got := video.Snapshot(); got.Mode != playback.ModeVideo || got.State != playback.StatePaused {
+		t.Fatalf("video session was replaced by sample audition: %+v", got)
+	}
+	if got := audition.Snapshot(); got.Mode != playback.ModeAudioPreview || got.State != playback.StatePlaying {
+		t.Fatalf("sample audition did not start independently: %+v", got)
+	}
+	if err := audition.Stop(); err != nil { t.Fatal(err) }
+	if got := video.Snapshot(); got.Mode != playback.ModeVideo || got.State != playback.StatePaused {
+		t.Fatalf("stopping sample audition changed video session: %+v", got)
+	}
+	_ = video.Stop()
+}

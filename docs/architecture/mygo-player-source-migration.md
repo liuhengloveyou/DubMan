@@ -93,7 +93,7 @@ app/                         # 编辑器 UI 与业务交互
 
 ## 5. DubMan 播放编排接入
 
-`internal/playback.Controller` 是唯一播放入口。旧的 `ModeTimeline`、`SyncTimeline` 和 `FollowClock` 双时钟纠偏路径已删除。`Source` 显式表达视频路径、外部音轨集合、选中的业务音轨 ID 和是否暂停打开；`PlayerBackend` 将这些信息映射到一个 `player.Player` 实例。独立 TTS/VC 试听仍使用 AudioBackend，但不能与视频会话同时输出声音。
+`internal/playback.Controller` 是唯一播放入口。旧的 `ModeTimeline`、`SyncTimeline` 和 `FollowClock` 双时钟纠偏路径已删除。`Source` 显式表达视频路径、外部音轨集合、选中的业务音轨 ID 和是否暂停打开；`PlayerBackend` 将这些信息映射到一个 `player.Player` 实例。独立 TTS/VC 样本试听使用单独的 AudioBackend Controller；视频会话保留在原 Player 中，试听期间暂停，试听结束后恢复原播放状态，不销毁或重建视频会话。
 
 目标行为：
 
