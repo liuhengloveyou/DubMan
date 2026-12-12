@@ -221,3 +221,26 @@ func TestBuildFilterPlanAppliesPitchPreservingPlaybackRate(t *testing.T) {
 		t.Fatalf("timeline placement changed: %s", p.filter)
 	}
 }
+
+func TestBuildFilterPlanAppliesFadesAfterPlaybackRate(t *testing.T) {
+	cfg := cfgWithTracks(2_000_000_000,
+		Track{Enabled: true, Volume: 1, Inputs: []Input{{
+			Path: "/take.wav", StartNS: 0, EndNS: 2_000_000_000,
+			SourceOutNS: 4_000_000_000, PlaybackRate: 2,
+			FadeInNS: 100_000_000, FadeOutNS: 200_000_000,
+		}}},
+	)
+	p, err := buildFilterPlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tempo := strings.Index(p.filter, "atempo=2")
+	fadeIn := strings.Index(p.filter, "afade=t=in")
+	fadeOut := strings.Index(p.filter, "afade=t=out")
+	if tempo < 0 || fadeIn < 0 || fadeOut < 0 || !(tempo < fadeIn && fadeIn < fadeOut) {
+		t.Fatalf("fades must run after tempo conversion in timeline time: %s", p.filter)
+	}
+	if !strings.Contains(p.filter, "afade=t=out:st=1.8:d=0.2") {
+		t.Fatalf("fade-out must use the 2s timeline duration: %s", p.filter)
+	}
+}
