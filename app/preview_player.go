@@ -52,7 +52,8 @@ func (a *app) refreshPreview(identity string) {
 	a.previewError.Set("")
 
 	sourceIdentity := videoSourceIdentity(p)
-	if a.player.Peek() != nil && a.playerPath == p.VideoPath && a.playerSourceIdentity == sourceIdentity {
+	snap := a.playback.Snapshot()
+	if snap.Mode == playback.ModeVideo && (snap.State == playback.StatePlaying || snap.State == playback.StatePaused) && a.playerPath == p.VideoPath && a.playerSourceIdentity == sourceIdentity {
 		if err := a.playback.SelectAudioTrack(a.audioTrackSel.Peek()); err != nil {
 			a.previewError.Set(err.Error())
 			ui.Current().Toast("切换音轨失败：" + err.Error())

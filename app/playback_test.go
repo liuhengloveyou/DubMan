@@ -1,129 +1,155 @@
 package app
 
 import (
-	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"DubMan/internal/model"
 	"DubMan/internal/playback"
-
-	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/ui"
 )
 
-// writeTestWAV 生成一段时长约 1 秒的可播放 WAV。
-func writeTestWAV(t *testing.T, dir, name string) string {
-	t.Helper()
-	var buf bytes.Buffer
-	if err := audio.NewSound(16000, 1, make([]float32, 16000)).WriteWAV(&buf); err != nil {
+type previewSessionBackend struct {
+	source playback.Source
+	opened int
+	played int
+	paused int
+	stopped int
+	closed int
+	position int64
+	selected string
+	end func()
+}
+
+func (b *previewSessionBackend) Open(_ context.Context, source playback.Source) error {
+	b.source = source
+	b.opened++
+	return nil
+}
+func (b *previewSessionBackend) Play() error { b.played++; return nil }
+func (b *previewSessionBackend) Pause() error { b.paused++; return nil }
+func (b *previewSessionBackend) Stop() error { b.stopped++; return nil }
+func (b *previewSessionBackend) SeekNS(ns int64) error { b.position = ns; return nil }
+func (b *previewSessionBackend) PositionNS() int64 { return b.position }
+func (b *previewSessionBackend) DurationNS() int64 { return 2_000_000_000 }
+func (b *previewSessionBackend) SetVolume(float64) error { return nil }
+func (b *previewSessionBackend) SetMuted(bool) error { return nil }
+func (b *previewSessionBackend) SetRate(float64) error { return nil }
+func (b *previewSessionBackend) OnEnd(fn func()) func() { b.end = fn; return func() { b.end = nil } }
+func (b *previewSessionBackend) Close() error { b.closed++; return nil }
+func (b *previewSessionBackend) SelectAudioTrack(id string) error { b.selected = id; return nil }
+
+func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
+	a, tt, dir, _, _ := dubTestApp(t)
+	defer a.Close()
+
+	videoPath := filepath.Join(dir, "source.mp4")
+	if err := os.WriteFile(videoPath, []byte("fake video"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+	wavPath := filepath.Join(dir, "take.wav")
+	if err := os.WriteFile(wavPath, mustWAVBytes(t, 2), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path
-}
 
-// 场景：试听统一走 Controller。playAudio 后状态为 Playing，镜像信号就位。
-func TestPlayAudioUsesController(t *testing.T) {
-	a, tt := mount(t)
-	path := writeTestWAV(t, t.TempDir(), "a.wav")
-	a.playAudio(path, "测试试听")
+	var backends []*previewSessionBackend
+	a.playback = playback.New(func() playback.Backend {
+		b := &previewSessionBackend{}
+		backends = append(backends, b)
+		return b
+	})
+	p := testProject()
+	p.ID, p.VideoPath, p.Duration = "p-preview", videoPath, 2
+	p.AudioTracks = []model.AudioTrack{{ID: "v1", Name: "配音版本", File: wavPath}}
+	p.Timeline = model.Timeline{DurationNS: 2e9, Version: 1}
+	a.projects.Set([]project{p})
+	a.openID.Set(p.ID)
+	a.audioTrackSel.Set("v1")
+
+	a.openVideoSource(videoPath, false)
 	tt.Frame()
+	if len(backends) != 1 {
+		t.Fatalf("video sessions = %d, want 1", len(backends))
+	}
+	first := backends[0]
+	if first.source.VideoPath != videoPath {
+		t.Fatalf("video source = %q, want %q", first.source.VideoPath, videoPath)
+	}
+	if len(first.source.AudioTracks) != 1 || first.source.AudioTracks[0].ID != "v1" || first.source.AudioTracks[0].Path != wavPath {
+		t.Fatalf("external audio tracks = %+v", first.source.AudioTracks)
+	}
+	if first.source.SelectedAudioTrack != "v1" {
+		t.Fatalf("selected track = %q, want v1", first.source.SelectedAudioTrack)
+	}
+	if first.played != 0 || a.playback.Snapshot().State != playback.StatePaused {
+		t.Fatalf("new preview should start paused: backend=%+v state=%+v", first, a.playback.Snapshot())
+	}
 
-	if s := a.playback.Snapshot(); !s.Playing() {
-		t.Fatalf("controller not playing: %+v", s)
-	}
-	if a.audioPlayingLabel.Peek() != "测试试听" {
-		t.Fatalf("label = %q", a.audioPlayingLabel.Peek())
-	}
-	if a.audioPlayer.Peek() == nil {
-		t.Fatal("audioPlayer mirror not set")
-	}
-	a.closeAudioPlayer()
+	// Selecting original audio must switch the active track in-place, not reopen video.
+	a.audioTrackSel.Set(audioTrackOriginal)
+	a.refreshPreview(a.computePreviewIdentity())
 	tt.Frame()
-	if s := a.playback.Snapshot(); s.State != 0 { // StateIdle == 0
-		t.Fatalf("after stop state = %+v", s)
+	if len(backends) != 1 {
+		t.Fatalf("switching audio tracks reopened video: sessions=%d", len(backends))
 	}
-	if a.audioPlayer.Peek() != nil || a.audioPlayingLabel.Peek() != "" {
-		t.Fatalf("preview UI not cleared: player=%v label=%q", a.audioPlayer.Peek(), a.audioPlayingLabel.Peek())
-	}
-}
-
-// 场景：连续两次试听，旧会话被停止；结束后统一清除所有试听标志。
-func TestSuccessivePreviewsClearAllFlags(t *testing.T) {
-	a, tt := mount(t)
-	dir := t.TempDir()
-	p1 := writeTestWAV(t, dir, "a.wav")
-	p2 := writeTestWAV(t, dir, "b.wav")
-
-	a.dubPlaying.Set(true)
-	a.ttsSampleID.Set("voice-1")
-	a.clonePreview.Set(true)
-
-	a.playAudio(p1, "换声音轨")
-	// 马上再播第二个：Controller 必须先停掉第一个会话。
-	a.playAudio(p2, "语音")
-	tt.Frame()
-	if s := a.playback.Snapshot(); !s.Playing() {
-		t.Fatalf("second preview not playing: %+v", s)
+	if first.selected != audioTrackOriginal {
+		t.Fatalf("selected track after switch = %q, want %q", first.selected, audioTrackOriginal)
 	}
 
-	// Stop 后统一回调清掉所有试听标志。
-	a.closeAudioPlayer()
+	// When the timeline version changes, the external audio source set may have changed.
+	// Reopen exactly one new session so libmpv attaches the refreshed WAV files.
+	projects := append([]project(nil), a.projects.Peek()...)
+	projects[0].Timeline.Version++
+	a.projects.Set(projects)
+	a.refreshPreview(a.computePreviewIdentity())
 	tt.Frame()
-	if a.dubPlaying.Peek() || a.ttsSampleID.Peek() != "" || a.clonePreview.Peek() {
-		t.Fatalf("stale preview flags remain after stop: dub=%v tts=%q clone=%v",
-			a.dubPlaying.Peek(), a.ttsSampleID.Peek(), a.clonePreview.Peek())
+	if len(backends) != 2 {
+		t.Fatalf("timeline source refresh sessions = %d, want 2", len(backends))
 	}
-}
-
-// 场景：clearPreviewUI 由统一回调在“结束”时调用，过期的旧会话通知不生效。
-func TestStaleSnapshotDoesNotClearNewSession(t *testing.T) {
-	a, tt := mount(t)
-	path := writeTestWAV(t, t.TempDir(), "a.wav")
-
-	a.playAudio(path, "语音")
-	tt.Frame()
-	gen := a.playback.Snapshot().Generation
-
-	// 模拟旧会话（generation 更小）的结束通知迟到。
-	a.syncPlaybackUI(makeIdleSnapshot(gen - 1))
-	tt.Frame()
-	if a.audioPlayingLabel.Peek() != "语音" {
-		t.Fatalf("stale snapshot cleared new session: label=%q", a.audioPlayingLabel.Peek())
+	if first.closed != 1 {
+		t.Fatalf("old player session not closed: %+v", first)
 	}
 
-	// 当前会话的结束通知应当清空。
-	a.syncPlaybackUI(makeIdleSnapshot(gen))
+	a.closePlayer()
 	tt.Frame()
-	if a.audioPlayingLabel.Peek() != "" {
-		t.Fatalf("current end snapshot did not clear: label=%q", a.audioPlayingLabel.Peek())
+	if backends[1].closed != 1 {
+		t.Fatalf("current player session not closed: %+v", backends[1])
+	}
+	if got := a.playback.Snapshot(); got.State != playback.StateIdle {
+		t.Fatalf("after close = %+v", got)
 	}
 }
 
-// 场景：stopDubPlayer 只停止视频跟随会话，不影响正在进行的独立试听。
-func TestStopDubPlayerKeepsPreviewSession(t *testing.T) {
-	a, tt := mount(t)
-	p := writeTestWAV(t, t.TempDir(), "dub.wav")
-
-	// 启动一个独立试听会话。
-	a.playAudio(p, "语音")
-	tt.Frame()
-	if s := a.playback.Snapshot(); s.Mode != playback.ModeAudioPreview || !s.Playing() {
-		t.Fatalf("preview session not started: %+v", s)
+func TestVideoPreviewOpenFailureIsReported(t *testing.T) {
+	a, tt, dir, _, _ := dubTestApp(t)
+	defer a.Close()
+	a.playback = playback.New(func() playback.Backend {
+		return &failingPreviewBackend{}
+	})
+	videoPath := filepath.Join(dir, "source.mp4")
+	if err := os.WriteFile(videoPath, []byte("fake"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-
-	// 此时并没有 timeline 会话，stopDubPlayer 不应影响试听。
-	a.stopDubPlayer()
+	p := testProject()
+	p.ID, p.VideoPath = "failed-preview", videoPath
+	a.projects.Set([]project{p})
+	a.openID.Set(p.ID)
+	a.openVideoSource(videoPath, false)
 	tt.Frame()
-	if s := a.playback.Snapshot(); s.Mode != playback.ModeAudioPreview || !s.Playing() {
-		t.Fatalf("stopDubPlayer killed the preview session: %+v", s)
+	if got := a.playback.Snapshot(); got.State != playback.StateError {
+		t.Fatalf("failed open state = %+v, want Error", got)
+	}
+	if a.playerPath != "" {
+		t.Fatalf("failed open left player path %q", a.playerPath)
 	}
 }
 
-// makeIdleSnapshot 构造一个指定 generation 的 Idle 快照用于测试。
-func makeIdleSnapshot(gen uint64) playback.Snapshot {
-	return playback.Snapshot{State: playback.StateIdle, Generation: gen}
-}
+type failingPreviewBackend struct{ previewSessionBackend }
+func (b *failingPreviewBackend) Open(context.Context, playback.Source) error { return errors.New("open failed") }
+
+var _ = time.Second
+var _ = ui.NewSignal
