@@ -184,11 +184,15 @@ func (a *app) roleTabs() {
 		Children(func() {
 			ui.Row().Style(s.Gap(6), s.NoWrap(true), s.Align(s.Center)).Children(func() {
 				a.roleTab("全部", "all")
-				ui.For(
-					func() []speaker { return a.currentGet().Speakers },
-					func(sp speaker) string { return sp.ID },
-					func(sp speaker) { a.roleTab(sp.Name, sp.ID) },
-				)
+				ui.DynamicOn(func() string {
+					return fmt.Sprintf("%#v", a.currentGet().Speakers)
+				}, func(_ string) {
+					ui.For(
+						func() []speaker { return a.currentPeek().Speakers },
+						func(sp speaker) string { return sp.ID },
+						func(sp speaker) { a.roleTab(sp.Name, sp.ID) },
+					)
+				})
 				// 标签行末尾的「+」就是添加角色。
 				rowActionIcon("添加角色", icoUser, a.addSpeaker)
 			})
