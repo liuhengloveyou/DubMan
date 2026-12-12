@@ -368,7 +368,7 @@ func (a *app) audioTrackSelector() {
 						ui.Button(track.Name).OnClick(func() { a.selectAudioTrack(track.ID) }).
 							Style(s.Height(23), s.PaddingX(6), s.FontSize(fsMicro), s.Background(s.Transparent), s.BorderWidth(0),
 								s.Dynamic(func() s.Attr { if selected(track.ID) { return s.Of(s.TextColor(accentInk)) }; return s.Of(s.TextColor(ink2)) }))
-						rowActionIcon("删除配音版本 "+track.Name, icoTrash, func() { a.deleteAudioTrack(track.ID) })
+						rowActionIcon("删除配音版本", icoTrash, func() { a.deleteAudioTrack(track.ID) })
 					})
 			},
 		)
