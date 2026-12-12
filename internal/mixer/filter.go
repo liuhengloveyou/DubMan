@@ -170,7 +170,8 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 // nsFloat 把纳秒格式化为 FFmpeg 可接受的小数秒，保留到纳秒位。
 func nsFloat(ns int64) string {
 	if ns <= 0 { return "0" }
-	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.9f", float64(ns)/1_000_000_000), "0"), ".")
+	whole, fraction := ns/1_000_000_000, ns%1_000_000_000
+	return strings.TrimRight(fmt.Sprintf("%d.%09d", whole, fraction), "0")
 }
 
 func fmtFloat(v float64) string {
