@@ -21,17 +21,9 @@ type TakeClip struct {
 	Start float64
 }
 
-// 槽位压缩的容忍上限：句子最多加速到 1.15 倍塞进自己的槽位
-// （变速 ≤15% 音调只轻微抬高，听感自然）；实在塞不下才截断淡出。
-const slotSpeedLimit = 1.15
-
-// MixTakes 把每句配音按各自的开始时间摆到一条与视频等长的新音轨上，
-// 输出 16-bit 单声道 WAV。
-//
-// 每句的槽位是它开始到下一句开始之间的时间（最后一句可以到音轨末尾）：
-// 句子比槽位短就完整放进去；超了先做轻度变速压缩（≤1.15 倍，音调
-// 轻微抬高但自然），还超就把剩下的截断并淡出——配音绝不能压到下一句
-// 开头上，否则同一时刻听到两句话。
+// MixTakes 按每句配音的绝对开始时间混合成一条 16-bit 单声道 WAV。
+// 片段按各自完整时长参与混音，允许重叠；不会为迁就下一句而变速或截断。
+// 若片段超出显式目标时长则返回错误，调用方必须调整时间轴或项目时长。
 // duration <= 0 时按最晚一句的结束时间算总长。
 func (s *Service) MixTakes(clips []TakeClip, duration float64, out string) error {
 	if len(clips) == 0 {
@@ -60,15 +52,9 @@ func (s *Service) MixTakes(clips []TakeClip, duration float64, out string) error
 	frames := int64(math.Ceil(total * float64(targetRate)))
 	buf := make([]float32, frames)
 
-	// 槽位边界：按开始时间排序，每句的槽位到下一句开始为止。
+	// 按起点排序以获得确定性的混音顺序；片段允许自然重叠。
 	sorted := append([]TakeClip(nil), clips...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Start < sorted[j].Start })
-	slotEnd := func(i int) float64 {
-		if i+1 < len(sorted) {
-			return sorted[i+1].Start
-		}
-		return total
-	}
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Start < sorted[j].Start })
 
 	for i, c := range sorted {
 		samples, rate, err := s.decodeMono(c.Path)
@@ -84,32 +70,18 @@ func (s *Service) MixTakes(clips []TakeClip, duration float64, out string) error
 			gain = 0.95 / peak
 		}
 
-		// 槽位时长：塞不下时先加速压缩，超过容忍上限才截断淡出。
-		gap := slotEnd(i) - c.Start
+		// 采样率转换只改变采样表示，不改变播放时长或音高。
+		// 不按下一句的起点截断/压缩当前句：片段时间范围由时间轴决定，
+		// 重叠应由混音器处理，不能静默丢弃句尾。
 		mono := resampleLinear(samples, float64(rate)/float64(targetRate))
-		if gap > 0 {
-			speed := float64(len(mono)) / float64(targetRate) / gap
-			if speed > 1 {
-				if speed <= slotSpeedLimit {
-					// 轻度加速：按压缩比重采样，句子完整说完，不与下一句重叠。
-					mono = resampleLinear(mono, speed)
-				} else {
-					// 差得太多：加速到上限，剩余部分截断并淡出。
-					mono = resampleLinear(mono, slotSpeedLimit)
-					if maxLen := int64(gap * float64(targetRate)); int64(len(mono)) > maxLen {
-						mono = mono[:maxLen]
-					}
-				}
-			}
-		}
 
 		start := int64(math.Floor(c.Start * float64(targetRate)))
 		if start < 0 {
-			start = 0
+			return fmt.Errorf("配音片段起点不能小于 0: %.6f", c.Start)
 		}
 		written := int64(len(mono))
-		if start+written > frames {
-			written = frames - start // 音轨本身到头了才截
+		if start > frames || written > frames-start {
+			return fmt.Errorf("配音片段超出目标音轨范围: start=%d frames=%d track=%d；拒绝静默截断", start, written, frames)
 		}
 		if written <= 0 {
 			continue
