@@ -106,6 +106,10 @@ type app struct {
 	timelineZoom      *ui.Signal[float64] // 时间轴缩放倍数
 	playhead          *ui.Signal[float64]
 	player            *ui.Signal[*ui.VideoPlayer]
+	playerPath        string // 当前 VideoPlayer 打开的源文件（原视频或 muxed preview）
+	previewDir        string // 当前 muxed preview 的临时目录，关闭播放器后清理
+	previewCancel     context.CancelFunc
+	previewJob        int
 	audioPlayer       *ui.Signal[*audio.Player]
 	audioPlayingLabel *ui.Signal[string] // 正在播的音频标签（声音样本 / 克隆试听…），空表示没在播
 	generating        *ui.Signal[bool]
