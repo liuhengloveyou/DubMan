@@ -301,9 +301,8 @@ func (c *Controller) Seek(positionNS int64) error {
 	backend := c.backend
 	gen := c.generation
 	c.mu.Unlock()
-	if backend == nil {
-		return nil
-	}
+	if backend == nil { return nil }
+	if err := backend.SetRate(1); err != nil { return err }
 	if err := backend.Seek(positionNS); err != nil {
 		c.fail(gen, err)
 		return err
