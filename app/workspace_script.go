@@ -431,7 +431,7 @@ func (a *app) speakerGenerateButton(sid string) ui.Element {
 	// 生成可以反复做：变过的句子用当前声音重新合成，没变的沿用，
 	// 完成后把当前所有句子合成出一条新的音轨版本。
 	counts := func() (pending, working int) {
-		for _, ln := range a.currentGet().Lines {
+		for _, ln := range a.currentPeek().Lines {
 			if ln.SpeakerID != sid {
 				continue
 			}
