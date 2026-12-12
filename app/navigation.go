@@ -144,7 +144,10 @@ func (a *app) playAudio(path, label string) {
 	}
 
 	// 结束上一次试听；如果它曾暂停视频，这里会先恢复视频，再按当前状态处理。
-	a.closeAudioPlayer()
+	if a.audition.Snapshot().Mode == playback.ModeAudioPreview {
+		a.audition.Stop()
+	}
+	a.finishAudioAudition(false)
 	video := a.playback.Snapshot()
 	a.resumeVideoAfterAudition = video.Mode == playback.ModeVideo && video.State == playback.StatePlaying
 	if a.resumeVideoAfterAudition {
@@ -160,7 +163,7 @@ func (a *app) playAudio(path, label string) {
 		ctx.Post(func() { a.syncAuditionUI(s) })
 	})
 	if err := a.audition.PlayAudio(context.Background(), path); err != nil {
-		a.finishAudioAudition()
+		a.finishAudioAudition(true)
 		ui.Current().Toast("无法播放" + label + "：" + err.Error())
 		return
 	}
@@ -172,11 +175,13 @@ func (a *app) closeAudioPlayer() {
 	if a.audition != nil && a.audition.Snapshot().Mode == playback.ModeAudioPreview {
 		a.audition.Stop()
 	}
-	a.finishAudioAudition()
+	a.finishAudioAudition(true)
 }
 
-func (a *app) finishAudioAudition() {
-	a.clearPreviewUI()
+func (a *app) finishAudioAudition(clearUI bool) {
+	if clearUI {
+		a.clearPreviewUI()
+	}
 	if !a.resumeVideoAfterAudition {
 		return
 	}
@@ -207,7 +212,7 @@ func (a *app) syncAuditionUI(s playback.Snapshot) {
 	case playback.StatePlaying, playback.StatePaused:
 		a.audioPlayer.Set(a.audition.ActivePlayer())
 	case playback.StateIdle, playback.StateError, playback.StateStopping:
-		a.finishAudioAudition()
+		a.finishAudioAudition(true)
 	}
 }
 
