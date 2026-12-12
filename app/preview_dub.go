@@ -168,8 +168,16 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 					return
 				}
 				versionFiles = append(versionFiles, dst)
-				durNS := model.SecondsToNS(ln.TakeDuration)
-				if durNS <= 0 { if d, err := probeAudioDuration(dst); err == nil { durNS = d } }
+				// 不能信任 TTS/VC 返回的 TakeDuration 作为裁剪依据：它可能是
+				// 估算值或经过四舍五入。以落盘音频解码器报告的真实帧数为准，
+				// 否则 SourceOutNS 偏短会在混音时静默截掉句尾。
+				durNS, durationErr := probeAudioDuration(dst)
+				if durationErr != nil || durNS <= 0 {
+					for _, path := range versionFiles { _ = os.Remove(path) }
+					if durationErr == nil { durationErr = fmt.Errorf("音频时长为 0") }
+					c.Post(func() { ui.Current().Toast(fmt.Sprintf("无法读取台词 %d 的真实音频时长：%v", ln.ID, durationErr)) })
+					return
+				}
 				assetID := fmt.Sprintf("asset_%s_%d", id, ln.ID)
 				versionAssets = append(versionAssets, model.Asset{ID: assetID, Type: model.AssetAudio, Name: fmt.Sprintf("%s·台词%d", name, ln.ID), Path: dst, DurationNS: durNS, Audio: audioFormatOf(dst)})
 				versionClips = append(versionClips, model.Clip{ID: fmt.Sprintf("clip_%s_%d", id, ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID), StartNS: model.SecondsToNS(ln.Start), SourceOutNS: durNS, Volume: 1, Enabled: true})
