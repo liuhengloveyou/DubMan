@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"strings"
@@ -196,7 +197,10 @@ func setTimelineClipRange(p *project, trackID string, lineID int, startNS, endNS
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
 			if cl.LineID != lineKey { continue }
-			newOut := cl.SourceInNS + (endNS - startNS)
+			rate := cl.EffectivePlaybackRate()
+			if rate < 0.5 || rate > 2 { return false }
+			sourceDuration := int64(math.Round(float64(endNS-startNS) * rate))
+			newOut := cl.SourceInNS + sourceDuration
 			for _, asset := range p.Assets { if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS { return false } }
 			if p.Timeline.DurationNS > 0 && endNS > p.Timeline.DurationNS { return false }
 			cl.StartNS = startNS
@@ -218,15 +222,19 @@ func trimTimelineClip(p *project, trackID, clipID string, deltaNS int64, left bo
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
 			if cl.ID != clipID { continue }
+			rate := cl.EffectivePlaybackRate()
+			if rate < 0.5 || rate > 2 { return false }
+			sourceDelta := int64(math.Round(float64(deltaNS) * rate))
 			if left {
-				newIn := cl.SourceInNS + deltaNS
+				newIn := cl.SourceInNS + sourceDelta
 				newStart := cl.StartNS + deltaNS
 				if newIn < 0 || newIn >= cl.SourceOutNS || newStart < 0 { return false }
 				cl.SourceInNS, cl.StartNS = newIn, newStart
 			} else {
-				newOut := cl.SourceOutNS + deltaNS
+				newOut := cl.SourceOutNS + sourceDelta
 				if newOut <= cl.SourceInNS { return false }
-				if p.Timeline.DurationNS > 0 && cl.StartNS + (newOut-cl.SourceInNS) > p.Timeline.DurationNS { return false }
+				newDuration := int64(math.Round(float64(newOut-cl.SourceInNS) / rate))
+				if p.Timeline.DurationNS > 0 && cl.StartNS+newDuration > p.Timeline.DurationNS { return false }
 				for _, asset := range p.Assets {
 					if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS { return false }
 				}
