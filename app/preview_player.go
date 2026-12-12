@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -17,7 +18,8 @@ func (a *app) computePlaybackIdentity() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s|%s|%s|%d|", p.ID, p.VideoPath, a.audioTrackSel.Get(), p.Timeline.Version)
 	for _, track := range p.AudioTracks {
-		fmt.Fprintf(&b, "track:%s,%s;", track.ID, track.File)
+		_, statErr := os.Stat(track.File)
+		fmt.Fprintf(&b, "track:%s,%s,%t;", track.ID, track.File, statErr == nil)
 	}
 	for _, asset := range p.Assets {
 		fmt.Fprintf(&b, "asset:%s,%s,%d;", asset.ID, asset.Path, asset.Revision)
@@ -33,7 +35,8 @@ func videoSourceIdentity(p project) string {
 		revisions[asset.Path] = asset.Revision
 	}
 	for _, track := range p.AudioTracks {
-		fmt.Fprintf(&b, "%s:%s:%d;", track.ID, track.File, revisions[track.File])
+		_, statErr := os.Stat(track.File)
+		fmt.Fprintf(&b, "%s:%s:%d:%t;", track.ID, track.File, revisions[track.File], statErr == nil)
 	}
 	return b.String()
 }
@@ -45,8 +48,17 @@ func audioTrackSources(p project) []playback.AudioTrackSource {
 	}
 	tracks := make([]playback.AudioTrackSource, 0, len(p.AudioTracks))
 	for _, track := range p.AudioTracks {
-		if track.ID == "" || track.File == "" { continue }
-		tracks = append(tracks, playback.AudioTrackSource{ID:track.ID, Path:track.File, Revision:revisions[track.File]})
+		if track.ID == "" || track.File == "" {
+			continue
+		}
+		if _, err := os.Stat(track.File); err != nil {
+			continue
+		}
+		tracks = append(tracks, playback.AudioTrackSource{
+			ID:       track.ID,
+			Path:     track.File,
+			Revision: revisions[track.File],
+		})
 	}
 	return tracks
 }

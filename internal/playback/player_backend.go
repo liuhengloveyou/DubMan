@@ -110,7 +110,9 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 			fn := b.onEnd
 			b.mu.RUnlock()
 			if fn != nil && err == nil {
-				fn()
+				// libmpv may invoke OnEndFile from its event loop. Closing the
+				// Player from that callback must happen on another goroutine.
+				go fn()
 			}
 		},
 	})
