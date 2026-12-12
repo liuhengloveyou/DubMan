@@ -17,8 +17,11 @@ import (
 // Source 是一次播放所需的数据，由调用方（时间轴编译器或试听入口）生成。
 // 第一阶段只用到 AudioPath；VideoPath / DurationNS 为视频同步预留。
 type Source struct {
-	AudioPath  string
-	VideoPath  string
+	// AudioPath remains for standalone audio previews during migration.
+	AudioPath string
+	// VideoPath opens the master media session; AudioTracks are attached to it.
+	VideoPath string
+	AudioTracks []AudioTrackSource
 	DurationNS int64
 }
 
