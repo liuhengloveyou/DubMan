@@ -108,10 +108,10 @@ func TestGenerationAppendsAndDeletesAudioTrack(t *testing.T) {
 		t.Fatalf("track name = %q", track.Name)
 	}
 
-	// 播放这条音轨（不需要真的出声，只要播放器收到调用）。
+	// 新版本生成后会自动成为当前试听版本；若未自动选中，再通过轨道标签选择。
 	tt.Frame()
-	if err := tt.Click("测试说话人-[本地样本]-1"); err != nil {
-		t.Fatal(err)
+	if a.audioTrackSel.Peek() != track.ID {
+		if err := tt.Click("测试说话人-[本地样本]-1"); err != nil { t.Fatal(err) }
 	}
 	if got := a.audioTrackSel.Peek(); got != track.ID {
 		t.Fatalf("selected track = %q, want %q", got, track.ID)
