@@ -16,6 +16,8 @@
 
 ## 开发
 
+当前 UI 框架依赖锁定为 MyGo `v1.0.0-beta.12`。升级记录、媒体播放器能力边界和回归要求见[完整实现方案](doc/实现方案.md)。
+
 ```sh
 go test ./...
 go vet ./...
@@ -83,6 +85,5 @@ go tool mygo build -platform windows/amd64
 
 ## 设计与实施文档
 
-- [实施计划](doc/implementation-plan.md)
-- [时间轴与播放重构进度](doc/timeline-refactor-progress.md)
-- [时间轴重构方案](doc/重构方案.md)
+- [DubMan 完整实现方案（唯一方案文档）](doc/实现方案.md)
+- [界面视觉与交互规范](doc/ui-design.md)
