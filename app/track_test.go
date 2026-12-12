@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -168,6 +169,18 @@ func TestTrackPersistsAcrossRestart(t *testing.T) {
 
 type fakeTimelineMixer struct{}
 
-func (fakeTimelineMixer) Render(_ context.Context, _ mixer.Config, output string, _ func(float64)) error {
-	return os.WriteFile(output, []byte("timeline-mix"), 0o600)
+func (fakeTimelineMixer) Render(_ context.Context, cfg mixer.Config, output string, _ func(float64)) error {
+	if cfg.SampleRate <= 0 || cfg.Channels <= 0 || cfg.DurationNS <= 0 {
+		return fmt.Errorf("invalid test mix config: %+v", cfg)
+	}
+	frames := int64(cfg.DurationNS) * int64(cfg.SampleRate) / int64(time.Second)
+	if frames <= 0 || frames > int64(cfg.SampleRate)*60*10 {
+		return fmt.Errorf("invalid test frame count: %d", frames)
+	}
+	sound := audio.NewSound(cfg.SampleRate, cfg.Channels, make([]float32, frames*int64(cfg.Channels)))
+	var buf bytes.Buffer
+	if err := sound.WriteWAV(&buf); err != nil {
+		return err
+	}
+	return os.WriteFile(output, buf.Bytes(), 0o600)
 }
