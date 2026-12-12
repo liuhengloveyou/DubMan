@@ -39,6 +39,8 @@ type Track struct {
 type Clip struct {
 	ID      string
 	AssetID string
+	// LineID 关联台词业务对象；非台词素材（BGM、音效等）留空。
+	LineID string
 
 	StartNS    int64
 	SourceInNS int64
