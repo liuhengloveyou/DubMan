@@ -16,7 +16,6 @@ type Mode int
 const (
 	ModeNone Mode = iota
 	ModeVideo       // 视频主播放（画面由 UI 组件承载）
-	ModeTimeline    // 时间轴配音预览（视频 + 混音）
 	ModeAudioPreview
 )
 
@@ -61,10 +60,6 @@ type Controller struct {
 	state State
 	mode  Mode
 	err   error
-
-	// sessionKey 标识当前会话绑定的逻辑源（如配音音轨 ID）。
-	// 视频跟随时用它判断能否复用会话，避免每次位置变化都重建播放器。
-	sessionKey string
 
 	backend Backend
 	factory func() Backend
@@ -129,13 +124,13 @@ func (c *Controller) snapshotLocked() Snapshot {
 // PlayAudio 播放一段独立音频（TTS / VC / 样本 / 整轨试听）。
 // 它会先停止任何正在进行的会话，确保同一时间只有一路声音。
 func (c *Controller) PlayAudio(ctx context.Context, path string) error {
-	return c.start(ctx, "", ModeAudioPreview, Source{AudioPath: path}, 0)
+	return c.start(ctx, ModeAudioPreview, Source{AudioPath: path}, 0)
 }
 
 // PlayVideo starts one libmpv session for the video and all available external audio tracks.
 // The selected business track ID is resolved against the live libmpv track-list.
 func (c *Controller) PlayVideo(ctx context.Context, source Source, positionNS int64) error {
-	return c.start(ctx, "", ModeVideo, source, positionNS)
+	return c.start(ctx, ModeVideo, source, positionNS)
 }
 
 // SelectAudioTrack changes the selected embedded/external track without reopening media.
@@ -150,66 +145,13 @@ func (c *Controller) SelectAudioTrack(id string) error {
 	return selector.SelectAudioTrack(id)
 }
 
-// PlayTimeline 播放一条时间轴的混音结果，可从指定位置开始。
-func (c *Controller) PlayTimeline(ctx context.Context, source Source, positionNS int64) error {
-	return c.start(ctx, "", ModeTimeline, source, positionNS)
-}
-
-// SyncTimeline 让视频跟随的配音会话与视频位置保持同步。
-// key 标识配音源（音轨 ID）：key 不变且会话仍在播放/暂停时复用现有后端，
-// 小偏差通过保音高速率微调缓慢校正；超过 driftNS 才 Seek；key 变化则重建会话。
-// 视频是主时钟，positionNS 来自视频当前位置。
-func (c *Controller) SyncTimeline(ctx context.Context, key string, source Source, positionNS, driftNS int64) error {
-	c.mu.Lock()
-	if c.sessionKey == key && c.sessionKey != "" &&
-		(c.state == StatePlaying || c.state == StatePaused) {
-		backend := c.backend
-		state := c.state
-		c.mu.Unlock()
-		if backend == nil { return nil }
-		pos := backend.PositionNS()
-
-		// 暂停态只记录位置，不做 Seek：恢复时由 Resume 前的显式 Seek 对齐。
-		if state == StatePaused { return nil }
-		if driftNS < 0 { driftNS = 0 }
-		diff := positionNS - pos // 正数表示视频领先，音频需要稍微加速。
-		absDiff := diff
-		if absDiff < 0 { absDiff = -absDiff }
-		if absDiff > driftNS {
-			if err := backend.SetRate(1); err != nil { return err }
-			return backend.SeekNS(positionNS)
-		}
-		// 在阈值内不做硬 Seek，而是在 5 秒窗口内缓慢追齐；
-		// 速度限制在 ±2%，且 AudioBackend 使用保音高 time-stretch。
-		rate := 1 + float64(diff)/float64(5_000_000_000)
-		if absDiff < 5_000_000 { rate = 1 }
-		if rate < 0.98 { rate = 0.98 }
-		if rate > 1.02 { rate = 1.02 }
-		return backend.SetRate(rate)
-	}
-	c.mu.Unlock()
-	return c.start(ctx, key, ModeTimeline, source, positionNS)
-}
-
-// InSession 报告当前会话是否为指定 key，且处于可跟随状态。
-func (c *Controller) InSession(key string) bool {
-	if key == "" {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.sessionKey == key && c.sessionKey != "" &&
-		(c.state == StatePlaying || c.state == StatePaused)
-}
-
-func (c *Controller) start(ctx context.Context, key string, mode Mode, source Source, positionNS int64) error {
+func (c *Controller) start(ctx context.Context, mode Mode, source Source, positionNS int64) error {
 	c.mu.Lock()
 	old := c.detachLocked()
 
 	gen := c.generation
 	c.state = StatePreparing
 	c.mode = mode
-	c.sessionKey = key
 	c.err = nil
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -455,7 +397,6 @@ func (c *Controller) detachLocked() sessionResources {
 	c.cancel, c.offEnd, c.backend = nil, nil, nil
 	c.state = StateIdle
 	c.mode = ModeNone
-	c.sessionKey = ""
 	c.err = nil
 	c.generation++
 	return r

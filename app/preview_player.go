@@ -27,7 +27,7 @@ func (a *app) computePlaybackIdentity() string {
 
 func videoSourceIdentity(p project) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s|%d|", p.VideoPath, p.Timeline.Version)
+	fmt.Fprintf(&b, "%s|", p.VideoPath)
 	for _, track := range p.AudioTracks {
 		fmt.Fprintf(&b, "%s:%s;", track.ID, track.File)
 	}

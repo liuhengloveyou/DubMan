@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"DubMan/internal/model"
-	"DubMan/internal/playback"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -152,7 +151,6 @@ func (a *app) selectAudioTrack(id string) {
 		p.Timeline.Version++
 	})
 	a.audioTrackSel.Set(id)
-	a.syncDubPlayback(a.positionPeek())
 }
 
 // toggleAudioTrack 保留片段点击时“再次点击取消选择”的交互。
@@ -313,7 +311,7 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 					p.Timeline.Version++
 				})
 			})
-			c.Post(func() { a.audioTrackSel.Set(id); a.syncDubPlayback(a.positionPeek()) })
+			c.Post(func() { a.audioTrackSel.Set(id) })
 		}()
 	}
 	for _, sp := range cur.Speakers {
@@ -490,12 +488,6 @@ func (a *app) deleteTimelineTrack(trackID string) {
 	ui.Current().Toast("已删除音轨 " + removedName + "（可撤销）")
 }
 
-// syncDubPlayback 保留为调用点兼容入口，但不再驱动任何音频时钟。
-// 视频与原声/配音现在属于同一个 libmpv 会话和媒体时钟，不需要独立音频播放器做 Seek 纠偏。该兼容入口只清理历史遗留的 ModeTimeline 会话。
-func (a *app) syncDubPlayback(_ float64) {
-	a.stopDubPlayer()
-}
-
 // positionPeek 读取当前播放位置，不做被追踪的信号读取（事件回调里用）。
 func (a *app) positionPeek() float64 {
 	if p := a.player.Peek(); p != nil {
@@ -514,10 +506,3 @@ func (a *app) tempDir(prefix string) (string, error) {
 	return dir, nil
 }
 
-// stopDubPlayer 停止视频跟随的配音会话。统一由 Controller 管理，
-// 不再单独持有播放器实例。
-func (a *app) stopDubPlayer() {
-	if a.playback != nil && a.playback.Snapshot().Mode == playback.ModeTimeline {
-		a.playback.Stop()
-	}
-}

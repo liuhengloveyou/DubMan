@@ -29,14 +29,12 @@ func (a *app) openProject(id string) {
 	}
 	// 有已生成配音时，清掉上一个项目的音轨选择并停止跟随。
 	a.audioTrackSel.Set(audioTrackOriginal)
-	a.stopDubPlayer()
 }
 
 func (a *app) closeProject() {
 	a.cancelGeneration()
 	a.ttsSampleID.Set("")
 	a.closeAudioPlayer()
-	a.stopDubPlayer()
 	if a.engine != nil {
 		a.engine.Close()
 	}
@@ -198,9 +196,6 @@ func (a *app) syncPlaybackUI(s playback.Snapshot) {
 		case playback.StateIdle, playback.StateError, playback.StateStopping:
 			a.clearPreviewUI()
 		}
-	case playback.ModeTimeline:
-		// 兼容旧会话；新视频配音不再创建独立时间轴音频会话。
-		return
 	default:
 		if s.State == playback.StateIdle || s.State == playback.StateError || s.State == playback.StateStopping {
 			a.player.Set(nil)

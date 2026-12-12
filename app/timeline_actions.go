@@ -343,10 +343,6 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 	projectSnapshot := p
 	projectSnapshot.Timeline.Tracks = []model.Track{selected}
 	version := p.Timeline.Version
-	selectedForPlayback := a.audioTrackSel.Peek() == versionID
-	if selectedForPlayback {
-		a.stopDubPlayer()
-	}
 	tmp := fmt.Sprintf("%s.timeline-%d.tmp", output, time.Now().UnixNano())
 	uiContext := ui.Current()
 	go func() {
@@ -355,9 +351,6 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 			_ = os.Remove(tmp)
 			uiContext.Post(func() {
 				ui.Current().Toast("更新配音预览失败：" + err.Error())
-				if selectedForPlayback {
-					a.syncDubPlayback(a.positionPeek())
-				}
 			})
 			return
 		}
@@ -380,9 +373,6 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 				_ = os.Remove(tmp)
 				uiContext.Post(func() {
 					ui.Current().Toast("替换配音预览失败：" + err.Error())
-					if selectedForPlayback {
-						a.syncDubPlayback(a.positionPeek())
-					}
 				})
 				return
 			}
@@ -391,9 +381,6 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 			_ = os.Remove(tmp)
 			uiContext.Post(func() {
 				ui.Current().Toast("替换配音预览失败：" + err.Error())
-				if selectedForPlayback {
-					a.syncDubPlayback(a.positionPeek())
-				}
 			})
 			return
 		}
@@ -407,9 +394,6 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 					}
 				}
 			})
-			if selectedForPlayback && a.audioTrackSel.Peek() == versionID {
-				a.syncDubPlayback(a.positionPeek())
-			}
 		})
 	}()
 }
