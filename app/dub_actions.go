@@ -11,6 +11,7 @@ import (
 
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
+	"DubMan/internal/jobs"
 	"DubMan/internal/media"
 	"DubMan/internal/model"
 
@@ -218,6 +219,11 @@ func (a *app) startDub() {
 	if a.dubWorking.Peek() {
 		return
 	}
+	// 未接入源分离时必须先显式确认会丢背景（方案 §8.1）。
+	if reason := a.dubBlockReason(); reason != "" {
+		ui.Current().Toast(reason)
+		return
+	}
 	retryOnly := a.dubRetryOnly
 	a.dubRetryOnly = 0
 	dub := a.dub.Peek()
@@ -344,11 +350,11 @@ func (a *app) startDub() {
 				a.dubRatio.Set(0.05 + 0.85*float64(doneCount)/float64(total))
 			})
 			convPath := filepath.Join(dir, fmt.Sprintf("conv-%03d.wav", seg.ID))
-			data, err := a.engine.Convert(ctx, engine.Conversion{
+			data, err := a.convertTask(ctx, engine.Conversion{
 				AudioPath:     segPathOf(dir, seg.ID),
 				ReferencePath: refPath,
 				ModelFamily:   family,
-			})
+			}, taskKey(a.openID.Peek(), "vc", seg.ID), jobs.PriorityBatch)
 			if ctx.Err() != nil {
 				c.Post(func() { a.finishDub(job, nil) })
 				return
@@ -486,6 +492,19 @@ func (a *app) cancelDub() {
 	}
 }
 
+// stemSeparationAvailable 探测引擎是否接入了人声/伴奏分离。
+// 当前引擎只注册 TTS/VC/ASR 三个入口，没有分离接口；未来引擎实现
+// SeparationAvailable() bool 后即可自动启用完整链路，无需改 UI。
+func (a *app) stemSeparationAvailable() bool {
+	if a.engine == nil {
+		return false
+	}
+	if capable, ok := a.engine.(interface{ SeparationAvailable() bool }); ok {
+		return capable.SeparationAvailable()
+	}
+	return false
+}
+
 // dubBlockReason 按优先级返回「开始换声」的禁用原因，空串表示可以开始。
 func (a *app) dubBlockReason() string {
 	if a.dub.Get() == nil {
@@ -506,6 +525,9 @@ func (a *app) dubBlockReason() string {
 	}
 	if !a.dubModelAvailable() {
 		return "这个模型还没下载，去模型窗口下载后即可开始"
+	}
+	if !a.stemSeparationAvailable() && !a.dubStemAck.Get() {
+		return "当前引擎未接入人声/伴奏分离：换声会替换整条音轨（含背景音乐），请先勾选知悉确认"
 	}
 	return ""
 }

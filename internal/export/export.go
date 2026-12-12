@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"DubMan/internal/platform"
 )
@@ -28,6 +29,13 @@ type Muxer interface {
 	// totalSeconds 是视频时长，用于把 ffmpeg 的 time= 进度换算成 0–1 比例，
 	// 传 0 表示不报进度。onProgress 可为 nil。
 	Mux(ctx context.Context, video, audio, out string, totalSeconds float64, onProgress func(ratio float64)) error
+}
+
+// PreviewMuxer 是预览专用的封装能力：显式给定项目时长，不使用 -shortest。
+// 未实现该接口的 Muxer 只能用于导出；预览管理器会退化为普通 Mux，
+// 但正式 FFmpeg 实现必须提供它（方案 §12.1：预览不靠最短流决定时长）。
+type PreviewMuxer interface {
+	MuxPreview(ctx context.Context, video, audio, out string, durationNS int64, onProgress func(ratio float64)) error
 }
 
 // FFmpeg 用随包内置的 ffmpeg 实现 Muxer；dir 为空时自动探测。
@@ -55,6 +63,36 @@ func (f *FFmpeg) binary() (string, error) {
 }
 
 func (f *FFmpeg) Mux(ctx context.Context, video, audio, out string, totalSeconds float64, onProgress func(ratio float64)) error {
+	args := []string{
+		"-map", "0:v:0", "-map", "1:a:0",
+		"-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+		"-shortest", "-movflags", "+faststart",
+	}
+	return f.runMux(ctx, video, audio, out, totalSeconds, args, onProgress)
+}
+
+// MuxPreview 用显式时长封装预览：画面不重编码，音轨 AAC，
+// 时长由项目 Timeline 决定（-t），不依赖 -shortest，也不靠音轨长度猜。
+func (f *FFmpeg) MuxPreview(ctx context.Context, video, audio, out string, durationNS int64, onProgress func(ratio float64)) error {
+	if durationNS <= 0 {
+		return fmt.Errorf("预览时长无效")
+	}
+	seconds := float64(durationNS) / float64(time.Second)
+	return f.runMux(ctx, video, audio, out, seconds, previewArgs(durationNS), onProgress)
+}
+
+// previewArgs 构造预览封装参数。显式 -t 决定时长，-af apad 保证音轨不足时
+// 不提前结束；绝不传 -shortest（方案 §12.1）。
+func previewArgs(durationNS int64) []string {
+	return []string{
+		"-map", "0:v:0", "-map", "1:a:0",
+		"-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+		"-t", fmt.Sprintf("%.6f", float64(durationNS)/float64(time.Second)),
+		"-af", "apad", "-movflags", "+faststart",
+	}
+}
+
+func (f *FFmpeg) runMux(ctx context.Context, video, audio, out string, totalSeconds float64, extraArgs []string, onProgress func(ratio float64)) error {
 	bin, err := f.binary()
 	if err != nil {
 		return err
@@ -72,15 +110,9 @@ func (f *FFmpeg) Mux(ctx context.Context, video, audio, out string, totalSeconds
 	out = final + ".partial.mp4"
 	defer func() { _ = os.Remove(out) }()
 
-	// 画面不重编码，音轨 AAC；-shortest 让成片与较短的一路对齐。
-	args := []string{
-		"-nostdin", "-y", "-hide_banner",
-		"-i", video, "-i", audio,
-		"-map", "0:v:0", "-map", "1:a:0",
-		"-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
-		"-shortest", "-movflags", "+faststart",
-		out,
-	}
+	args := []string{"-nostdin", "-y", "-hide_banner", "-i", video, "-i", audio}
+	args = append(args, extraArgs...)
+	args = append(args, out)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	platform.ConfigureProcess(cmd)
 	// 用手动管道读 stderr：exec.StderrPipe 会在 Wait 时关闭读端，

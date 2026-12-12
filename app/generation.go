@@ -3,6 +3,7 @@ package app
 import (
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
+	"DubMan/internal/jobs"
 	"DubMan/internal/media"
 	"context"
 	"crypto/sha256"
@@ -198,13 +199,18 @@ func (a *app) runGeneration(projectID string, onlyLine int, onlySpeaker string, 
 			// 一次只有当前这句处于生成中：时间线上是一遍扫过的进度，
 			// 而不是所有块同时标成生成中。
 			c.Post(func() { a.markLineWorking(projectID, ln.ID) })
-			data, err := a.engine.Synthesize(ctx, engine.Synthesis{
+			data, err := a.synthesizeTask(ctx, engine.Synthesis{
 				Text: ln.Text, ReferencePath: v.SamplePath, ReferenceText: v.SampleText,
 				Language: languageCode(v.Lang), ModelFamily: modelFamily, ModelID: "DubMan",
-			})
+			}, taskKey(projectID, "line", ln.ID), jobs.PriorityBatch)
 			if ctx.Err() != nil {
 				c.Post(func() { a.resetRunning(projectID, onlyLine, onlySpeaker) })
 				return
+			}
+			if errors.Is(err, jobs.ErrCoalesced) {
+				// 同句的更新请求已接管：本任务不写入结果，也不把句子留在"生成中"。
+				c.Post(func() { a.resetRunning(projectID, ln.ID, "") })
+				continue
 			}
 			if err == nil {
 				err = media.ValidateWAV(data)
@@ -391,8 +397,8 @@ func (a *app) postTakeResult(c *ui.Context, projectID string, lineID int, voiceI
 				} else {
 					ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takeReady, voiceID, path, duration, sig, ""
 					// 生成结果同时成为时间轴素材：创建/更新 Asset 与 Clip，
-					// 记录真实时长，不静默截断到台词结束位置。
-					syncTakesToTimeline(&list[i])
+					// 记录真实时长与对齐结果，不静默截断到台词结束位置。
+					a.syncTakesToTimeline(&list[i])
 				}
 				a.projects.Set(list)
 				a.persist()

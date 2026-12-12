@@ -222,17 +222,20 @@ func (a *app) dubResultCard() {
 				}
 				primaryWithIcon("", icoSpark, a.startDub).
 					Disabled(func() bool {
-						if a.dubWorking.Get() {
-							return true
-						}
-						v, ok := findVoiceIn(a.voices.Get(), a.dubVoiceID.Get())
-						return !ok || v.SamplePath == "" || a.dubModelID.Get() == "" || !a.dubModelAvailable()
+						return a.dubWorking.Get() || a.dubBlockReason() != ""
 					}).
 					Children(func() {
 						ui.Icon(icoSpark).Style(s.Width(16), s.Height(16))
 						ui.Text(label).Style(s.NoWrap(true))
 					})
 			})
+		})
+		// 引擎未接入源分离时，必须先显式知悉"会替换整条音轨含 BGM"。
+		ui.Show(func() bool {
+			return !a.stemSeparationAvailable() && a.dub.Get() != nil
+		}, func() {
+			ui.Checkbox(a.dubStemAck, "我已知悉：未接入人声分离，换声会替换整条音轨（含背景音乐）").
+				Style(s.FontSize(fsMicro), s.TextColor(ink3))
 		})
 		ui.Show(func() bool {
 			return !a.dubWorking.Get() && a.dubBlockReason() != ""

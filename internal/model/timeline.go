@@ -44,20 +44,26 @@ type Clip struct {
 	// LineID 关联台词业务对象；非台词素材（BGM、音效等）留空。
 	LineID string
 
-	StartNS    int64
-	SourceInNS int64
+	StartNS     int64
+	SourceInNS  int64
 	SourceOutNS int64
 
 	// PlaybackRate 是素材播放速度；0 表示旧项目默认的 1.0 倍。
 	// 允许范围由 Timeline Compiler 校验，默认使用保音高的 atempo。
 	PlaybackRate float64
 
-	Volume   float64
-	Muted    bool
+	Volume    float64
+	Muted     bool
 	FadeInNS  int64
 	FadeOutNS int64
 
 	Enabled bool
+
+	// AlignLevel 记录该片段生成时命中的对齐级别（L0–L3，方案 §7.4）；
+	// 空 表示旧数据或未经对齐。
+	AlignLevel string
+	// OverflowNS 是对齐后超出台词原始区间的部分；>0 即 L3，UI 需要明显标识。
+	OverflowNS int64
 }
 
 // EffectivePlaybackRate 返回有效播放速度；0 是旧项目序列化字段的默认值，按 1 倍处理。

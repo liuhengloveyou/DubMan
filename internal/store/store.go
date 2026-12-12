@@ -55,6 +55,7 @@ func Open(userData string) (*Store, error) {
 		{"projects", "audio_tracks", `TEXT NOT NULL DEFAULT '[]'`},
 		{"projects", "timeline", `TEXT NOT NULL DEFAULT '{}'`},
 		{"projects", "assets", `TEXT NOT NULL DEFAULT '[]'`},
+		{"projects", "alignments", `TEXT NOT NULL DEFAULT '[]'`},
 		{"voices", "peaks", `TEXT NOT NULL DEFAULT '[]'`},
 	} {
 		if err := ensureColumn(db, column.table, column.name, column.ddl); err != nil {
@@ -149,7 +150,7 @@ func (s *Store) loadVoices(ctx context.Context) ([]model.Voice, error) {
 }
 
 func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,video,video_path,duration,updated,exported,export_path,audio_tracks,timeline,assets FROM projects ORDER BY position`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,video,video_path,duration,updated,exported,export_path,audio_tracks,timeline,assets,alignments FROM projects ORDER BY position`)
 	if err != nil {
 		return nil, err
 	}
@@ -157,8 +158,8 @@ func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
 	var out []model.Project
 	for rows.Next() {
 		var p model.Project
-		var tracks, timeline, assets string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Video, &p.VideoPath, &p.Duration, &p.Updated, &p.Exported, &p.ExportPath, &tracks, &timeline, &assets); err != nil {
+		var tracks, timeline, assets, alignments string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Video, &p.VideoPath, &p.Duration, &p.Updated, &p.Exported, &p.ExportPath, &tracks, &timeline, &assets, &alignments); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tracks), &p.AudioTracks); err != nil {
@@ -169,6 +170,9 @@ func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
 		}
 		if err := json.Unmarshal([]byte(assets), &p.Assets); err != nil {
 			return nil, fmt.Errorf("decode assets for project %s: %w", p.ID, err)
+		}
+		if err := json.Unmarshal([]byte(alignments), &p.Alignments); err != nil {
+			return nil, fmt.Errorf("decode alignments for project %s: %w", p.ID, err)
 		}
 		out = append(out, p)
 	}
@@ -257,8 +261,12 @@ func (s *Store) Save(projects []model.Project, voices []model.Voice) error {
 		if err != nil {
 			return fmt.Errorf("save assets for %s: %w", p.ID, err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name,video,video_path,duration,updated,exported,export_path,position,audio_tracks,timeline,assets) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-			p.ID, p.Name, p.Video, p.VideoPath, p.Duration, p.Updated, p.Exported, p.ExportPath, i, string(tracks), string(timeline), string(assets)); err != nil {
+		alignments, err := json.Marshal(p.Alignments)
+		if err != nil {
+			return fmt.Errorf("save alignments for %s: %w", p.ID, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name,video,video_path,duration,updated,exported,export_path,position,audio_tracks,timeline,assets,alignments) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			p.ID, p.Name, p.Video, p.VideoPath, p.Duration, p.Updated, p.Exported, p.ExportPath, i, string(tracks), string(timeline), string(assets), string(alignments)); err != nil {
 			return fmt.Errorf("save project %s: %w", p.ID, err)
 		}
 		for _, sp := range p.Speakers {

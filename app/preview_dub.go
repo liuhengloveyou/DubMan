@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,7 +42,47 @@ func (a *app) audioTrackPillsGet() []audioTrack {
 // audioVersionTrackID 将新式逐句版本轨道和旧项目迁移的整轨映射回 AudioTrack.ID。
 func audioVersionTrackID(p *project, trackID string) string {
 	for _, at := range p.AudioTracks {
-		if trackID == "track_version_"+at.ID || trackID == "track_"+at.ID { return at.ID }
+		if trackID == "track_version_"+at.ID || trackID == "track_"+at.ID {
+			return at.ID
+		}
+	}
+	return ""
+}
+
+// selectionTrackID 把播放音轨选择键解析成 Timeline 轨道 ID。
+// 已保存版本用 AudioTrack.ID（对应 track_version_<id> / track_<id>），
+// 其余音频轨直接以轨道 ID 作为选择键；原声返回空。
+func selectionTrackID(p *project, key string) string {
+	if key == audioTrackOriginal {
+		return ""
+	}
+	for i := range p.Timeline.Tracks {
+		tr := &p.Timeline.Tracks[i]
+		if tr.Type == model.TrackVideo || tr.ID == "track_video" {
+			continue
+		}
+		if tr.ID == key || tr.ID == "track_version_"+key || tr.ID == "track_"+key {
+			return tr.ID
+		}
+	}
+	return ""
+}
+
+// playbackTrackKey 返回一条轨道的选择键：版本轨返回 AudioTrack.ID，
+// 普通音频轨返回轨道 ID，视频轨返回空（没有声音可选）。
+func playbackTrackKey(p *project, trackID string) string {
+	for i := range p.Timeline.Tracks {
+		tr := &p.Timeline.Tracks[i]
+		if tr.ID != trackID {
+			continue
+		}
+		if tr.Type == model.TrackVideo || tr.ID == "track_video" {
+			return ""
+		}
+		if id := audioVersionTrackID(p, trackID); id != "" {
+			return id
+		}
+		return trackID
 	}
 	return ""
 }
@@ -51,31 +90,49 @@ func audioVersionTrackID(p *project, trackID string) string {
 // normalizeAudioVersionTracks 修复旧版本已迁移项目中「逐句工作轨 + 旧整轨」同时启用的问题。
 // 保留当前第一个启用的版本；若有整轨版本，则逐句工作轨不再参与最终混音。
 func normalizeAudioVersionTracks(p *project) bool {
-	if len(p.AudioTracks) == 0 { return false }
+	if len(p.AudioTracks) == 0 {
+		return false
+	}
 	selected := audioTrackOriginal
 	for _, tr := range p.Timeline.Tracks {
-		if !tr.Enabled { continue }
-		if id := audioVersionTrackID(p, tr.ID); id != "" { selected = id; break }
+		if !tr.Enabled {
+			continue
+		}
+		if id := audioVersionTrackID(p, tr.ID); id != "" {
+			selected = id
+			break
+		}
 	}
 	changed := false
 	for i := range p.Timeline.Tracks {
 		tr := &p.Timeline.Tracks[i]
-		if strings.HasPrefix(tr.ID, "track_dub_") && (tr.Enabled || !tr.Muted) { tr.Enabled, tr.Muted = false, true; changed = true }
+		if strings.HasPrefix(tr.ID, "track_dub_") && (tr.Enabled || !tr.Muted) {
+			tr.Enabled, tr.Muted = false, true
+			changed = true
+		}
 	}
 	before := append([]model.Track(nil), p.Timeline.Tracks...)
 	setSelectedAudioVersion(p, selected)
 	for i := range p.Timeline.Tracks {
-		if p.Timeline.Tracks[i].Enabled != before[i].Enabled || p.Timeline.Tracks[i].Muted != before[i].Muted { changed = true }
+		if p.Timeline.Tracks[i].Enabled != before[i].Enabled || p.Timeline.Tracks[i].Muted != before[i].Muted {
+			changed = true
+		}
 	}
 	return changed
 }
 
+// setSelectedAudioVersion 把选择唯一地写到 Timeline Track 的 Enabled/Muted 上。
+// 除视频轨与伴奏/人声分离层轨外，所有音频轨都是互斥的播放选项：
+// 只有选中轨启用，其余音频轨禁用并静音；「原声」则全部禁用。
+// 层轨（track_stem_*）是混音层，不参与单选，保留自身状态与配音一起混音。
 func setSelectedAudioVersion(p *project, selected string) {
+	target := selectionTrackID(p, selected)
 	for i := range p.Timeline.Tracks {
 		tr := &p.Timeline.Tracks[i]
-		versionID := audioVersionTrackID(p, tr.ID)
-		if versionID == "" { continue }
-		active := selected != audioTrackOriginal && versionID == selected
+		if tr.Type == model.TrackVideo || tr.ID == "track_video" || strings.HasPrefix(tr.ID, "track_stem_") {
+			continue
+		}
+		active := target != "" && tr.ID == target
 		tr.Enabled = active
 		tr.Muted = !active
 	}
@@ -84,12 +141,9 @@ func setSelectedAudioVersion(p *project, selected string) {
 // selectAudioTrack 明确选择一条播放版本。原声也是一个真实可选项。
 // 选择状态同时写入 Timeline，保证后续预览和导出使用同一份项目状态。
 func (a *app) selectAudioTrack(id string) {
-	if id != audioTrackOriginal {
-		found := false
-		for _, track := range a.currentPeek().AudioTracks {
-			if track.ID == id { found = true; break }
-		}
-		if !found { return }
+	cur := a.currentPeek()
+	if id != audioTrackOriginal && selectionTrackID(&cur, id) == "" {
+		return
 	}
 	a.update(func(p *project) {
 		setSelectedAudioVersion(p, id)
@@ -136,7 +190,10 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 	}
 	voices := a.voices.Peek()
 	mix := a.timelineMixer
-	if mix == nil { ui.Current().Toast("时间轴混音器未初始化"); return }
+	if mix == nil {
+		ui.Current().Toast("时间轴混音器未初始化")
+		return
+	}
 	build := func(sp speaker) {
 		voiceName := "未命名声音"
 		if v, ok := findVoiceIn(voices, sp.VoiceID); ok {
@@ -157,15 +214,22 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 		// 每个配音版本保存一份逐句素材快照，后续重新生成不会改变旧版本。
 		versionLines := make([]line, 0, len(cur.Lines))
 		for _, ln := range cur.Lines {
-			if ln.Status == takeReady && ln.TakePath != "" && ln.SpeakerID == sp.ID { versionLines = append(versionLines, ln) }
+			if ln.Status == takeReady && ln.TakePath != "" && ln.SpeakerID == sp.ID {
+				versionLines = append(versionLines, ln)
+			}
 		}
-		if len(versionLines) == 0 { ui.Current().Toast("没有可保存到该版本的逐句配音"); return }
+		if len(versionLines) == 0 {
+			ui.Current().Toast("没有可保存到该版本的逐句配音")
+			return
+		}
 		c := ui.Current()
 		go func() {
 			versionDir := filepath.Join(a.userData, "takes", cur.ID, "versions", id)
 			versionAssets := make([]model.Asset, 0, len(versionLines))
 			versionClips := make([]model.Clip, 0, len(versionLines))
 			versionFiles := make([]string, 0, len(versionLines))
+			// 对齐记录可能在此协程内新算（take 未同步过时）；落库到真实项目。
+			alignBase := len(cur.Alignments)
 			if err := os.MkdirAll(versionDir, 0o700); err != nil {
 				c.Post(func() { ui.Current().Toast("创建版本素材目录失败：" + err.Error()) })
 				return
@@ -173,13 +237,17 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 			for _, ln := range versionLines {
 				data, readErr := os.ReadFile(ln.TakePath)
 				if readErr != nil {
-					for _, path := range versionFiles { _ = os.Remove(path) }
+					for _, path := range versionFiles {
+						_ = os.Remove(path)
+					}
 					c.Post(func() { ui.Current().Toast("读取配音素材失败：" + readErr.Error()) })
 					return
 				}
 				dst := filepath.Join(versionDir, fmt.Sprintf("%d.wav", ln.ID))
 				if writeErr := os.WriteFile(dst, data, 0o600); writeErr != nil {
-					for _, path := range versionFiles { _ = os.Remove(path) }
+					for _, path := range versionFiles {
+						_ = os.Remove(path)
+					}
 					c.Post(func() { ui.Current().Toast("保存版本素材失败：" + writeErr.Error()) })
 					return
 				}
@@ -189,33 +257,66 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 				// 否则 SourceOutNS 偏短会在混音时静默截掉句尾。
 				durNS, durationErr := probeAudioDuration(dst)
 				if durationErr != nil || durNS <= 0 {
-					for _, path := range versionFiles { _ = os.Remove(path) }
-					if durationErr == nil { durationErr = fmt.Errorf("音频时长为 0") }
-					c.Post(func() { ui.Current().Toast(fmt.Sprintf("无法读取台词 %d 的真实音频时长：%v", ln.ID, durationErr)) })
+					for _, path := range versionFiles {
+						_ = os.Remove(path)
+					}
+					if durationErr == nil {
+						durationErr = fmt.Errorf("音频时长为 0")
+					}
+					c.Post(func() {
+						ui.Current().Toast(fmt.Sprintf("无法读取台词 %d 的真实音频时长：%v", ln.ID, durationErr))
+					})
 					return
 				}
 				assetID := fmt.Sprintf("asset_%s_%d", id, ln.ID)
-				versionAssets = append(versionAssets, model.Asset{ID: assetID, Type: model.AssetAudio, Name: fmt.Sprintf("%s·台词%d", name, ln.ID), Path: dst, DurationNS: durNS, Audio: audioFormatOf(dst)})
-				versionClips = append(versionClips, model.Clip{ID: fmt.Sprintf("clip_%s_%d", id, ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID), StartNS: model.SecondsToNS(ln.Start), SourceOutNS: durNS, Volume: 1, Enabled: true})
+				versionAssets = append(versionAssets, model.Asset{
+					ID: assetID, Type: model.AssetAudio, Name: fmt.Sprintf("%s·台词%d", name, ln.ID),
+					Path: dst, DurationNS: durNS, Audio: audioFormatOf(dst),
+					// 派生链（方案 §4.1）：版本素材由对应台词的 take 派生。
+					DerivedFrom: &model.Derivation{
+						SourceAssetID: takeAssetID(ln.ID),
+						Model:         a.aligner.model(),
+						Params:        ln.TakeSig,
+					},
+				})
+				// 版本快照复用工作轨的对齐结果（方案 §7.4）：
+				// 同一素材、同一目标区间不应得到不同摆放。
+				placement := a.aligner.applyTake(&cur, &ln, durNS, true, a.media)
+				versionClips = append(versionClips, model.Clip{
+					ID: fmt.Sprintf("clip_%s_%d", id, ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID),
+					StartNS:    placement.StartNS,
+					SourceInNS: placement.SourceInNS, SourceOutNS: placement.SourceOutNS,
+					PlaybackRate: placement.Rate,
+					Volume:       1, Enabled: true,
+					AlignLevel: placement.Level, OverflowNS: placement.OverflowNS,
+				})
 			}
 			versionTrack := model.Track{ID: "track_version_" + id, Name: name, Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: versionClips}
 			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-				for _, path := range versionFiles { _ = os.Remove(path) }
+				for _, path := range versionFiles {
+					_ = os.Remove(path)
+				}
 				c.Post(func() { ui.Current().Toast("创建配音版本目录失败：" + err.Error()) })
 				return
 			}
-			if err := mixTimelineTrackSnapshot(mix, cur.ID, cur.Duration, versionAssets, versionTrack, file); err != nil {
-				for _, path := range versionFiles { _ = os.Remove(path) }
+			if err := mixTimelineTrackSnapshot(mix, cur.ID, cur.Duration, versionAssets, cur.Assets, versionTrack, file); err != nil {
+				for _, path := range versionFiles {
+					_ = os.Remove(path)
+				}
 				c.Post(func() { ui.Current().Toast("配音音轨合成失败：" + err.Error()) })
 				return
 			}
 			c.Post(func() {
+				newAligns := append([]model.AlignmentRecord(nil), cur.Alignments[alignBase:]...)
 				a.update(func(p *project) {
 					p.AudioTracks = append(p.AudioTracks, model.AudioTrack{ID: id, Name: name, File: file, Created: time.Now().Format("15:04"), SpeakerID: sp.ID})
-				p.Assets = append(p.Assets, versionAssets...)
-				p.Timeline.Tracks = append(p.Timeline.Tracks, versionTrack)
-				setSelectedAudioVersion(p, id)
-				p.Timeline.Version++
+					p.Assets = append(p.Assets, versionAssets...)
+					p.Timeline.Tracks = append(p.Timeline.Tracks, versionTrack)
+					for _, r := range newAligns {
+						p.SetAlignment(r)
+					}
+					setSelectedAudioVersion(p, id)
+					p.Timeline.Version++
 				})
 			})
 			c.Post(func() { a.audioTrackSel.Set(id); a.syncDubPlayback(a.positionPeek()) })
@@ -229,14 +330,17 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 	}
 }
 
-// deleteAudioTrack 删除一条配音音轨：从项目移除并删掉混音文件；
-// 如果删的是正在播放的那条，切回原声。
+// deleteAudioTrack 删除一条配音音轨（方案 §9.5：墓碑式删除）。
+// 先解除引用并写墓碑，物理清理延迟到命令被历史栈淘汰或应用关闭时，
+// 且清理前复核引用关系——这样撤销删除能完整恢复引用与文件。
 func (a *app) deleteAudioTrack(id string) {
-	var removed model.AudioTrack
-	var removedAssets []model.Asset
-	fileReferenced := false
-	found := false
-	a.update(func(p *project) {
+	var removedName string
+	var tombstones []string
+	ok := a.updateTracked("删除配音版本", func(p *project) []string {
+		removed := model.AudioTrack{}
+		removedAssets := []model.Asset{}
+		fileReferenced := false
+		found := false
 		for i, t := range p.AudioTracks {
 			if t.ID == id {
 				removed = t
@@ -245,7 +349,9 @@ func (a *app) deleteAudioTrack(id string) {
 				break
 			}
 		}
-		if !found { return }
+		if !found {
+			return nil
+		}
 		legacyTrackID, versionTrackID := "track_"+id, "track_version_"+id
 		for i := 0; i < len(p.Timeline.Tracks); {
 			tr := p.Timeline.Tracks[i]
@@ -257,98 +363,132 @@ func (a *app) deleteAudioTrack(id string) {
 			i++
 		}
 		referenced := make(map[string]bool)
-		for _, tr := range p.Timeline.Tracks { for _, cl := range tr.Clips { referenced[cl.AssetID] = true } }
+		for _, tr := range p.Timeline.Tracks {
+			for _, cl := range tr.Clips {
+				referenced[cl.AssetID] = true
+			}
+		}
 		kept := p.Assets[:0]
 		for _, asset := range p.Assets {
 			owned := strings.HasPrefix(asset.ID, "asset_"+id+"_") || asset.ID == "track_asset_"+id
-			if owned && !referenced[asset.ID] { removedAssets = append(removedAssets, asset); continue }
-			if asset.Path == removed.File { fileReferenced = true }
+			if owned && !referenced[asset.ID] {
+				removedAssets = append(removedAssets, asset)
+				continue
+			}
+			if asset.Path == removed.File {
+				fileReferenced = true
+			}
 			kept = append(kept, asset)
 		}
 		p.Assets = kept
-	})
-	if !found { return }
-	paths := make(map[string]bool)
-	if removed.File != "" && !fileReferenced { paths[removed.File] = true }
-	for _, asset := range removedAssets { if asset.Path != "" { paths[asset.Path] = true } }
-	for path := range paths { _ = os.Remove(path) }
-	if a.audioTrackSel.Peek() == id {
-		a.audioTrackSel.Set(audioTrackOriginal)
-		a.syncDubPlayback(a.positionPeek())
-	}
-	ui.Current().Toast("已删除 " + removed.Name)
-}
-
-// dubDriftNS 是配音与视频允许的最大偏差（80ms）。超过它才校正，
-// 避免每帧 Seek 造成卡顿；0.3 秒的偏差人耳已能明显听出叠句。
-const dubDriftNS = int64(80 * time.Millisecond)
-
-// syncDubPlayback 让选中的配音轨与视频保持同步，所有音频输出都由统一
-// 的 PlaybackController 承载。视频是主时钟，pos 来自视频当前位置。
-//   - 选中配音轨时静音视频原声（暂停时也保持静音，避免恢复瞬间原声冒出）；
-//   - 播放中只在偏差超过 dubDriftNS 时校正 Seek，不每帧重建播放器；
-//   - 暂停时暂停会话，恢复时先对齐到视频位置再 Resume；
-//   - 换轨（key 变化）由 Controller 重建会话，切回原声则停止会话。
-func (a *app) syncDubPlayback(pos float64) {
-	if a.playback == nil {
-		return
-	}
-	p := a.player.Peek()
-	playing := p != nil && p.Playing()
-	sel := a.audioTrackSel.Peek()
-	file := a.selectedTrackFile()
-
-	// 选中配音轨就静音原声；暂停时也保持，避免恢复播放的瞬间原声冒出来。
-	if p != nil {
-		p.SetMuted(file != "")
-	}
-
-	// 原声或音轨文件缺失：停止跟随会话。
-	if file == "" {
-		// 切回原声或选中版本文件缺失时，必须恢复视频原速。
-		if p != nil { p.SetRate(1) }
-		a.stopDubPlayer()
-		return
-	}
-
-	snap := a.playback.Snapshot()
-	inSession := a.playback.InSession(sel)
-	posNS := int64(pos * float64(time.Second))
-
-	if !playing {
-		// 视频暂停：暂停音频时钟，避免后台音频继续跑；视频恢复原速。
-		if p != nil { p.SetRate(1) }
-		if inSession && snap.State == playback.StatePlaying { _ = a.playback.Pause() }
-		return
-	}
-
-	// 从暂停恢复：先对齐到视频位置，再恢复播放。
-	if inSession && snap.State == playback.StatePaused {
-		_ = a.playback.SeekNS(posNS)
-		_ = a.playback.Resume()
-		if p != nil { p.SetRate(1) }
-		return
-	}
-
-	if inSession && snap.State == playback.StatePlaying {
-		// 音频设备时钟推进更稳定；视频按它的时间轻微变速跟随，
-		// 只有超出容差才 Seek，避免反复跳画面。
-		correction := playback.FollowClock(snap.PositionNS, posNS, dubDriftNS)
-		if p != nil {
-			if correction.Seek {
-				p.SetRate(1)
-				p.Seek(time.Duration(correction.SeekNS))
-			} else {
-				p.SetRate(correction.Rate)
+		// 仍被其他素材共享的整轨文件不算墓碑；无引用的才记录。
+		paths := make(map[string]bool)
+		if removed.File != "" && !fileReferenced {
+			paths[removed.File] = true
+		}
+		for _, asset := range removedAssets {
+			if asset.Path != "" {
+				paths[asset.Path] = true
 			}
 		}
+		for path := range paths {
+			tombstones = append(tombstones, path)
+		}
+		removedName = removed.Name
+		return tombstones
+	})
+	if !ok {
 		return
 	}
+	// 选中的可能是版本 ID，也可能是版本轨的轨道 ID；两者都要回退到原声。
+	if sel := a.audioTrackSel.Peek(); sel != audioTrackOriginal {
+		cur := a.currentPeek()
+		if selectionTrackID(&cur, sel) == "" {
+			a.audioTrackSel.Set(audioTrackOriginal)
+			a.syncDubPlayback(a.positionPeek())
+		}
+	}
+	ui.Current().Toast("已删除 " + removedName + "（可撤销）")
+}
 
-	// 首次播放或换轨：先把配音音频定位到当前视频位置，再由音频时钟主导。
-	if p != nil { p.SetRate(1) }
-	src := playback.Source{AudioPath: file}
-	_ = a.playback.SyncTimeline(context.Background(), sel, src, posNS, dubDriftNS)
+// deleteTimelineTrack 删除一条没有对应已保存版本的音频轨（逐句工作轨、
+// 分离层轨、BGM 等）。与版本删除共用墓碑式可撤销流程：先解除引用、
+// 记录独占素材路径为墓碑，物理清理延迟到命令淘汰或应用关闭。
+func (a *app) deleteTimelineTrack(trackID string) {
+	cur := a.currentPeek()
+	key := playbackTrackKey(&cur, trackID)
+	if key == "" {
+		return // 视频轨不可删
+	}
+	if key != trackID {
+		a.deleteAudioTrack(key) // 已保存版本走完整版本删除流程
+		return
+	}
+	var removedName string
+	ok := a.updateTracked("删除音轨", func(p *project) []string {
+		idx := -1
+		for i := range p.Timeline.Tracks {
+			if p.Timeline.Tracks[i].ID == trackID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil
+		}
+		removed := p.Timeline.Tracks[idx]
+		removedName = removed.Name
+		p.Timeline.Tracks = append(p.Timeline.Tracks[:idx], p.Timeline.Tracks[idx+1:]...)
+		// 仅清理被删除轨独占的素材；仍被其他 Clip 引用的必须保留。
+		remainingRefs := make(map[string]bool)
+		for _, tr := range p.Timeline.Tracks {
+			for _, cl := range tr.Clips {
+				remainingRefs[cl.AssetID] = true
+			}
+		}
+		owned := make(map[string]bool)
+		for _, cl := range removed.Clips {
+			if !remainingRefs[cl.AssetID] {
+				owned[cl.AssetID] = true
+			}
+		}
+		tombstones := []string{}
+		kept := p.Assets[:0]
+		for _, as := range p.Assets {
+			if owned[as.ID] {
+				if as.Path != "" {
+					tombstones = append(tombstones, as.Path)
+				}
+				continue
+			}
+			kept = append(kept, as)
+		}
+		p.Assets = kept
+		if sel := a.audioTrackSel.Peek(); sel == trackID || selectionTrackID(p, sel) == "" {
+			setSelectedAudioVersion(p, audioTrackOriginal)
+		}
+		p.Timeline.Version++
+		return tombstones
+	})
+	if !ok {
+		return
+	}
+	if sel := a.audioTrackSel.Peek(); sel != audioTrackOriginal {
+		cur := a.currentPeek()
+		if selectionTrackID(&cur, sel) == "" {
+			a.audioTrackSel.Set(audioTrackOriginal)
+			a.syncDubPlayback(a.positionPeek())
+		}
+	}
+	ui.Current().Toast("已删除音轨 " + removedName + "（可撤销）")
+}
+
+// syncDubPlayback 保留为调用点兼容入口，但不再驱动任何音频时钟。
+// 统一播放后视频与配音处于同一个 muxed preview 媒体会话：不需要静音原声、
+// 不需要 Seek 纠偏，也不允许用 UI 位置信号改变播放速率（方案 §11/§12）。
+// 它只负责确保没有遗留的独立时间轴音频会话在后台出声。
+func (a *app) syncDubPlayback(_ float64) {
+	a.stopDubPlayer()
 }
 
 // positionPeek 读取当前播放位置，不做被追踪的信号读取（事件回调里用）。

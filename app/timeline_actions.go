@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"DubMan/internal/audioformat"
+	"DubMan/internal/media"
 	"DubMan/internal/mixer"
 	"DubMan/internal/model"
+	"DubMan/internal/timeline"
 
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
@@ -19,8 +21,8 @@ import (
 
 // 素材/片段/轨道的 ID 与迁移逻辑（store/migrate_timeline.go）保持一致，
 // 这样新生成的数据与迁移出的旧数据能共用同一套时间轴。
-func takeAssetID(lineID int) string  { return fmt.Sprintf("take_%d", lineID) }
-func takeClipID(lineID int) string   { return fmt.Sprintf("clip_take_%d", lineID) }
+func takeAssetID(lineID int) string      { return fmt.Sprintf("take_%d", lineID) }
+func takeClipID(lineID int) string       { return fmt.Sprintf("clip_take_%d", lineID) }
 func dubTrackID(speakerID string) string { return "track_dub_" + speakerID }
 
 // audioFormatOf 读取 WAV 的音频参数，用于 Asset.Audio。失败时返回 nil（未知格式），
@@ -50,7 +52,9 @@ func audioFormatOf(path string) *model.AudioFormat {
 //     路径/时长/格式，Clip 保持指向它，不会在时间轴上留下孤立片段。
 //   - 首次创建 Clip 时使用 Line.Start；之后保留用户在时间轴上调整的位置。
 //   - 配音保留完整真实时长，绝不静默截断到 Line.End。
-func syncTakesToTimeline(p *project) int {
+//   - al 非空时按方案 §7.4 做自动时长对齐并记录派生链；nil 时保持旧行为
+//     （原样放置），测试与迁移路径使用。
+func syncTakesToTimeline(p *project, al *takeAligner, svc *media.Service) int {
 	if len(p.Timeline.Tracks) == 0 {
 		p.Timeline = model.Timeline{Version: 1}
 		if p.Duration > 0 {
@@ -95,11 +99,26 @@ func syncTakesToTimeline(p *project) int {
 			Name: fmt.Sprintf("台词%d", ln.ID), Path: ln.TakePath,
 			DurationNS: durNS, Audio: audioFormatOf(ln.TakePath),
 		}
+		// 派生链（方案 §4.1）：TTS take 由模型按输入签名生成；
+		// 它没有源素材（文本合成），只记录模型与参数。
+		if al != nil {
+			asset.DerivedFrom = &model.Derivation{Model: al.model(), Params: ln.TakeSig}
+		}
 		if idx, ok := assetIndex[assetID]; ok {
 			p.Assets[idx] = asset
 		} else {
 			assetIndex[assetID] = len(p.Assets)
 			p.Assets = append(p.Assets, asset)
+		}
+
+		// 自动时长对齐（方案 §7.4）：重新生成时总是重新计算，
+		// 首次创建与更新共用同一摆放结果。
+		placement := alignedPlacement{
+			StartNS: model.SecondsToNS(ln.Start), SourceInNS: 0,
+			SourceOutNS: durNS, Rate: 1, SourceDurationNS: durNS,
+		}
+		if al != nil {
+			placement = al.applyTake(p, &ln, durNS, false, svc)
 		}
 
 		trackID := dubTrackID(ln.SpeakerID)
@@ -122,16 +141,18 @@ func syncTakesToTimeline(p *project) int {
 		tr.Enabled = false
 		clip := model.Clip{
 			ID: takeClipID(ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID),
-			StartNS: model.SecondsToNS(ln.Start),
-			SourceInNS: 0, SourceOutNS: durNS,
-			Volume: 1, Enabled: true,
+			StartNS:    placement.StartNS,
+			SourceInNS: placement.SourceInNS, SourceOutNS: placement.SourceOutNS,
+			PlaybackRate: placement.Rate,
+			Volume:       1, Enabled: true,
+			AlignLevel: placement.Level, OverflowNS: placement.OverflowNS,
 		}
 		if ci := clipIndex(tr, clip.ID); ci >= 0 {
-			// 同步生成结果时只更新素材范围，不覆盖用户在时间轴上
-			// 手动移动过的 StartNS，也不重置片段的音量/淡入淡出。
+			// 同步生成结果时：素材范围与对齐参数来自新生成的音频，
+			// 但不覆盖用户在时间轴上手动移动过的 StartNS，
+			// 也不重置片段的音量/淡入淡出。
 			existing := tr.Clips[ci]
 			clip.StartNS = existing.StartNS
-			clip.SourceInNS = existing.SourceInNS
 			clip.Volume = existing.Volume
 			clip.FadeInNS = existing.FadeInNS
 			clip.FadeOutNS = existing.FadeOutNS
@@ -166,17 +187,27 @@ func probeAudioDuration(path string) (int64, error) {
 
 // moveTimelineClip 移动配音片段，不修改关联台词的原始识别时间。
 func moveTimelineClip(p *project, trackID, clipID string, startNS int64) bool {
-	if startNS < 0 { startNS = 0 }
+	if startNS < 0 {
+		startNS = 0
+	}
 	for ti := range p.Timeline.Tracks {
 		tr := &p.Timeline.Tracks[ti]
-		if tr.ID != trackID { continue }
+		if tr.ID != trackID {
+			continue
+		}
 		for ci := range tr.Clips {
-			if tr.Clips[ci].ID != clipID { continue }
+			if tr.Clips[ci].ID != clipID {
+				continue
+			}
 			cl := &tr.Clips[ci]
 			if p.Timeline.DurationNS > 0 {
 				maxStart := p.Timeline.DurationNS - cl.DurationNS()
-				if maxStart < 0 { return false }
-				if startNS > maxStart { startNS = maxStart }
+				if maxStart < 0 {
+					return false
+				}
+				if startNS > maxStart {
+					startNS = maxStart
+				}
 			}
 			cl.StartNS = startNS
 			p.Timeline.Version++
@@ -186,23 +217,36 @@ func moveTimelineClip(p *project, trackID, clipID string, startNS int64) bool {
 	return false
 }
 
-
 // setTimelineClipRange 设置时间轴片段的绝对开始/结束时间，保持素材入点不变。
 func setTimelineClipRange(p *project, trackID string, lineID int, startNS, endNS int64) bool {
-	if startNS < 0 || endNS <= startNS { return false }
+	if startNS < 0 || endNS <= startNS {
+		return false
+	}
 	lineKey := fmt.Sprint(lineID)
 	for ti := range p.Timeline.Tracks {
 		tr := &p.Timeline.Tracks[ti]
-		if trackID != "" && tr.ID != trackID { continue }
+		if trackID != "" && tr.ID != trackID {
+			continue
+		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
-			if cl.LineID != lineKey { continue }
+			if cl.LineID != lineKey {
+				continue
+			}
 			rate := cl.EffectivePlaybackRate()
-			if rate < 0.5 || rate > 2 { return false }
+			if rate < 0.5 || rate > 2 {
+				return false
+			}
 			sourceDuration := int64(math.Round(float64(endNS-startNS) * rate))
 			newOut := cl.SourceInNS + sourceDuration
-			for _, asset := range p.Assets { if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS { return false } }
-			if p.Timeline.DurationNS > 0 && endNS > p.Timeline.DurationNS { return false }
+			for _, asset := range p.Assets {
+				if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS {
+					return false
+				}
+			}
+			if p.Timeline.DurationNS > 0 && endNS > p.Timeline.DurationNS {
+				return false
+			}
 			cl.StartNS = startNS
 			cl.SourceOutNS = newOut
 			p.Timeline.Version++
@@ -212,31 +256,44 @@ func setTimelineClipRange(p *project, trackID string, lineID int, startNS, endNS
 	return false
 }
 
-
 // trimTimelineClip 裁剪素材入点/出点。左侧裁剪同时推进时间轴起点，
 // 但不改变台词的原始识别区间。
 func trimTimelineClip(p *project, trackID, clipID string, deltaNS int64, left bool) bool {
 	for ti := range p.Timeline.Tracks {
 		tr := &p.Timeline.Tracks[ti]
-		if tr.ID != trackID { continue }
+		if tr.ID != trackID {
+			continue
+		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
-			if cl.ID != clipID { continue }
+			if cl.ID != clipID {
+				continue
+			}
 			rate := cl.EffectivePlaybackRate()
-			if rate < 0.5 || rate > 2 { return false }
+			if rate < 0.5 || rate > 2 {
+				return false
+			}
 			sourceDelta := int64(math.Round(float64(deltaNS) * rate))
 			if left {
 				newIn := cl.SourceInNS + sourceDelta
 				newStart := cl.StartNS + deltaNS
-				if newIn < 0 || newIn >= cl.SourceOutNS || newStart < 0 { return false }
+				if newIn < 0 || newIn >= cl.SourceOutNS || newStart < 0 {
+					return false
+				}
 				cl.SourceInNS, cl.StartNS = newIn, newStart
 			} else {
 				newOut := cl.SourceOutNS + sourceDelta
-				if newOut <= cl.SourceInNS { return false }
+				if newOut <= cl.SourceInNS {
+					return false
+				}
 				newDuration := int64(math.Round(float64(newOut-cl.SourceInNS) / rate))
-				if p.Timeline.DurationNS > 0 && cl.StartNS+newDuration > p.Timeline.DurationNS { return false }
+				if p.Timeline.DurationNS > 0 && cl.StartNS+newDuration > p.Timeline.DurationNS {
+					return false
+				}
 				for _, asset := range p.Assets {
-					if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS { return false }
+					if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS {
+						return false
+					}
 				}
 				cl.SourceOutNS = newOut
 			}
@@ -247,27 +304,44 @@ func trimTimelineClip(p *project, trackID, clipID string, deltaNS int64, left bo
 	return false
 }
 
-
 // rebuildTimelineVersionAudio 使用与导出相同的 Timeline Compiler 重建所选版本的试听 WAV。
 // 编辑只更新临时文件；成功后原子替换，避免播放器读到半成品。
 func (a *app) rebuildTimelineVersionAudio(trackID string) {
-	if !strings.HasPrefix(trackID, "track_version_") { return }
+	if !strings.HasPrefix(trackID, "track_version_") {
+		return
+	}
 	versionID := strings.TrimPrefix(trackID, "track_version_")
 	p := a.currentPeek()
 	output := ""
-	for _, t := range p.AudioTracks { if t.ID == versionID { output = t.File; break } }
-	if output == "" { return }
+	for _, t := range p.AudioTracks {
+		if t.ID == versionID {
+			output = t.File
+			break
+		}
+	}
+	if output == "" {
+		return
+	}
 	var selected model.Track
 	found := false
-	for _, tr := range p.Timeline.Tracks { if tr.ID == trackID { selected, found = tr, true; break } }
-	if !found { return }
+	for _, tr := range p.Timeline.Tracks {
+		if tr.ID == trackID {
+			selected, found = tr, true
+			break
+		}
+	}
+	if !found {
+		return
+	}
 	// 重建目标版本时临时启用该轨；版本是否被选中只影响项目总混音，不影响其独立试听文件。
 	selected.Enabled, selected.Muted = true, false
 	projectSnapshot := p
 	projectSnapshot.Timeline.Tracks = []model.Track{selected}
 	version := p.Timeline.Version
 	selectedForPlayback := a.audioTrackSel.Peek() == versionID
-	if selectedForPlayback { a.stopDubPlayer() }
+	if selectedForPlayback {
+		a.stopDubPlayer()
+	}
 	tmp := fmt.Sprintf("%s.timeline-%d.tmp", output, time.Now().UnixNano())
 	uiContext := ui.Current()
 	go func() {
@@ -276,7 +350,9 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 			_ = os.Remove(tmp)
 			uiContext.Post(func() {
 				ui.Current().Toast("更新配音预览失败：" + err.Error())
-				if selectedForPlayback { a.syncDubPlayback(a.positionPeek()) }
+				if selectedForPlayback {
+					a.syncDubPlayback(a.positionPeek())
+				}
 			})
 			return
 		}
@@ -299,7 +375,9 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 				_ = os.Remove(tmp)
 				uiContext.Post(func() {
 					ui.Current().Toast("替换配音预览失败：" + err.Error())
-					if selectedForPlayback { a.syncDubPlayback(a.positionPeek()) }
+					if selectedForPlayback {
+						a.syncDubPlayback(a.positionPeek())
+					}
 				})
 				return
 			}
@@ -308,26 +386,42 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 			_ = os.Remove(tmp)
 			uiContext.Post(func() {
 				ui.Current().Toast("替换配音预览失败：" + err.Error())
-				if selectedForPlayback { a.syncDubPlayback(a.positionPeek()) }
+				if selectedForPlayback {
+					a.syncDubPlayback(a.positionPeek())
+				}
 			})
 			return
 		}
 		uiContext.Post(func() {
-			if selectedForPlayback && a.audioTrackSel.Peek() == versionID { a.syncDubPlayback(a.positionPeek()) }
+			// 整轨文件已被原地替换：递增素材 Revision，使缓存指纹失效
+			//（方案 §10：同大小同时间戳的替换也要能被发现）。
+			a.update(func(p *project) {
+				for i := range p.Assets {
+					if p.Assets[i].Path == output {
+						p.Assets[i].Revision++
+					}
+				}
+			})
+			if selectedForPlayback && a.audioTrackSel.Peek() == versionID {
+				a.syncDubPlayback(a.positionPeek())
+			}
 		})
 	}()
 }
 
-
 // mixTimelineTrackSnapshot 用 Timeline Compiler 生成某个配音版本的整轨试听文件。
 // 初次生成、时间轴编辑后的重建与最终导出共用同一套 Clip 编译规则。
-func mixTimelineTrackSnapshot(mix mixer.Mixer, projectID string, duration float64, assets []model.Asset, track model.Track, output string) error {
+// universe 是项目全部素材：版本素材只是子集，混音前必须补齐派生链祖先
+// （方案 §4.1）。
+func mixTimelineTrackSnapshot(mix mixer.Mixer, projectID string, duration float64, assets, universe []model.Asset, track model.Track, output string) error {
 	durationNS := model.SecondsToNS(duration)
-	if durationNS <= 0 { return fmt.Errorf("项目时长无效") }
+	if durationNS <= 0 {
+		return fmt.Errorf("项目时长无效")
+	}
 	projectSnapshot := model.Project{
-		ID: projectID,
+		ID:       projectID,
 		Duration: duration,
-		Assets: assets,
+		Assets:   timeline.ResolveDerivationClosure(assets, universe),
 		Timeline: model.Timeline{DurationNS: durationNS, Version: 1, Tracks: []model.Track{track}},
 	}
 	provider := &timelineMixProvider{mixer: mix, cache: nil}
@@ -347,10 +441,31 @@ func mixTimelineTrackSnapshot(mix mixer.Mixer, projectID string, duration float6
 	}
 	oneSampleNS := model.SamplesToNS(1, audioformat.Standard().SampleRate)
 	diff := actualNS - durationNS
-	if diff < 0 { diff = -diff }
+	if diff < 0 {
+		diff = -diff
+	}
 	if diff > oneSampleNS {
 		_ = os.Remove(output)
 		return fmt.Errorf("混音时长不完整：期望 %.6fs，实际 %.6fs", model.NStoSeconds(durationNS), model.NStoSeconds(actualNS))
 	}
 	return nil
+}
+
+// syncTakesToTimeline 是 app 级包装：注入对齐器与媒体服务（方案 §7.4）。
+func (a *app) syncTakesToTimeline(p *project) int {
+	al := a.aligner
+	if al == nil {
+		al = newTakeAligner()
+		al.bind(func() bool { return a.alignmentSetting() }, func() string { return a.modelID.Peek() })
+	}
+	return syncTakesToTimeline(p, al, a.media)
+}
+
+// alignmentSetting 读取“自动时长对齐”开关；缺省开启，"off" 关闭。
+func (a *app) alignmentSetting() bool {
+	if a.store == nil {
+		return true
+	}
+	v, err := a.store.GetSetting("auto_align")
+	return err != nil || v != "off"
 }

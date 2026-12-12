@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,6 +157,11 @@ func TestDubFlowConvertsSegmentsAndAssembles(t *testing.T) {
 	a.dubModelID.Set("seed_vc_mlx_q8_0")
 
 	a.page.Set(4)
+	tt.Frame()
+	// 引擎未接入源分离：必须先显式确认会替换整条音轨（含背景音乐）。
+	if err := tt.Click("我已知悉：未接入人声分离，换声会替换整条音轨（含背景音乐）"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if err := tt.Click("开始换声"); err != nil {
 		t.Fatal(err)
@@ -309,6 +315,36 @@ func TestDubExportFailureIsVisible(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Errorf("failed export should not leave output")
+	}
+}
+
+// 方案 §8.1：未接入源分离时，未勾选知悉确认不得开始换声。
+func TestDubRequiresStemAcknowledgement(t *testing.T) {
+	a, tt, dir, eng, _ := dubTestApp(t)
+	defer a.Close()
+	src := dubFixtureWAV(t, dir, 1.2)
+	voiceRef := filepath.Join(dir, "ref.wav")
+	if err := os.WriteFile(voiceRef, mustWAVBytes(t, 0.3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.voices.Set([]voice{{ID: "v1", Name: "克隆声音", Lang: "中文", SamplePath: voiceRef}})
+	a.dubVoiceID.Set("v1")
+	a.setupDub(src)
+	a.modelAvailableIDs.Set([]string{"seed_vc_mlx_q8_0"})
+	a.dubModelID.Set("seed_vc_mlx_q8_0")
+	a.page.Set(4)
+	tt.Frame()
+	if err := tt.Click("开始换声"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	select {
+	case <-eng.converts:
+		t.Fatal("VC started without separation acknowledgement")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if !strings.Contains(a.dubBlockReason(), "人声/伴奏分离") {
+		t.Fatalf("unexpected block reason: %q", a.dubBlockReason())
 	}
 }
 

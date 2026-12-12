@@ -86,3 +86,4 @@ go tool mygo build -platform windows/amd64
 ## 设计与实施文档
 
 - [DubMan 完整实现方案（唯一方案文档）](doc/实现方案.md)
+- [实施进度与状态快照](doc/实施进度.md)

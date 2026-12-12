@@ -45,7 +45,9 @@ func setupGenerationTest(t *testing.T) (*app, *ui.Tester, *fakeEngine) {
 	a.userData = dir
 	a.media = media.New()
 	a.timelineMixer = fakeTimelineMixer{}
-	if a.timelineMixer == nil { t.Fatal("timeline mixer fixture was not installed") }
+	if a.timelineMixer == nil {
+		t.Fatal("timeline mixer fixture was not installed")
+	}
 	fake := &fakeEngine{wav: wav.Bytes(), requests: make(chan engine.Synthesis, 1)}
 	a.engine = fake
 	a.modelPath.Set(modelPath)
@@ -109,17 +111,19 @@ func TestGenerationAppendsAndDeletesAudioTrack(t *testing.T) {
 		t.Fatalf("track name = %q", track.Name)
 	}
 
-	// 新版本生成后会自动成为当前试听版本；若未自动选中，再通过轨道标签选择。
+	// 新版本生成后会自动成为当前试听版本；若未自动选中，再通过轨道标签的勾选框选择。
 	tt.Frame()
 	if a.audioTrackSel.Peek() != track.ID {
-		if err := tt.Click("测试说话人-[本地样本]-1"); err != nil { t.Fatal(err) }
+		if err := tt.Click("选择播放音轨：" + track.Name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if got := a.audioTrackSel.Peek(); got != track.ID {
 		t.Fatalf("selected track = %q, want %q", got, track.ID)
 	}
 
-	// 悬停音轨出现删除按钮；删除后音轨消失、文件被清理、选回原声。
-	if err := tt.Hover("测试说话人-[本地样本]-1"); err != nil {
+	// 悬停音轨勾选框出现删除按钮；删除后音轨消失、选回原声。
+	if err := tt.Hover("选择播放音轨：" + track.Name); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -130,12 +134,37 @@ func TestGenerationAppendsAndDeletesAudioTrack(t *testing.T) {
 	if tracks := a.currentPeek().AudioTracks; len(tracks) != 0 {
 		t.Fatalf("tracks after delete = %#v", tracks)
 	}
-	if _, err := os.Stat(track.File); !os.IsNotExist(err) {
-		t.Fatalf("track file not removed: %v", err)
-	}
 	if got := a.audioTrackSel.Peek(); got != audioTrackOriginal {
 		t.Fatalf("selection after delete = %q, want original", got)
 	}
+	// 删除音轨：相关数据与文件立即一起删除，不留残留。
+	if _, err := os.Stat(track.File); !os.IsNotExist(err) {
+		t.Fatalf("track file should be deleted with its data: %v", err)
+	}
+	// 撤销删除：版本、素材引用、Timeline 轨道与文件内容都要恢复。
+	// 撤销是 UI 动作（带 Toast），通过界面按钮触发。
+	if err := tt.Click("撤销上一步编辑"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tracks := a.currentPeek().AudioTracks; len(tracks) != 1 || tracks[0].ID != track.ID {
+		t.Fatalf("tracks after undo = %#v, want restored", tracks)
+	}
+	if _, err := os.Stat(track.File); err != nil {
+		t.Fatalf("undo should restore the deleted file: %v", err)
+	}
+	// 重做删除：文件再次删除。
+	if err := tt.Click("重做被撤销的编辑"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tracks := a.currentPeek().AudioTracks; len(tracks) != 0 {
+		t.Fatalf("tracks after redo = %#v", tracks)
+	}
+	if _, err := os.Stat(track.File); !os.IsNotExist(err) {
+		t.Fatalf("redo should delete the file again: %v", err)
+	}
+	a.history.Close()
 }
 
 func TestTrackPersistsAcrossRestart(t *testing.T) {
@@ -165,7 +194,6 @@ func TestTrackPersistsAcrossRestart(t *testing.T) {
 		t.Fatalf("tracks after restart = %#v", got.AudioTracks)
 	}
 }
-
 
 type fakeTimelineMixer struct{}
 

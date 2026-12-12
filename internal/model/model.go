@@ -54,6 +54,36 @@ type Line struct {
 	TakeSig      string // 生成这条音频时的输入签名（文本+声音+模型）；没变的句子可以复用
 }
 
+// 对齐级别（方案 §7.4）。空字符串表示未经对齐流程的旧数据。
+const (
+	AlignL0       = "L0" // 精确命中，原速放置
+	AlignL1       = "L1" // 保音高变速适配
+	AlignL2       = "L2" // 静音谷停顿再分配
+	AlignL3       = "L3" // 越界：保留完整音频，Clip 允许越过台词区间
+	AlignDisabled = ""   // 对齐未启用，仅判定
+)
+
+// AlignmentRecord 是一次配音时长对齐的完整记录（方案 §7.4）。
+// 记录必须可复现（相同输入得到相同结果）且可撤销（回退到原始素材）。
+type AlignmentRecord struct {
+	LineID        int     `json:"lineId"`
+	AssetID       string  `json:"assetId"`
+	TargetStartNS int64   `json:"targetStartNS"`
+	TargetEndNS   int64   `json:"targetEndNS"`
+	Level         string  `json:"level"`
+	Rate          float64 `json:"rate"`
+	// PauseTrimInNS / PauseTrimOutNS 是 L2 从素材头 / 尾裁掉的静音量。
+	PauseTrimInNS  int64 `json:"pauseTrimInNS"`
+	PauseTrimOutNS int64 `json:"pauseTrimOutNS"`
+	// SourceDurationNS 是对齐前的原始音频时长；回退时以它为准。
+	SourceDurationNS int64 `json:"sourceDurationNS"`
+	// ResultStartNS / ResultDurationNS 是对齐后 Clip 的摆放。
+	ResultStartNS    int64 `json:"resultStartNS"`
+	ResultDurationNS int64 `json:"resultDurationNS"`
+	// OverflowNS 是超出台词区间的部分；>0 表示 L3。
+	OverflowNS int64 `json:"overflowNS"`
+}
+
 type Project struct {
 	ID         string
 	Name       string
@@ -75,6 +105,29 @@ type Project struct {
 	Timeline Timeline
 	// Assets 是项目引用的全部媒体素材（原视频、逐句配音、整轨、BGM 等）。
 	Assets []Asset
+	// Alignments 是逐句配音的时长对齐记录（方案 §7.4），每句保留最新一次。
+	Alignments []AlignmentRecord
+}
+
+// AlignmentFor 返回某句台词最新的对齐记录。
+func (p Project) AlignmentFor(lineID int) (AlignmentRecord, bool) {
+	for _, r := range p.Alignments {
+		if r.LineID == lineID {
+			return r, true
+		}
+	}
+	return AlignmentRecord{}, false
+}
+
+// SetAlignment 写入或覆盖某句台词的对齐记录。
+func (p *Project) SetAlignment(r AlignmentRecord) {
+	for i := range p.Alignments {
+		if p.Alignments[i].LineID == r.LineID {
+			p.Alignments[i] = r
+			return
+		}
+	}
+	p.Alignments = append(p.Alignments, r)
 }
 
 // AssetByID 按 ID 查找素材。

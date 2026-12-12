@@ -17,11 +17,13 @@ func (a *app) screen() {
 	// 只读信号值，重算时不再碰 ui.Current() —— reactive 排空时当前窗口
 	// 可能为空，直接调用会 panic。
 	size := ui.Current().Size()
-	maxH := func() float32 { return max(420, size.Get().Height-280) }
+	// 预览高度 = 窗口高度减去页面头部与底部时间线面板的占用，并设一个
+	// 较小的下限：下限太高会在小窗口里撑出滚动条，得不偿失。
+	maxH := func() float32 { return max(240, size.Get().Height-420) }
 	ui.Box().
 		Style(
 			// 盒子的宽高比跟着视频走（元数据未知时按 16:9），高度吃满舞台
-			// 剩余空间（至少 420）：竖屏视频宽度收到比例对应值并居中，
+			// 剩余空间（下限见 maxH）：竖屏视频宽度收到比例对应值并居中，
 			// 画面充满整个盒子、不留黑边；横屏照旧满宽。
 			s.Width(s.Fill),
 			s.AspectRatio(func() float32 { return a.videoAspect() }),
@@ -108,55 +110,112 @@ func (a *app) timeline() {
 		Children(func() {
 			a.timelineHeader()
 
-			// 刻度、轨道、播放头放进同一个容器：播放头从刻度一直贯穿到轨道底，
-			// 顶上有抓手，按住左右拖即可搓动播放。
-			ui.Box().
-				Style(s.Width(s.Fill), s.Position(s.Relative), s.Overflow(s.Clip)).
-				Children(func() {
-						ui.ScrollView().Style(s.Width(s.Fill), s.Height(156), s.NoShrink(true)).TrackScroll(a.timelineScroll).Children(func() {
-							ui.DynamicOn(func() string {
-								cur := a.currentGet()
-								return fmt.Sprintf("%.6f|%d|%d|%.2f", cur.Duration, cur.Timeline.Version, len(cur.Lines), a.timelineZoom.Get())
-							}, func(_ string) {
-							ui.Box().Style(s.Width(a.timelineCanvasWidth()), s.Position(s.Relative)).Children(func() {
-								ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
-									a.rulerRow()
-									a.originalLineLane()
-						a.audioTrackSelector()
-									ui.For(
-										func() []model.Track {
-										current := a.currentPeek()
-										all := current.Timeline.Tracks
-										visible := make([]model.Track, 0, len(all))
-										for _, tr := range all {
-											if tr.Enabled || audioVersionTrackID(&current, tr.ID) != "" { visible = append(visible, tr) }
-										}
-										return visible
-									},
-									func(tr model.Track) string { return tr.ID },
-									func(tr model.Track) { a.timelineTrackLane(tr) },
-								)
-								ui.Show(func() bool { return len(a.currentGet().Lines) == 0 }, func() { a.timelineEmpty() })
-								})
-								a.playheadOverlay()
-							})
-							})
+			// 刻度、轨道、播放头放进同一个可横向滚动的画布；每行最左侧的
+			// 标签（含选择框、删除按钮）用 Sticky 定位钉在视口左缘：
+			// 逐行天然对齐，横向滚动/缩放时标签固定不动。播放头从刻度
+			// 一直贯穿到轨道底，顶上有抓手，按住左右拖即可搓动播放。
+			// 刻度、轨道、播放头放进同一个可横向滚动的画布；每行最左侧的
+			// 标签用 Sticky 定位钉在视口左缘，滚动/缩放时都保持对齐。
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(156), s.NoShrink(true)).TrackScroll(a.timelineScroll).Children(func() {
+				ui.DynamicOn(func() string {
+					cur := a.currentGet()
+					return fmt.Sprintf("%.6f|%d|%d|%.2f", cur.Duration, cur.Timeline.Version, len(cur.Lines), a.timelineZoom.Get())
+				}, func(_ string) {
+					ui.Box().Style(s.Width(a.timelineCanvasWidth()), s.Position(s.Relative)).Children(func() {
+						ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
+							a.rulerRow()
+							ui.For( // 视频轨固定在第一行
+								func() []model.Track { return a.videoTimelineTracks(a.currentGet()) },
+								func(tr model.Track) string { return tr.ID },
+								func(tr model.Track) { a.videoTimelineLane(tr) },
+							)
+							a.originalLineLane()
+							ui.For(
+								func() []model.Track { return a.visibleTimelineTracks(a.currentGet()) },
+								func(tr model.Track) string { return tr.ID },
+								func(tr model.Track) { a.timelineTrackLane(tr) },
+							)
+							ui.Show(func() bool { return len(a.currentGet().Lines) == 0 }, func() { a.timelineEmpty() })
 						})
+						a.playheadOverlay()
+					})
 				})
+			})
 		})
 }
 
+// visibleTimelineTracks 返回当前需要在画布和标签列中同时显示的轨道。
+// 两列必须用同一份数据，否则横向滚动/缩放后会错位。
+func (a *app) visibleTimelineTracks(p project) []model.Track {
+	visible := make([]model.Track, 0, len(p.Timeline.Tracks))
+	for _, tr := range p.Timeline.Tracks {
+		// 视频轨固定在第一行单独渲染；其余音频轨都要能看到并选择播放。
+		if tr.Type != model.TrackVideo && tr.ID != "track_video" {
+			visible = append(visible, tr)
+		}
+	}
+	return visible
+}
+
+func (a *app) videoTimelineTracks(p project) []model.Track {
+	for i := range p.Timeline.Tracks {
+		if p.Timeline.Tracks[i].Type == model.TrackVideo || p.Timeline.Tracks[i].ID == "track_video" {
+			return []model.Track{p.Timeline.Tracks[i]}
+		}
+	}
+	return nil
+}
+
+// videoTimelineLane 是固定的第一行视频轨：只展示画面范围，不提供拖动/裁剪。
+func (a *app) videoTimelineLane(tr model.Track) {
+	ui.Row().Style(s.Height(28), s.Align(s.Center), s.Gap(8)).Children(func() {
+		stickyLabel(func() {
+			if tr.Enabled {
+				dot(okCol, 6)
+			} else {
+				dot(ink3, 6)
+			}
+			ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true), s.Grow(1))
+		})
+		ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0),
+				s.Width(s.Fill), s.Radius(6), s.Background(s.RGBA(18, 166, 111, 0.12))).
+				Children(func() {
+					ui.Text("视频画面").Style(s.FontSize(fsMicro), s.TextColor(okInk), s.NoWrap(true))
+				})
+		})
+	})
+}
+
 // timelineHeader 是传输行：左边播放键 + 时间码（当前时间醒目，总长弱化），
-// 右边是「时间线 · N 句台词」的说明。
+// 右边是「时间线 · N 句台词」的说明。撤销/重做紧挨播放键，
+// 时间轴编辑的全部入口都在底部面板内（方案 §9.5）。
 func (a *app) timelineHeader() {
 	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 		a.playButton()
+		rowActionIcon("撤销上一步编辑", icoUndo, func() { a.undoTimelineEdit() })
+		rowActionIcon("重做被撤销的编辑", icoRedo, func() { a.redoTimelineEdit() })
 		ui.Text(func() string {
-			return model.FmtClock(a.position())
+			return model.FmtClock(a.displayPosition())
 		}).Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(accentInk), s.NoWrap(true), s.NoShrink(true))
 		ui.Text(func() string {
 			return "/ " + model.FmtClock(a.currentGet().Duration)
 		}).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true), s.NoShrink(true))
+		// 重建期间明确告知用户：此时播放器仍是旧源，但不会冒充“当前选择已生效”。
+		ui.Text(func() string {
+			if a.previewError.Get() != "" {
+				return "预览失败"
+			}
+			if a.previewBuilding.Get() {
+				return "正在准备预览…"
+			}
+			return ""
+		}).Style(s.FontSize(fsMicro), s.TextColor(func() s.Color {
+			if a.previewError.Get() != "" {
+				return warnInk
+			}
+			return ink3
+		}), s.NoWrap(true))
 		ui.Box().Style(s.Grow(1))
 		ui.Text(func() string { return fmt.Sprintf("时间线 · %d 句台词", len(a.currentGet().Lines)) }).Style(s.FontSize(fsCaption), s.TextColor(ink3))
 		ui.Button("−").OnClick(func() { a.setTimelineZoom(a.timelineZoom.Peek() / 1.25) }).Style(s.Width(24), s.Height(24), s.Padding(0))
@@ -168,10 +227,10 @@ func (a *app) timelineHeader() {
 }
 
 // rulerRow 是时间刻度：点按跳到该处，按住左右拖可连续搓动播放。
-// 前面留出轨道标签的宽度，刻度和台词块对齐。
+// 左侧留一个与各轨标签等宽的固定占位，刻度和台词块对齐。
 func (a *app) rulerRow() {
-	ui.Row().Style(s.Align(s.Center)).Children(func() {
-		ui.Box().Style(s.Width(timelineLabelW), s.NoShrink(true))
+	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+		stickyLabel(func() {})
 		var ruler ui.Element
 		ruler = ui.Box().
 			Style(s.Width(s.Fill), s.Height(18), s.Position(s.Relative), s.Cursor(s.CursorPointer)).
@@ -207,7 +266,9 @@ func (a *app) rulerRow() {
 func (a *app) playheadOverlay() {
 	var overlay ui.Element
 	overlay = ui.Box().
-		Style(s.Position(s.Absolute), s.Left(timelineLabelW), s.Right(0), s.Top(0), s.Bottom(0)).
+		// 播放头只覆盖轨道区（标签右侧）：Left 跳过标签列和行间距，
+		// 百分比定位才和 Clip 的百分比对应同一时间坐标。
+		Style(s.Position(s.Absolute), s.Left(timelineLabelW+8), s.Right(0), s.Top(0), s.Bottom(0)).
 		Children(func() {
 			var fromX, fromPos, w float32
 			ui.Box().
@@ -219,7 +280,7 @@ func (a *app) playheadOverlay() {
 						if p.Duration <= 0 {
 							return s.Of(s.Background(s.Transparent))
 						}
-						left := float32(a.position()/p.Duration) * 100
+						left := float32(a.displayPosition()/p.Duration) * 100
 						if left > 100 {
 							left = 100
 						}
@@ -259,26 +320,42 @@ func (a *app) playheadOverlay() {
 		})
 }
 
-// timelineLabelW 是所有轨道行左侧标签列的宽度，刻度与块据此对齐。
-const timelineLabelW = 150
-
 // timelineClipTimeEditor 为当前选中台词对应的配音片段提供精确开始/结束时间输入。
 // 这里只修改 Timeline Clip，不会修改 Line 的原始识别时间。
 func (a *app) timelineClipTimeEditor() {
 	ui.DynamicOn(func() string { return fmt.Sprintf("%d|%s", a.selLine.Get(), a.audioTrackSel.Get()) }, func(key string) {
 		parts := strings.SplitN(key, "|", 2)
-		if len(parts) != 2 { return }
+		if len(parts) != 2 {
+			return
+		}
 		lineID, err := strconv.Atoi(parts[0])
-		if err != nil || lineID <= 0 || parts[1] == audioTrackOriginal { return }
-		trackID := "track_version_" + parts[1]
+		if err != nil || lineID <= 0 || parts[1] == audioTrackOriginal {
+			return
+		}
+		cur := a.currentPeek()
+		trackID := selectionTrackID(&cur, parts[1])
+		if trackID == "" {
+			return
+		}
 		var clip model.Clip
 		found := false
 		for _, tr := range a.currentPeek().Timeline.Tracks {
-			if tr.ID != trackID { continue }
-			for _, cl := range tr.Clips { if cl.LineID == strconv.Itoa(lineID) { clip, found = cl, true; break } }
-			if found { break }
+			if tr.ID != trackID {
+				continue
+			}
+			for _, cl := range tr.Clips {
+				if cl.LineID == strconv.Itoa(lineID) {
+					clip, found = cl, true
+					break
+				}
+			}
+			if found {
+				break
+			}
 		}
-		if !found { return }
+		if !found {
+			return
+		}
 		start := ui.NewSignal(fmt.Sprintf("%.3f", model.NStoSeconds(clip.StartNS)))
 		end := ui.NewSignal(fmt.Sprintf("%.3f", model.NStoSeconds(clip.EndNS())))
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
@@ -289,10 +366,19 @@ func (a *app) timelineClipTimeEditor() {
 			ui.Button("应用").OnClick(func() {
 				sv, es := strconv.ParseFloat(strings.TrimSpace(start.Peek()), 64)
 				ev, ee := strconv.ParseFloat(strings.TrimSpace(end.Peek()), 64)
-				if es != nil || ee != nil || sv < 0 || ev <= sv { ui.Current().Toast("请输入有效的开始和结束时间"); return }
+				if es != nil || ee != nil || sv < 0 || ev <= sv {
+					ui.Current().Toast("请输入有效的开始和结束时间")
+					return
+				}
 				updated := false
-				a.update(func(p *project) { updated = setTimelineClipRange(p, trackID, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) })
-				if !updated { ui.Current().Toast("时间范围超出素材或项目时长"); return }
+				a.updateTracked("调整片段时间", func(p *project) []string {
+					updated = setTimelineClipRange(p, trackID, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev))
+					return nil
+				})
+				if !updated {
+					ui.Current().Toast("时间范围超出素材或项目时长")
+					return
+				}
 				a.rebuildTimelineVersionAudio(trackID)
 			}).Style(s.PaddingX(6), s.Height(24), s.FontSize(fsMicro))
 		})
@@ -303,44 +389,82 @@ func (a *app) timelineClipTimeEditor() {
 func (a *app) timelineCanvasWidth() float32 {
 	current := a.currentPeek()
 	duration := current.Duration
-	if duration <= 0 { duration = model.NStoSeconds(current.Timeline.DurationNS) }
+	if duration <= 0 {
+		duration = model.NStoSeconds(current.Timeline.DurationNS)
+	}
 	width := duration * 100 * a.timelineZoom.Peek()
-	if width < 320 { width = 320 }
-	// 不对长视频画布设置固定上限：Clip 的位置按项目时长百分比计算，
-	// 画布一旦被截断，刻度、播放头和 Clip 就不再对应同一时间坐标。
+	if width < 320 {
+		width = 320
+	}
+	// 加上标签列宽度：标签占画布前 150px，刻度/Clip/播放头的百分比
+	// 都相对剩余区域计算，画布一旦被截断，三者就不再对应同一时间坐标。
 	return float32(width) + timelineLabelW
 }
 
 // setTimelineZoom 限制缩放范围，避免过小无法编辑或过大导致布局溢出。
 func (a *app) setTimelineZoom(value float64) {
-	if value < 0.25 { value = 0.25 }
-	if value > 8 { value = 8 }
+	if value < 0.25 {
+		value = 0.25
+	}
+	if value > 8 {
+		value = 8
+	}
 	old := a.timelineZoom.Peek()
-	if old <= 0 { old = 1 }
-	if value == old { return }
+	if old <= 0 {
+		old = 1
+	}
+	if value == old {
+		return
+	}
 	// 以当前可视区域中心对应的时间为锚点缩放，避免每次点击 +/-
 	// 都把用户正在编辑的片段甩出视口。ScrollTo 会在新布局完成后应用。
 	canvasWidth := a.timelineCanvasWidth()
 	viewportWidth := canvasWidth - a.timelineScroll.MaxX()
-	if viewportWidth < 1 { viewportWidth = 1 }
+	if viewportWidth < 1 {
+		viewportWidth = 1
+	}
 	anchorX := a.timelineScroll.X() + viewportWidth/2
 	newX := anchorX*float32(value/old) - viewportWidth/2
-	if newX < 0 { newX = 0 }
+	if newX < 0 {
+		newX = 0
+	}
 	a.timelineZoom.Set(value)
 	a.timelineScroll.ScrollTo(newX, a.timelineScroll.Y())
 }
 
-// originalLineLane 是原始台词参考轨。台词只在这里按 ASR 时间定位，
-// 该时间不会随配音片段的移动而变化。
+// timelineLabelW 是每行左侧 Sticky 标签宽度，刻度与台词块据此对齐。
+const timelineLabelW = 150
+
+// stickyLabel 把一段内容钉在滚动视口左缘：Position Sticky + Left 0，
+// 横向滚动/缩放时标签固定不动，各行标签天然对齐。不透明背景遮住
+// 从其下滚过的片段。
+func stickyLabel(children func()) ui.Element {
+	return ui.Row().
+		Style(s.Position(s.Sticky), s.Left(0), s.Width(timelineLabelW), s.NoShrink(true),
+			s.Align(s.Center), s.Gap(5), s.PaddingX(4), s.Background(card)).
+		Children(children)
+}
+
+// originalLineLabel 是「原始台词」一行的固定标签（含原声选择框）。
+func (a *app) originalLineLabel() ui.Element {
+	return stickyLabel(func() {
+		a.audioTrackCheckbox(audioTrackOriginal, "原声")
+		ui.Text("原始台词").Style(s.FontSize(fsMicro), s.TextColor(ink2), s.NoWrap(true))
+	})
+}
+
+// trackStickyLabel 是一条轨道的固定标签（选择框 + 名称 + 删除）。
+func (a *app) trackStickyLabel(tr model.Track) ui.Element {
+	return stickyLabel(func() { a.trackLabelContent(tr) })
+}
+
+// originalLineLane 是原始台词参考轨：左侧固定标签 + 右侧逐句台词块。
 func (a *app) originalLineLane() {
 	ui.Row().Style(s.Height(28), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Row().Style(s.Width(timelineLabelW), s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			dot(accent, 6)
-			ui.Text("原始台词").Style(s.FontSize(fsMicro), s.TextColor(ink2), s.NoWrap(true))
-		})
+		a.originalLineLabel()
 		ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
 			ui.For(
-				func() []line { return a.currentPeek().Lines },
+				func() []line { return a.currentGet().Lines },
 				func(ln line) int { return ln.ID },
 				func(ln line) { a.lineBlock(ln) },
 			)
@@ -348,52 +472,67 @@ func (a *app) originalLineLane() {
 	})
 }
 
-// audioTrackSelector 把版本选择和删除入口固定放在底部时间轴面板，
-// 不再要求用户猜测“点击轨道名称”才能切换声音。选择状态同时驱动 Timeline。
-func (a *app) audioTrackSelector() {
-	ui.Row().Style(s.Height(30), s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-		ui.Text("播放音轨").Style(s.Width(timelineLabelW), s.FontSize(fsMicro), s.TextColor(ink2), s.NoWrap(true))
-		selected := func(id string) bool { return a.audioTrackSel.Get() == id }
-		ui.Button("原声").
-			OnClick(func() { a.selectAudioTrack(audioTrackOriginal) }).
-			Style(s.Height(25), s.PaddingX(9), s.Radius(6), s.FontSize(fsMicro),
-				s.Dynamic(func() s.Attr { if selected(audioTrackOriginal) { return s.Of(s.Background(accentSoft), s.TextColor(accentInk), s.BorderWidth(1), s.BorderColor(okBorder)) }; return s.Of(s.Background(surfaceSubtle), s.TextColor(ink2), s.BorderWidth(1), s.BorderColor(rule)) }))
-		ui.For(
-			func() []model.AudioTrack { return a.currentGet().AudioTracks },
-			func(track model.AudioTrack) string { return track.ID },
-			func(track model.AudioTrack) {
-				ui.Row().Style(s.Gap(3), s.Align(s.Center), s.Radius(6), s.PaddingX(3),
-					s.Dynamic(func() s.Attr { if selected(track.ID) { return s.Of(s.Background(accentSoft), s.BorderWidth(1), s.BorderColor(okBorder)) }; return s.Of(s.Background(surfaceSubtle), s.BorderWidth(1), s.BorderColor(rule)) })).
-					Children(func() {
-						ui.Button(track.Name).OnClick(func() { a.selectAudioTrack(track.ID) }).
-							Style(s.Height(23), s.PaddingX(6), s.FontSize(fsMicro), s.Background(s.Transparent), s.BorderWidth(0),
-								s.Dynamic(func() s.Attr { if selected(track.ID) { return s.Of(s.TextColor(accentInk)) }; return s.Of(s.TextColor(ink2)) }))
-						rowActionIcon("删除配音版本", icoTrash, func() { a.deleteAudioTrack(track.ID) })
-					})
-			},
-		)
-	})
+// audioTrackCheckbox 画出勾选框样式的播放音轨选择器：
+// 样式是勾选框（✓），行为仍是单选——勾选哪条就播放哪条。
+func (a *app) audioTrackCheckbox(trackID, name string) {
+	checked := func() bool { return a.audioTrackSel.Get() == trackID }
+	ui.Box().
+		Role(ui.RoleButton).
+		Focusable().
+		Label("选择播放音轨："+name).
+		Tooltip("勾选后播放该音轨").
+		OnClick(func() { a.selectAudioTrack(trackID) }).
+		Style(s.Width(14), s.Height(14), s.Radius(4), s.NoShrink(true), s.Cursor(s.CursorPointer),
+			s.Align(s.Center), s.Justify(s.Center),
+			s.Dynamic(func() s.Attr {
+				if checked() {
+					return s.Of(s.Background(accent), s.BorderWidth(1), s.BorderColor(accent))
+				}
+				return s.Of(s.Background(card), s.BorderWidth(1), s.BorderColor(ruleStrong))
+			})).
+		Children(func() {
+			ui.Show(checked, func() {
+				ui.Icon(icoCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.RGB(255, 255, 255)))
+			})
+		})
+}
+
+// trackLabelContent 是轨道标签内容：每条音频轨前面都有播放选择框，
+// 已保存的配音版本额外提供删除入口；视频轨没有声音，只显示状态点。
+func (a *app) trackLabelContent(tr model.Track) {
+	current := a.currentGet()
+	key := playbackTrackKey(&current, tr.ID)
+	if key == "" {
+		if tr.Enabled {
+			dot(okCol, 6)
+		} else {
+			dot(ink3, 6)
+		}
+		ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true), s.Grow(1))
+		return
+	}
+	a.audioTrackCheckbox(key, tr.Name)
+	ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true), s.Grow(1))
+	if versionID := audioVersionTrackID(&current, tr.ID); versionID != "" {
+		rowActionIcon("删除配音版本", icoTrash, func() { a.deleteAudioTrack(versionID) })
+	} else {
+		rowActionIcon("删除音轨", icoTrash, func() { a.deleteTimelineTrack(tr.ID) })
+	}
 }
 
 // timelineTrackLane 显示一条真实 Timeline 轨道及其 Clip。
+// 最左侧是 Sticky 固定标签（选择框 + 名称 + 删除），其余是可滚动的片段区。
 func (a *app) timelineTrackLane(tr model.Track) {
 	ui.Row().Style(s.Height(28), s.Align(s.Center), s.Gap(8)).Children(func() {
-		current := a.currentPeek()
-		versionID := audioVersionTrackID(&current, tr.ID)
-		isVersion := versionID != ""
-		selected := func() bool { return isVersion && a.audioTrackSel.Get() == versionID }
-		ui.Row().
-			Style(s.Width(timelineLabelW), s.Gap(5), s.Align(s.Center), s.NoShrink(true), s.PaddingX(4), s.Radius(5), s.Dynamic(func() s.Attr { if selected() { return s.Background(accentSoft) }; return s.Attr{} })).
-			Children(func() {
-				if tr.Enabled { dot(okCol, 6) } else { dot(ink3, 6) }
-				ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true), s.Grow(1))
-			})
+		a.trackStickyLabel(tr)
 		var lane ui.Element
-		lane = ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
+		lane = ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
 			ui.For(
 				func() []model.Clip { return tr.Clips },
 				func(cl model.Clip) string { return cl.ID },
-				func(cl model.Clip) { a.timelineClipBlock(tr.ID, cl, tr.Enabled, func() float32 { return lane.Bounds().W }) },
+				func(cl model.Clip) {
+					a.timelineClipBlock(tr.ID, cl, tr.Enabled, func() float32 { return lane.Bounds().W })
+				},
 			)
 		})
 	})
@@ -406,7 +545,9 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, trackEnabled bool
 	var moved bool
 	lineID, _ := strconv.Atoi(cl.LineID)
 	fillColor, borderColor, labelColor := s.RGBA(18, 166, 111, 0.18), okBorder, okInk
-	if !trackEnabled { fillColor, borderColor, labelColor = s.RGBA(120, 130, 140, 0.10), rule, ink3 }
+	if !trackEnabled {
+		fillColor, borderColor, labelColor = s.RGBA(120, 130, 140, 0.10), rule, ink3
+	}
 	ui.Box().
 		Role(ui.RoleButton).
 		Focusable().
@@ -414,29 +555,48 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, trackEnabled bool
 		Tooltip(fmt.Sprintf("开始 %.3fs · 结束 %.3fs · 时长 %.3fs", model.NStoSeconds(cl.StartNS), model.NStoSeconds(cl.EndNS()), model.NStoSeconds(cl.DurationNS()))).
 		OnClick(func() {
 			current := a.currentPeek()
-			if versionID := audioVersionTrackID(&current, trackID); versionID != "" && a.audioTrackSel.Peek() != versionID {
-				a.toggleAudioTrack(versionID)
+			if key := playbackTrackKey(&current, trackID); key != "" && a.audioTrackSel.Peek() != key {
+				a.selectAudioTrack(key)
 			}
-			if lineID > 0 { a.selectLine(lineID); a.revealLine(lineID) }
+			if lineID > 0 {
+				a.selectLine(lineID)
+				a.revealLine(lineID)
+			}
 		}).
 		OnPointer(func(ev ui.PointerEvent) {
 			switch ev.Kind {
 			case ui.PointerPress:
-				if ev.Button != 0 { return }
+				if ev.Button != 0 {
+					return
+				}
 				pressX = ev.Window.X
 				laneW = laneWidth()
-				if laneW <= 0 { laneW = 1 }
+				if laneW <= 0 {
+					laneW = 1
+				}
 				moved = false
 			case ui.PointerMove:
-				if ev.Button == 0 && ev.Window.X != pressX { moved = true }
+				if ev.Button == 0 && ev.Window.X != pressX {
+					moved = true
+				}
 			case ui.PointerRelease:
-				if !moved || laneW <= 0 { return }
+				if !moved || laneW <= 0 {
+					return
+				}
 				duration := a.currentPeek().Timeline.DurationNS
-				if duration <= 0 { duration = model.SecondsToNS(a.currentPeek().Duration) }
+				if duration <= 0 {
+					duration = model.SecondsToNS(a.currentPeek().Duration)
+				}
 				delta := int64(float64(ev.Window.X-pressX) / float64(laneW) * float64(duration))
 				newStart := cl.StartNS + delta
-				if newStart < 0 { newStart = 0 }
-				a.update(func(p *project) { moveTimelineClip(p, trackID, cl.ID, newStart) })
+				if newStart < 0 {
+					newStart = 0
+				}
+				// 拖动松开时提交一条命令（方案 §9.5：一次用户操作 = 一条命令）。
+				a.updateTracked("移动配音片段", func(p *project) []string {
+					moveTimelineClip(p, trackID, cl.ID, newStart)
+					return nil
+				})
 				a.rebuildTimelineVersionAudio(trackID)
 			}
 		}).
@@ -446,17 +606,30 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, trackEnabled bool
 			s.Dynamic(func() s.Attr {
 				p := a.currentPeek()
 				duration := p.Timeline.DurationNS
-				if duration <= 0 { duration = model.SecondsToNS(p.Duration) }
-				if duration <= 0 { return s.Of(s.Left(s.Percent(0)), s.Width(s.Percent(0.5))) }
+				if duration <= 0 {
+					duration = model.SecondsToNS(p.Duration)
+				}
+				if duration <= 0 {
+					return s.Of(s.Left(s.Percent(0)), s.Width(s.Percent(0.5)))
+				}
 				left := float32(float64(cl.StartNS) / float64(duration) * 100)
 				width := float32(float64(cl.DurationNS()) / float64(duration) * 100)
-				if width < 0.35 { width = 0.35 }
-				if left + width > 100 { width = max(0.0, 100-left) }
+				if width < 0.35 {
+					width = 0.35
+				}
+				if left+width > 100 {
+					width = max(0.0, 100-left)
+				}
 				return s.Of(s.Left(s.Percent(left)), s.Width(s.Percent(width)), s.Background(fillColor), s.BorderWidth(1), s.BorderColor(borderColor))
 			}),
 		).
 		Children(func() {
-			ui.Text(func() string { if lineID > 0 { return fmt.Sprintf("台词 %02d", lineID) }; return "音频片段" }).
+			ui.Text(func() string {
+				if lineID > 0 {
+					return fmt.Sprintf("台词 %02d", lineID)
+				}
+				return "音频片段"
+			}).
 				Style(s.FontSize(fsMicro-1), s.TextColor(labelColor), s.NoWrap(true), s.MaxLines(1))
 			trimHandle := func(left bool) ui.Element {
 				var fromX, width float32
@@ -465,18 +638,32 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, trackEnabled bool
 					OnPointer(func(ev ui.PointerEvent) {
 						switch ev.Kind {
 						case ui.PointerPress:
-							if ev.Button != 0 { return }
+							if ev.Button != 0 {
+								return
+							}
 							fromX, width = ev.Window.X, laneWidth()
 						case ui.PointerRelease:
-							if width <= 0 { return }
+							if width <= 0 {
+								return
+							}
 							duration := a.currentPeek().Timeline.DurationNS
-							if duration <= 0 { duration = model.SecondsToNS(a.currentPeek().Duration) }
+							if duration <= 0 {
+								duration = model.SecondsToNS(a.currentPeek().Duration)
+							}
 							delta := int64(float64(ev.Window.X-fromX) / float64(width) * float64(duration))
-							a.update(func(p *project) { trimTimelineClip(p, trackID, cl.ID, delta, left) })
+							a.updateTracked("裁剪配音片段", func(p *project) []string {
+								trimTimelineClip(p, trackID, cl.ID, delta, left)
+								return nil
+							})
 							a.rebuildTimelineVersionAudio(trackID)
 						}
 					}).
-					Style(s.Dynamic(func() s.Attr { if left { return s.Left(0) }; return s.Right(0) }))
+					Style(s.Dynamic(func() s.Attr {
+						if left {
+							return s.Left(0)
+						}
+						return s.Right(0)
+					}))
 			}
 			trimHandle(true)
 			trimHandle(false)

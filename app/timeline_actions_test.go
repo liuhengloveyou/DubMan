@@ -1,6 +1,7 @@
 package app
 
 import (
+	"DubMan/internal/media"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,7 +54,7 @@ func TestSyncTakesCreatesAssetsAndClips(t *testing.T) {
 			TakePath: wav, TakeDuration: 2.5, Start: 3.0, End: 6.0,
 		}},
 	}
-	overlaps := syncTakesToTimeline(&p)
+	overlaps := syncTakesToTimeline(&p, nil, nil)
 	if overlaps != 0 {
 		t.Fatalf("overlaps = %d, want 0 (audio fits in slot)", overlaps)
 	}
@@ -90,7 +91,7 @@ func TestSyncTakesDetectsOverlap(t *testing.T) {
 			TakePath: wav, TakeDuration: 3.0, Start: 2.0, End: 3.0,
 		}},
 	}
-	if overlaps := syncTakesToTimeline(&p); overlaps != 1 {
+	if overlaps := syncTakesToTimeline(&p, nil, nil); overlaps != 1 {
 		t.Fatalf("overlaps = %d, want 1", overlaps)
 	}
 	// 关键：即使重叠，时长仍是真实值，不截断。
@@ -109,9 +110,9 @@ func TestSyncTakesIsIdempotent(t *testing.T) {
 		}}}
 	}
 	p := makeProject()
-	syncTakesToTimeline(&p)
+	syncTakesToTimeline(&p, nil, nil)
 	assets1, clips1 := len(p.Assets), len(p.Timeline.Tracks[0].Clips)
-	syncTakesToTimeline(&p)
+	syncTakesToTimeline(&p, nil, nil)
 	if len(p.Assets) != assets1 || len(p.Timeline.Tracks[0].Clips) != clips1 {
 		t.Fatalf("not idempotent: assets %d->%d clips %d->%d",
 			assets1, len(p.Assets), clips1, len(p.Timeline.Tracks[0].Clips))
@@ -126,13 +127,13 @@ func TestSyncTakesUpdatesOnRegenerate(t *testing.T) {
 		ID: 1, SpeakerID: "s1", Status: takeReady,
 		TakePath: wav1, TakeDuration: 1.0, Start: 1.0, End: 2.0,
 	}}}
-	syncTakesToTimeline(&p)
+	syncTakesToTimeline(&p, nil, nil)
 	// 用户先把片段移到新位置，再重新生成。
 	moveTimelineClip(&p, dubTrackID("s1"), takeClipID(1), 4_000_000_000)
 	// 重新生成：换路径和时长，但不能覆盖用户调整的位置。
 	p.Lines[0].TakePath = wav2
 	p.Lines[0].TakeDuration = 2.0
-	syncTakesToTimeline(&p)
+	syncTakesToTimeline(&p, nil, nil)
 	if len(p.Assets) != 1 || p.Assets[0].Path != wav2 {
 		t.Fatalf("asset not updated: %+v", p.Assets)
 	}
@@ -144,33 +145,49 @@ func TestSyncTakesUpdatesOnRegenerate(t *testing.T) {
 	}
 }
 
-
 func TestMoveTimelineClipDoesNotChangeOriginalLineTime(t *testing.T) {
 	p := project{
-		Lines: []line{{ID: 7, Start: 1.25, End: 2.5}},
+		Lines:    []line{{ID: 7, Start: 1.25, End: 2.5}},
 		Timeline: model.Timeline{Tracks: []model.Track{{ID: "track", Clips: []model.Clip{{ID: "clip", LineID: "7", StartNS: 1_000_000_000, SourceInNS: 0, SourceOutNS: 3_000_000_000}}}}},
 	}
-	if !moveTimelineClip(&p, "track", "clip", 2_000_000_000) { t.Fatal("expected clip to be moved") }
-	if got := p.Timeline.Tracks[0].Clips[0].StartNS; got != 2_000_000_000 { t.Fatalf("clip start = %d", got) }
-	if p.Lines[0].Start != 1.25 || p.Lines[0].End != 2.5 { t.Fatal("moving clip changed original line timing") }
+	if !moveTimelineClip(&p, "track", "clip", 2_000_000_000) {
+		t.Fatal("expected clip to be moved")
+	}
+	if got := p.Timeline.Tracks[0].Clips[0].StartNS; got != 2_000_000_000 {
+		t.Fatalf("clip start = %d", got)
+	}
+	if p.Lines[0].Start != 1.25 || p.Lines[0].End != 2.5 {
+		t.Fatal("moving clip changed original line timing")
+	}
 }
 
 func TestSetTimelineClipRange(t *testing.T) {
 	p := project{Lines: []line{{ID: 7, Start: 1.25, End: 2.5}}, Timeline: model.Timeline{Tracks: []model.Track{{ID: "track", Clips: []model.Clip{{ID: "clip", LineID: "7", StartNS: 1_000_000_000, SourceInNS: 250_000_000, SourceOutNS: 3_250_000_000}}}}}}
-	if !setTimelineClipRange(&p, "track", 7, 2_000_000_000, 4_000_000_000) { t.Fatal("expected clip range to be updated") }
+	if !setTimelineClipRange(&p, "track", 7, 2_000_000_000, 4_000_000_000) {
+		t.Fatal("expected clip range to be updated")
+	}
 	cl := p.Timeline.Tracks[0].Clips[0]
-	if cl.StartNS != 2_000_000_000 || cl.DurationNS() != 2_000_000_000 { t.Fatalf("unexpected clip range: %+v", cl) }
-	if p.Lines[0].Start != 1.25 || p.Lines[0].End != 2.5 { t.Fatal("editing clip changed original line timing") }
+	if cl.StartNS != 2_000_000_000 || cl.DurationNS() != 2_000_000_000 {
+		t.Fatalf("unexpected clip range: %+v", cl)
+	}
+	if p.Lines[0].Start != 1.25 || p.Lines[0].End != 2.5 {
+		t.Fatal("editing clip changed original line timing")
+	}
 }
 
 func TestTrimTimelineClip(t *testing.T) {
 	p := project{Assets: []model.Asset{{ID: "asset", DurationNS: 5_000_000_000}}, Timeline: model.Timeline{Tracks: []model.Track{{ID: "track", Clips: []model.Clip{{ID: "clip", AssetID: "asset", StartNS: 1_000_000_000, SourceInNS: 0, SourceOutNS: 3_000_000_000}}}}}}
-	if !trimTimelineClip(&p, "track", "clip", 500_000_000, true) { t.Fatal("expected left trim") }
+	if !trimTimelineClip(&p, "track", "clip", 500_000_000, true) {
+		t.Fatal("expected left trim")
+	}
 	cl := p.Timeline.Tracks[0].Clips[0]
-	if cl.StartNS != 1_500_000_000 || cl.SourceInNS != 500_000_000 || cl.EndNS() != 4_000_000_000 { t.Fatalf("unexpected trim result: %+v", cl) }
-	if trimTimelineClip(&p, "track", "clip", 2_500_000_000, false) { t.Fatal("trim beyond source duration should fail") }
+	if cl.StartNS != 1_500_000_000 || cl.SourceInNS != 500_000_000 || cl.EndNS() != 4_000_000_000 {
+		t.Fatalf("unexpected trim result: %+v", cl)
+	}
+	if trimTimelineClip(&p, "track", "clip", 2_500_000_000, false) {
+		t.Fatal("trim beyond source duration should fail")
+	}
 }
-
 
 func TestSetSelectedAudioVersionEnablesOnlyOneDubTrack(t *testing.T) {
 	p := project{
@@ -186,19 +203,41 @@ func TestSetSelectedAudioVersionEnablesOnlyOneDubTrack(t *testing.T) {
 	for _, tr := range p.Timeline.Tracks {
 		switch tr.ID {
 		case "track_version_v2":
-			if !tr.Enabled || tr.Muted { t.Fatalf("selected version should be active: %+v", tr) }
+			if !tr.Enabled || tr.Muted {
+				t.Fatalf("selected version should be active: %+v", tr)
+			}
 		case "track_legacy", "track_version_v1":
-			if tr.Enabled || !tr.Muted { t.Fatalf("inactive version should be muted: %+v", tr) }
+			if tr.Enabled || !tr.Muted {
+				t.Fatalf("inactive version should be muted: %+v", tr)
+			}
 		case "track_dub_speaker":
-			if tr.Enabled || tr.Muted { t.Fatalf("non-version track should remain unchanged: %+v", tr) }
+			// 每条音频轨都是互斥的播放选项，未选中的也要禁用并静音。
+			if tr.Enabled || !tr.Muted {
+				t.Fatalf("unselected audio track should be muted: %+v", tr)
+			}
 		}
+	}
+	// 普通音频轨（逐句工作轨、BGM 等）可以直接以轨道 ID 选中播放。
+	setSelectedAudioVersion(&p, "track_dub_speaker")
+	for _, tr := range p.Timeline.Tracks {
+		active := tr.ID == "track_dub_speaker"
+		if tr.Enabled != active || tr.Muted == active {
+			t.Fatalf("selecting plain audio track %s: %+v", tr.ID, tr)
+		}
+	}
+	if got := selectionTrackID(&p, "track_dub_speaker"); got != "track_dub_speaker" {
+		t.Fatalf("selectionTrackID = %q, want track ID", got)
+	}
+	if got := playbackTrackKey(&p, "track_version_v2"); got != "v2" {
+		t.Fatalf("playbackTrackKey = %q, want version ID", got)
 	}
 	setSelectedAudioVersion(&p, audioTrackOriginal)
 	for _, tr := range p.Timeline.Tracks {
-		if audioVersionTrackID(&p, tr.ID) != "" && (tr.Enabled || !tr.Muted) { t.Fatalf("original audio selection should disable every dub version: %+v", tr) }
+		if audioVersionTrackID(&p, tr.ID) != "" && (tr.Enabled || !tr.Muted) {
+			t.Fatalf("original audio selection should disable every dub version: %+v", tr)
+		}
 	}
 }
-
 
 func TestNormalizeAudioVersionTracksRepairsExistingMigrationState(t *testing.T) {
 	p := project{
@@ -210,11 +249,21 @@ func TestNormalizeAudioVersionTracksRepairsExistingMigrationState(t *testing.T) 
 			{ID: "track_version_v2", Type: model.TrackAudio, Enabled: true},
 		}},
 	}
-	if !normalizeAudioVersionTracks(&p) { t.Fatal("expected legacy project normalization") }
-	if p.Timeline.Tracks[0].Enabled || !p.Timeline.Tracks[0].Muted { t.Fatalf("duplicate sentence work track remained active: %+v", p.Timeline.Tracks[0]) }
-	if !p.Timeline.Tracks[1].Enabled || p.Timeline.Tracks[1].Muted { t.Fatalf("legacy selected version should remain active: %+v", p.Timeline.Tracks[1]) }
-	if p.Timeline.Tracks[2].Enabled || !p.Timeline.Tracks[2].Muted || p.Timeline.Tracks[3].Enabled || !p.Timeline.Tracks[3].Muted { t.Fatalf("other versions should be disabled: %+v", p.Timeline.Tracks) }
-	if normalizeAudioVersionTracks(&p) { t.Fatal("normalization should be idempotent") }
+	if !normalizeAudioVersionTracks(&p) {
+		t.Fatal("expected legacy project normalization")
+	}
+	if p.Timeline.Tracks[0].Enabled || !p.Timeline.Tracks[0].Muted {
+		t.Fatalf("duplicate sentence work track remained active: %+v", p.Timeline.Tracks[0])
+	}
+	if !p.Timeline.Tracks[1].Enabled || p.Timeline.Tracks[1].Muted {
+		t.Fatalf("legacy selected version should remain active: %+v", p.Timeline.Tracks[1])
+	}
+	if p.Timeline.Tracks[2].Enabled || !p.Timeline.Tracks[2].Muted || p.Timeline.Tracks[3].Enabled || !p.Timeline.Tracks[3].Muted {
+		t.Fatalf("other versions should be disabled: %+v", p.Timeline.Tracks)
+	}
+	if normalizeAudioVersionTracks(&p) {
+		t.Fatal("normalization should be idempotent")
+	}
 }
 
 func TestClipRangeAndTrimRespectPlaybackRate(t *testing.T) {
@@ -252,5 +301,105 @@ func TestClipRangeAndTrimRespectPlaybackRate(t *testing.T) {
 	cl = p.Timeline.Tracks[0].Clips[0]
 	if cl.SourceOutNS != 5_000_000_000 || cl.EndNS() != 4_250_000_000 {
 		t.Fatalf("unexpected 2x right trim: %+v", cl)
+	}
+}
+
+func alignTestAligner() *takeAligner {
+	al := newTakeAligner()
+	al.bind(func() bool { return true }, func() string { return "test-model" })
+	return al
+}
+
+// 方案 §7.4：L1 命中（2.2s 音频 / 2.0s 台词槽，rate ≈ 1.1）。
+func TestSyncTakesAppliesL1Rate(t *testing.T) {
+	dir := t.TempDir()
+	wav := testWAV(t, dir, "take.wav", 2.2)
+	p := project{Duration: 10, Lines: []line{{
+		ID: 1, SpeakerID: "s1", Status: takeReady,
+		TakePath: wav, TakeDuration: 2.2, Start: 1.0, End: 3.0,
+	}}}
+	syncTakesToTimeline(&p, alignTestAligner(), media.New())
+	clip := p.Timeline.Tracks[0].Clips[0]
+	if clip.AlignLevel != "L1" {
+		t.Fatalf("level = %q, want L1", clip.AlignLevel)
+	}
+	if clip.PlaybackRate < 1.099 || clip.PlaybackRate > 1.101 {
+		t.Fatalf("rate = %v, want ≈1.1", clip.PlaybackRate)
+	}
+	if clip.OverflowNS != 0 {
+		t.Fatalf("overflow = %d, want 0", clip.OverflowNS)
+	}
+	if clip.SourceOutNS != model.SecondsToNS(2.2) {
+		t.Fatalf("source out = %d, want 完整素材", clip.SourceOutNS)
+	}
+	rec, ok := p.AlignmentFor(1)
+	if !ok || rec.Level != "L1" || rec.SourceDurationNS != model.SecondsToNS(2.2) {
+		t.Fatalf("alignment record = %+v ok=%v", rec, ok)
+	}
+}
+
+// 方案 §7.4：L2 无法救回的严重超长 → L3 保留完整音频并标记 overflow。
+func TestSyncTakesAppliesL3Overflow(t *testing.T) {
+	dir := t.TempDir()
+	wav := testWAV(t, dir, "take.wav", 2.5) // 台词槽只有 1s
+	p := project{Duration: 10, Lines: []line{{
+		ID: 1, SpeakerID: "s1", Status: takeReady,
+		TakePath: wav, TakeDuration: 2.5, Start: 1.0, End: 2.0,
+	}}}
+	syncTakesToTimeline(&p, alignTestAligner(), media.New())
+	clip := p.Timeline.Tracks[0].Clips[0]
+	if clip.AlignLevel != "L3" {
+		t.Fatalf("level = %q, want L3", clip.AlignLevel)
+	}
+	if clip.PlaybackRate != 1 {
+		t.Fatalf("L3 必须回到原速，rate = %v", clip.PlaybackRate)
+	}
+	if clip.OverflowNS != model.SecondsToNS(1.5) {
+		t.Fatalf("overflow = %d, want 1.5s", clip.OverflowNS)
+	}
+	// 不截断：素材范围仍是完整音频。
+	if clip.SourceInNS != 0 || clip.SourceOutNS != model.SecondsToNS(2.5) {
+		t.Fatalf("L3 被截断了：[%d, %d]", clip.SourceInNS, clip.SourceOutNS)
+	}
+}
+
+// 方案 §4.1：TTS take 素材必须登记派生链（模型 + 输入签名）。
+func TestSyncTakesRecordsDerivation(t *testing.T) {
+	dir := t.TempDir()
+	wav := testWAV(t, dir, "take.wav", 1.0)
+	p := project{Duration: 10, Lines: []line{{
+		ID: 1, SpeakerID: "s1", Status: takeReady, TakeSig: "sig-abc",
+		TakePath: wav, TakeDuration: 1.0, Start: 1.0, End: 2.0,
+	}}}
+	syncTakesToTimeline(&p, alignTestAligner(), media.New())
+	d := p.Assets[0].DerivedFrom
+	if d == nil {
+		t.Fatal("take asset missing derivation")
+	}
+	if d.Model != "test-model" || d.Params != "sig-abc" {
+		t.Fatalf("derivation = %+v", d)
+	}
+	if d.SourceAssetID != "" {
+		t.Fatalf("文本合成的 take 不应有源素材: %q", d.SourceAssetID)
+	}
+}
+
+// 对齐关闭（保持原始韵律）：不加速、不裁剪，但如实标记越界。
+func TestSyncTakesRespectsDisabledAlignment(t *testing.T) {
+	dir := t.TempDir()
+	wav := testWAV(t, dir, "take.wav", 2.5)
+	p := project{Duration: 10, Lines: []line{{
+		ID: 1, SpeakerID: "s1", Status: takeReady,
+		TakePath: wav, TakeDuration: 2.5, Start: 1.0, End: 2.0,
+	}}}
+	al := newTakeAligner()
+	al.bind(func() bool { return false }, func() string { return "test-model" })
+	syncTakesToTimeline(&p, al, media.New())
+	clip := p.Timeline.Tracks[0].Clips[0]
+	if clip.PlaybackRate != 1 || clip.SourceOutNS != model.SecondsToNS(2.5) {
+		t.Fatalf("关闭对齐后音频被改动：rate=%v out=%d", clip.PlaybackRate, clip.SourceOutNS)
+	}
+	if clip.AlignLevel != "L3" || clip.OverflowNS != model.SecondsToNS(1.5) {
+		t.Fatalf("关闭对齐仍应标记越界：level=%q overflow=%d", clip.AlignLevel, clip.OverflowNS)
 	}
 }

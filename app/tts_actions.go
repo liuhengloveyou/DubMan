@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"DubMan/internal/engine"
+	"DubMan/internal/jobs"
 	"DubMan/internal/media"
 
 	"github.com/egoist/mygo"
@@ -148,10 +149,10 @@ func (a *app) generateTTS() {
 	c := ui.Current()
 
 	go func() {
-		data, err := a.engine.Synthesize(ctx, engine.Synthesis{
+		data, err := a.synthesizeTask(ctx, engine.Synthesis{
 			Text: text, ReferencePath: refPath, ReferenceText: refText,
 			Language: languageCode(lang), ModelFamily: family, ModelID: "DubMan",
-		})
+		}, "", jobs.PriorityForeground)
 		var duration float64
 		var peaks []media.Peak
 		if err == nil {

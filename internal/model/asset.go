@@ -16,6 +16,21 @@ type AudioFormat struct {
 	Codec      string
 }
 
+// Derivation 记录素材的派生链：这个文件由哪个模型、基于哪个源素材生成。
+// 文本直接合成的素材（TTS take）没有 SourceAssetID，只有模型与参数信息。
+// 派生链断裂（SourceAssetID 在项目中不存在）时，该素材不得参与混音。
+type Derivation struct {
+	SourceAssetID string `json:"sourceAssetId,omitempty"`
+	// SourceInNS / SourceOutNS 是派生时使用的源素材内部区间；文本合成时为 0。
+	SourceInNS   int64  `json:"sourceInNS,omitempty"`
+	SourceOutNS  int64  `json:"sourceOutNS,omitempty"`
+	Model        string `json:"model,omitempty"`
+	ModelVersion string `json:"modelVersion,omitempty"`
+	// Params 是影响输出的全部参数的稳定序列化（如输入签名）。
+	Params string `json:"params,omitempty"`
+	TaskID string `json:"taskId,omitempty"`
+}
+
 // Asset 是一个实际存在的媒体文件。
 //
 // 设计原则：素材与时间轴片段分离。一个音频素材可以被时间轴上多个 Clip
@@ -29,6 +44,13 @@ type Asset struct {
 	DurationNS int64
 
 	Audio *AudioFormat
+
+	// Revision 在素材内容被原地替换时递增，作为缓存指纹的一部分。
+	// 只用文件大小 + 修改时间不足以防止同大小同时间戳的替换。
+	Revision int64
+
+	// DerivedFrom 记录模型派生链；原始导入/录制的素材为 nil。
+	DerivedFrom *Derivation
 
 	CreatedAt int64
 }

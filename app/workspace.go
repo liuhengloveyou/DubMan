@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"DubMan/internal/model"
 
@@ -36,7 +37,7 @@ func (a *app) workspace() {
 		// 项目切换由下面独立的 openID watcher 负责重置，避免把非播放依赖
 		// 混入逐帧 watcher。
 		cur := a.currentPeek()
-		t := a.position()
+		t := a.displayPosition()
 		for _, ln := range cur.Lines {
 			if t >= ln.Start && t <= ln.End {
 				return ln.ID
@@ -55,18 +56,45 @@ func (a *app) workspace() {
 	// 打开项目时恢复当前启用的配音版本，确保预览与导出使用同一条版本轨道。
 	ui.Watch(func() string { return a.openID.Get() }, func(projectID, _ string) {
 		p, ok := findProject(a.projects.Peek(), projectID)
-		if !ok { a.audioTrackSel.Set(audioTrackOriginal); return }
+		if !ok {
+			a.audioTrackSel.Set(audioTrackOriginal)
+			return
+		}
 		selected := audioTrackOriginal
-		for _, tr := range p.Timeline.Tracks {
-			if !tr.Enabled { continue }
-			if id := audioVersionTrackID(&p, tr.ID); id != "" { selected = id; break }
+		for i := range p.Timeline.Tracks {
+			tr := &p.Timeline.Tracks[i]
+			// 分离层轨是混音层，不代表用户选的配音音轨。
+			if !tr.Enabled || tr.Muted || strings.HasPrefix(tr.ID, "track_stem_") {
+				continue
+			}
+			if key := playbackTrackKey(&p, tr.ID); key != "" {
+				selected = key
+				break
+			}
 		}
 		a.audioTrackSel.Set(selected)
 	})
 
-	// 选中音轨与视频保持同步：位置变化时校正漂移，暂停/换轨时跟随。
-	ui.Watch(func() float64 { return a.position() }, func(pos, _ float64) {
-		a.syncDubPlayback(pos)
+	// 播放头显示：位置信号（约 250ms 一次）只作为锚点，帧循环按单调时钟外推。
+	// 该 watcher 不做任何 Seek / 同步纠偏，播放头永远不是音频时钟。
+	ui.Watch(func() time.Duration {
+		player := a.player.Get()
+		if player == nil {
+			return 0
+		}
+		return player.Position()
+	}, func(pos, _ time.Duration) {
+		a.anchorPlayhead(pos)
+	})
+	ui.OnFrame(func(f ui.Frame) bool {
+		a.framePlayhead(f.Now)
+		return true
+	})
+
+	// 统一播放：音轨选择、时间轴编辑或素材替换后重建 muxed preview。
+	// 位置信号不再参与同步，避免任何 UI 轮询驱动音频纠偏。
+	ui.Watch(func() string { return a.computePreviewIdentity() }, func(id, _ string) {
+		a.refreshPreview(id)
 	})
 
 	ui.Column().Style(fill).Children(func() {
@@ -127,7 +155,9 @@ func (a *app) workspaceTop() {
 					return fmt.Sprintf("%s|%d|%.6f", p.Video, len(p.Speakers), p.Duration)
 				}, func(key string) {
 					parts := strings.Split(key, "|")
-					if len(parts) != 3 { return }
+					if len(parts) != 3 {
+						return
+					}
 					count, _ := strconv.Atoi(parts[1])
 					duration, _ := strconv.ParseFloat(parts[2], 64)
 					ui.Text(fmt.Sprintf("%s · %d 位说话人 · %s", parts[0], count, model.FmtDuration(duration))).
@@ -188,10 +218,14 @@ func (a *app) stepBar() {
 	stepOnPeek := func(i int) bool {
 		p := a.currentPeek()
 		switch i {
-		case 0: return len(p.Speakers) > 0 && len(p.Lines) > 0
-		case 1: return p.AllVoiced()
-		case 2: return p.AllReady()
-		default: return p.Exported
+		case 0:
+			return len(p.Speakers) > 0 && len(p.Lines) > 0
+		case 1:
+			return p.AllVoiced()
+		case 2:
+			return p.AllReady()
+		default:
+			return p.Exported
 		}
 	}
 	current := func() int {

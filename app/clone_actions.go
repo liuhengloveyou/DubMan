@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"DubMan/internal/engine"
+	"DubMan/internal/jobs"
 	"DubMan/internal/media"
 	"DubMan/internal/model"
 	"DubMan/internal/transcribe"
@@ -220,7 +221,7 @@ func (a *app) transcribeSampleText(sample string) (string, error) {
 	if _, err := a.media.ExtractAudio(sample, wav, 16000); err != nil {
 		return "", fmt.Errorf("读取样本音频失败：%w", err)
 	}
-	tr, err := a.engine.Transcribe(ctx, engine.Transcription{AudioPath: wav})
+	tr, err := a.transcribeTask(ctx, engine.Transcription{AudioPath: wav}, "", jobs.PriorityBackground)
 	if err != nil {
 		return "", err
 	}

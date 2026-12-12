@@ -147,6 +147,12 @@ func (s *Service) MixTakes(clips []TakeClip, duration float64, out string) error
 	return nil
 }
 
+// MonoPCM 导出单声道 PCM 与采样率，供对齐（静音谷检测）等
+// 需要原始样本的分析器使用；混音内部继续用 decodeMono。
+func (s *Service) MonoPCM(path string) ([]float32, int, error) {
+	return s.decodeMono(path)
+}
+
 // decodeMono 把 WAV 解码成单声道 float32 和它的采样率。
 func (s *Service) decodeMono(path string) ([]float32, int, error) {
 	f, err := os.Open(path)

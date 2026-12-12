@@ -9,6 +9,7 @@ import (
 
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
+	"DubMan/internal/jobs"
 	"DubMan/internal/transcribe"
 
 	s "github.com/egoist/mygo/style"
@@ -216,7 +217,7 @@ func (a *app) startRecognition() {
 				a.recognizeStage.Set("正在识别台词与说话人…")
 			}
 		})
-		tr, err := a.engine.Transcribe(ctx, engine.Transcription{AudioPath: wav})
+		tr, err := a.transcribeTask(ctx, engine.Transcription{AudioPath: wav}, "", jobs.PriorityBackground)
 		if ctx.Err() != nil {
 			a.postRecognitionCancelled(c, job)
 			return

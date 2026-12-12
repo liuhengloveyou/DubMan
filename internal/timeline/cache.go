@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	"DubMan/internal/model"
 )
@@ -14,6 +15,11 @@ import (
 // MixerVersion 标识混音算法/参数版本。算法变化（如 filter 结构、
 // 内部采样率）时递增它，使旧缓存自动失效。
 const MixerVersion = 2
+
+// contentHashLimit 是做内容哈希的文件大小上限。超过它只组合
+// 大小 + 修改时间 + 素材 Revision：完整整轨 WAV 可能上 GB，
+// 每次编辑都全量哈希不可接受，Revision 弥补时间戳精度不足。
+const contentHashLimit = 16 << 20 // 16MB
 
 // CacheKey 唯一标识一次混音结果。任一因子变化都会得到不同的键。
 type CacheKey struct {
@@ -33,9 +39,22 @@ func (k CacheKey) String() string {
 // Cache 管理时间轴混音结果的缓存文件。
 type Cache struct {
 	dir string
+
+	// hashMu/hashCache 缓存小文件的内容哈希，键为路径。
+	// 命中条件是文件大小与修改时间都没变；变更后重新读取。
+	// 并发安全：ProjectCacheKey 可能被预览与导出同时调用。
+	hashMu    sync.Mutex
+	hashCache map[string]hashEntry
 }
 
-func NewCache(dir string) *Cache { return &Cache{dir: dir} }
+type hashEntry struct {
+	size  int64
+	modNS int64
+	rev   int64
+	hash  string
+}
+
+func NewCache(dir string) *Cache { return &Cache{dir: dir, hashCache: map[string]hashEntry{}} }
 
 // Path 返回某个键对应的缓存文件路径。
 func (c *Cache) Path(key CacheKey) string {
@@ -93,10 +112,52 @@ func (c *Cache) Invalidate(projectID string) error {
 	return nil
 }
 
+// assetFingerprint 计算单个素材的稳定指纹。
+//
+//   - 小文件（≤16MB）：sha256 文件内容。方案 §10 明确“只用文件大小和
+//     修改时间是轻量缓存指纹，不足以防止同大小同时间戳替换”，因此
+//     逐句配音这类小素材必须以内容为准。结果按大小+修改时间+Revision
+//     缓存，没变的文件不重复读取。
+//   - 大文件：sha256(路径, 大小, 修改时间, Revision)。
+func (c *Cache) assetFingerprint(a model.Asset) string {
+	st, err := os.Stat(a.Path)
+	if err != nil || st.IsDir() {
+		return "file=missing;"
+	}
+	size, modNS := st.Size(), st.ModTime().UnixNano()
+	if size <= contentHashLimit {
+		return "content=" + c.contentHash(a.Path, size, modNS, a.Revision)
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "large=%s,%d,%d,%d", a.Path, size, modNS, a.Revision)
+	return "large=" + hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+func (c *Cache) contentHash(path string, size, modNS, rev int64) string {
+	c.hashMu.Lock()
+	e, ok := c.hashCache[path]
+	c.hashMu.Unlock()
+	if ok && e.size == size && e.modNS == modNS && e.rev == rev {
+		return e.hash
+	}
+	data, err := os.ReadFile(path)
+	var hexed string
+	if err != nil {
+		hexed = "read-error"
+	} else {
+		sum := sha256.Sum256(data)
+		hexed = hex.EncodeToString(sum[:])
+	}
+	c.hashMu.Lock()
+	c.hashCache[path] = hashEntry{size: size, modNS: modNS, rev: rev, hash: hexed}
+	c.hashMu.Unlock()
+	return hexed
+}
+
 // ProjectCacheKey fingerprints the complete mix input, not only the manually
- // maintained timeline version. This prevents stale previews when an asset is
- // replaced in place or a clip field changes without a version increment.
-func ProjectCacheKey(p model.Project) CacheKey {
+// maintained timeline version. This prevents stale previews when an asset is
+// replaced in place or a clip field changes without a version increment.
+func (c *Cache) ProjectCacheKey(p model.Project) CacheKey {
 	h := sha256.New()
 	fmt.Fprintf(h, "duration=%d;", p.Timeline.DurationNS)
 	for _, tr := range p.Timeline.Tracks {
@@ -110,17 +171,13 @@ func ProjectCacheKey(p model.Project) CacheKey {
 	assets := append([]model.Asset(nil), p.Assets...)
 	sort.Slice(assets, func(i, j int) bool { return assets[i].ID < assets[j].ID })
 	for _, asset := range assets {
-		fmt.Fprintf(h, "asset=%q,%q,%q,%d;", asset.ID, asset.Type, asset.Path, asset.DurationNS)
-		if st, err := os.Stat(asset.Path); err == nil && !st.IsDir() {
-			fmt.Fprintf(h, "file=%d,%d;", st.Size(), st.ModTime().UnixNano())
-		} else {
-			fmt.Fprintf(h, "file=missing;")
-		}
+		fmt.Fprintf(h, "asset=%q,%q,%q,%d,%d;", asset.ID, asset.Type, asset.Path, asset.DurationNS, asset.Revision)
+		fmt.Fprintf(h, "%s", c.assetFingerprint(asset))
 	}
 	return CacheKey{
-		ProjectID: p.ID,
-		TimelineVersion: p.Timeline.Version,
-		MixerVersion: MixerVersion,
+		ProjectID:          p.ID,
+		TimelineVersion:    p.Timeline.Version,
+		MixerVersion:       MixerVersion,
 		ContentFingerprint: hex.EncodeToString(h.Sum(nil)),
 	}
 }

@@ -12,11 +12,15 @@ import (
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
 	"DubMan/internal/export"
+	"DubMan/internal/history"
+	"DubMan/internal/jobs"
 	"DubMan/internal/media"
 	"DubMan/internal/mixer"
 	"DubMan/internal/model"
 	"DubMan/internal/platform"
 	"DubMan/internal/playback"
+	"DubMan/internal/playhead"
+	"DubMan/internal/preview"
 	"DubMan/internal/render"
 	"DubMan/internal/store"
 	"DubMan/internal/timeline"
@@ -44,6 +48,9 @@ type app struct {
 	media              *media.Service
 	timelineMixer      mixer.Mixer
 	playback           *playback.Controller // 唯一的播放控制入口
+	jobs               *jobs.Queue          // 所有模型任务的唯一入口（方案 §15）
+	history            *history.Stack       // 唯一的撤销/重做入口（方案 §9.5）
+	aligner            *takeAligner         // 逐句配音的自动时长对齐（方案 §7.4）
 	downloader         *download.Downloader
 	recorder           voicerec.Recorder
 	userData           string
@@ -99,17 +106,23 @@ type app struct {
 
 	selSpeaker        *ui.Signal[string]
 	selLine           *ui.Signal[int]
-	scriptRole        *ui.Signal[string] // 台词面板当前查看的角色：all 或说话人 ID
-	nowLine           *ui.Signal[int]    // 播放头所在的台词，用于高亮
-	scriptScroll      *ui.ScrollState    // 右侧台词表的滚动位置
-	timelineScroll    *ui.ScrollState    // 底部时间轴的横向/纵向滚动位置
+	scriptRole        *ui.Signal[string]  // 台词面板当前查看的角色：all 或说话人 ID
+	nowLine           *ui.Signal[int]     // 播放头所在的台词，用于高亮
+	scriptScroll      *ui.ScrollState     // 右侧台词表的滚动位置
+	timelineScroll    *ui.ScrollState     // 底部时间轴的横向/纵向滚动位置
 	timelineZoom      *ui.Signal[float64] // 时间轴缩放倍数
 	playhead          *ui.Signal[float64]
+	playheadTrack     *playhead.Tracker // 播放头显示插值，不是同步时钟（§11.3）
 	player            *ui.Signal[*ui.VideoPlayer]
 	playerPath        string // 当前 VideoPlayer 打开的源文件（原视频或 muxed preview）
 	previewDir        string // 当前 muxed preview 的临时目录，关闭播放器后清理
 	previewCancel     context.CancelFunc
 	previewJob        int
+	previewIdentity   string // 上次已调度/已完成的预览输入签名，避免重复重建
+	previewer         *preview.Manager
+	previewBuilding   *ui.Signal[bool]
+	previewError      *ui.Signal[string]
+	previewPath       *ui.Signal[string]
 	audioPlayer       *ui.Signal[*audio.Player]
 	audioPlayingLabel *ui.Signal[string] // 正在播的音频标签（声音样本 / 克隆试听…），空表示没在播
 	generating        *ui.Signal[bool]
@@ -180,6 +193,7 @@ type app struct {
 	dubVoiceID    *ui.Signal[string]
 	dubModelID    *ui.Signal[string]
 	dubWorking    *ui.Signal[bool]
+	dubStemAck    *ui.Signal[bool]   // 未接入分离时的显式知悉确认（§8.1）
 	dubStage      *ui.Signal[string] // splitting / converting / assembling
 	dubProgress   *ui.Signal[string]
 	dubRatio      *ui.Signal[float64]
@@ -212,7 +226,7 @@ type app struct {
 type Application = app
 
 func newApp() *app {
-	return &app{
+	a := &app{
 		projects: ui.NewSignalFunc([]project(nil), nil),
 		voices:   ui.NewSignalFunc([]voice(nil), nil),
 		// 0 表示还没手动调过面板宽度：显示时按窗口宽的 50% 自动算。
@@ -233,8 +247,13 @@ func newApp() *app {
 		timelineScroll:    ui.NewScrollState(),
 		timelineZoom:      ui.NewSignal(1.0),
 		playhead:          ui.NewSignal(0.0),
+		playheadTrack:     playhead.New(0), // 默认 250ms 采样周期
 		player:            ui.NewSignal[*ui.VideoPlayer](nil),
+		previewBuilding:   ui.NewSignal(false),
+		previewError:      ui.NewSignal(""),
+		previewPath:       ui.NewSignal(""),
 		playback:          playback.New(nil),
+		jobs:              jobs.New(nil),
 		audioPlayer:       ui.NewSignal[*audio.Player](nil),
 		audioPlayingLabel: ui.NewSignal(""),
 		generating:        ui.NewSignal(false),
@@ -286,6 +305,7 @@ func newApp() *app {
 		dubVoiceID:     ui.NewSignal(""),
 		dubModelID:     ui.NewSignal(""),
 		dubWorking:     ui.NewSignal(false),
+		dubStemAck:     ui.NewSignal(false),
 		dubStage:       ui.NewSignal(""),
 		dubProgress:    ui.NewSignal(""),
 		dubRatio:       ui.NewSignal(0.0),
@@ -323,6 +343,11 @@ func newApp() *app {
 		sampleInfo:         ui.NewSignal(""),
 		samplePeaks:        ui.NewSignalFunc([]media.Peak(nil), nil),
 	}
+	// 历史栈上限遵循方案 §9.5：200 条 / 64MB，超出淘汰最早的命令并
+	// 触发墓碑清理（清理前复核引用关系）。
+	a.history = history.NewStack(history.DefaultLimit, history.DefaultMaxMem, a.evictTombstones)
+	a.aligner = newTakeAligner()
+	return a
 }
 
 func New(userData string) (*Application, error) {
@@ -336,6 +361,10 @@ func New(userData string) (*Application, error) {
 	a := newApp()
 	a.store, a.userData = st, userData
 	a.media = media.New()
+	// 注入对齐器依赖：开关读设置，模型标识随当前 TTS 模型变化（方案 §7.4）。
+	if a.aligner != nil {
+		a.aligner.bind(a.alignmentSetting, func() string { return a.modelID.Peek() })
+	}
 	a.downloader = download.New(userData) // download 包内部自己拼 models/ 子目录
 	if r, err := voicerec.NewRecorder(); err == nil {
 		a.recorder = r
@@ -352,9 +381,13 @@ func New(userData string) (*Application, error) {
 	changedCount, migrateErr := store.MigrateAll(projects, nil)
 	needsSave := migrateErr == nil && changedCount > 0
 	for i := range projects {
-		if normalizeAudioVersionTracks(&projects[i]) { needsSave = true }
+		if normalizeAudioVersionTracks(&projects[i]) {
+			needsSave = true
+		}
 	}
-	if needsSave { _ = st.Save(projects, voices) }
+	if needsSave {
+		_ = st.Save(projects, voices)
+	}
 	a.projects.Set(projects)
 	a.voices.Set(voices)
 	if !platform.Supported() {
@@ -416,6 +449,8 @@ func New(userData string) (*Application, error) {
 	a.muxer = export.NewFFmpeg("")
 	a.mixCache = timeline.NewCache(filepath.Join(userData, "mixcache"))
 	a.renderer = newRenderer("", a.mixCache)
+	a.previewDir = filepath.Join(userData, "preview")
+	a.previewer = preview.New(a.previewDir, a.timelineMixer, a.mixCache, a.muxer)
 	a.dubModelID.Set(defaultDubModel(a.modelAvailableIDs.Peek()))
 	if id := a.dubModelID.Peek(); id != "" {
 		if v, err := st.GetSetting("dub_model_id"); err == nil && v != "" && a.modelIsAvailable(v) {
@@ -456,6 +491,13 @@ func (a *app) Close() error {
 	a.closeAudioPlayer()
 	if a.playback != nil {
 		a.playback.Close()
+	}
+	if a.jobs != nil {
+		a.jobs.Close()
+	}
+	// 项目关闭时执行历史栈的墓碑清理（方案 §9.5：物理清理延后到此刻）。
+	if a.history != nil {
+		a.history.Close()
 	}
 	if a.downloadCancel != nil {
 		a.downloadCancel()

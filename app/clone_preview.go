@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"DubMan/internal/engine"
+	"DubMan/internal/jobs"
 	"DubMan/internal/media"
 
 	"github.com/egoist/mygo/ui"
@@ -52,10 +53,10 @@ func (a *app) generateClonePreview() {
 	outputPath := filepath.Join(a.userData, "runtime", fmt.Sprintf("clone-preview-%d.wav", time.Now().UnixNano()))
 	c := ui.Current()
 	go func() {
-		data, err := a.engine.Synthesize(ctx, engine.Synthesis{
+		data, err := a.synthesizeTask(ctx, engine.Synthesis{
 			Text: text, ReferencePath: refPath, ReferenceText: referenceText,
 			Language: languageCode(language), ModelFamily: family, ModelID: "DubMan",
-		})
+		}, "", jobs.PriorityForeground)
 		var duration time.Duration
 		if err == nil {
 			err = media.ValidateWAV(data)

@@ -85,14 +85,13 @@ func TestCompilerSelectsEnabledAudioOnly(t *testing.T) {
 
 func TestCompilerRejectsInvalidClipRanges(t *testing.T) {
 	tests := []struct {
-		name string
-		clip model.Clip
+		name          string
+		clip          model.Clip
 		assetDuration int64
 	}{
 		{name: "negative timeline start", clip: model.Clip{ID: "c", AssetID: "a", StartNS: -1, SourceOutNS: 1_000_000_000, Enabled: true}},
 		{name: "empty source range", clip: model.Clip{ID: "c", AssetID: "a", SourceInNS: 1_000_000_000, SourceOutNS: 1_000_000_000, Enabled: true}},
 		{name: "source out exceeds asset", clip: model.Clip{ID: "c", AssetID: "a", SourceOutNS: 3_000_000_000, Enabled: true}, assetDuration: 2_000_000_000},
-		{name: "clip exceeds timeline", clip: model.Clip{ID: "c", AssetID: "a", StartNS: 9_000_000_000, SourceOutNS: 2_000_000_000, Enabled: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -106,6 +105,54 @@ func TestCompilerRejectsInvalidClipRanges(t *testing.T) {
 				t.Fatalf("error = %v, want ErrInvalidClip", err)
 			}
 		})
+	}
+}
+
+// 片段越过节目末尾是允许的（对齐 L3 保留完整音频）：编译时按节目时长
+// 截断可见部分，而不是把它判成非法。
+func TestCompilerClampsClipsToTimelineEnd(t *testing.T) {
+	tl := model.Timeline{DurationNS: 10_000_000_000, Tracks: []model.Track{{
+		ID: "d", Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: []model.Clip{
+			// 9s 起、素材 2s：可见只有 1s。
+			{ID: "tail", AssetID: "a", StartNS: 9_000_000_000, SourceOutNS: 2_000_000_000, Enabled: true},
+			// 完全落在节目之外：不可闻，跳过。
+			{ID: "outside", AssetID: "a", StartNS: 12_000_000_000, SourceOutNS: 1_000_000_000, Enabled: true},
+		},
+	}}}
+	assets := []model.Asset{{ID: "a", Type: model.AssetAudio, Path: "/a.wav", DurationNS: 2_000_000_000}}
+	fm := &fakeMixer{}
+	c := NewCompiler(fm, NewResolver(assets))
+	if err := c.CompileAudio(context.Background(), tl, filepath.Join(t.TempDir(), "mix.wav"), nil); err != nil {
+		t.Fatalf("越界片段不应导致编译失败：%v", err)
+	}
+	inputs := fm.gotConfig.Tracks[0].Inputs
+	if len(inputs) != 1 {
+		t.Fatalf("inputs = %+v, want 仅保留节目内的 1 个片段", inputs)
+	}
+	in := inputs[0]
+	if in.StartNS != 9_000_000_000 || in.EndNS != 10_000_000_000 || in.SourceOutNS != 1_000_000_000 {
+		t.Fatalf("越界片段没有被截断到节目末尾：%+v", in)
+	}
+}
+
+// 变速片段被节目末尾截断时，素材出点必须乘回播放速度。
+func TestCompilerClampKeepsPlaybackRate(t *testing.T) {
+	tl := model.Timeline{DurationNS: 5_000_000_000, Tracks: []model.Track{{
+		ID: "d", Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: []model.Clip{
+			{ID: "fast", AssetID: "a", StartNS: 4_000_000_000, SourceInNS: 0,
+				SourceOutNS: 4_000_000_000, PlaybackRate: 2, Enabled: true},
+		},
+	}}}
+	assets := []model.Asset{{ID: "a", Type: model.AssetAudio, Path: "/a.wav", DurationNS: 4_000_000_000}}
+	fm := &fakeMixer{}
+	c := NewCompiler(fm, NewResolver(assets))
+	if err := c.CompileAudio(context.Background(), tl, filepath.Join(t.TempDir(), "mix.wav"), nil); err != nil {
+		t.Fatal(err)
+	}
+	in := fm.gotConfig.Tracks[0].Inputs[0]
+	// 可见 1s × 2x = 素材 2s。
+	if in.EndNS != 5_000_000_000 || in.SourceOutNS != 2_000_000_000 || in.PlaybackRate != 2 {
+		t.Fatalf("变速片段截断错误：%+v", in)
 	}
 }
 

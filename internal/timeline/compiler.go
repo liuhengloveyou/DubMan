@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"DubMan/internal/audioformat"
 	"DubMan/internal/mixer"
@@ -87,27 +88,61 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 			if asset.Type != model.AssetAudio || asset.Path == "" {
 				return fmt.Errorf("%w: %s 不是有效音频素材", ErrAssetMissing, cl.AssetID)
 			}
+			// 派生链校验（方案 §4.1）：由模型派生的素材必须能追溯到
+			// 存在的源素材；链断裂时拒绝混音并给出可诊断错误。
+			if d := asset.DerivedFrom; d != nil && d.SourceAssetID != "" {
+				src, ok := c.resolver.Resolve(d.SourceAssetID)
+				if !ok {
+					return fmt.Errorf("%w: 素材 %s 的派生来源 %s 不存在", ErrAssetMissing, cl.AssetID, d.SourceAssetID)
+				}
+				if src.Path == "" {
+					return fmt.Errorf("%w: 素材 %s 的派生来源 %s 缺少文件路径", ErrAssetMissing, cl.AssetID, d.SourceAssetID)
+				}
+			}
 			clipDurationNS := cl.DurationNS()
 			playbackRate := cl.EffectivePlaybackRate()
 			if playbackRate < 0.5 || playbackRate > 2 {
 				return fmt.Errorf("%w: clip=%s 播放速度 %.3f 超出 0.5–2.0 范围", ErrInvalidClip, cl.ID, playbackRate)
 			}
+			// 素材侧边界是硬错误：时间轴位置为负、片段为空、
+			// 素材出点超出素材真实时长，都会让混音器读到不存在的内容。
 			if cl.StartNS < 0 || cl.SourceInNS < 0 || clipDurationNS <= 0 ||
-				cl.StartNS > tl.DurationNS || clipDurationNS > tl.DurationNS-cl.StartNS ||
 				(asset.DurationNS > 0 && cl.SourceOutNS > asset.DurationNS) {
 				return fmt.Errorf("%w: clip=%s asset=%s", ErrInvalidClip, cl.ID, cl.AssetID)
 			}
+			// 时间轴侧边界不是错误。自动对齐的 L3 明确「保留完整音频并标记
+			// overflow」（方案 §7.4），最后一句配音几乎必然越过节目末尾；
+			// 把它判成非法会让版本合成与预览重建在最常见的数据上直接失败。
+			// 正确语义是按节目时长截断可见部分（混音器最终也只输出
+			// Timeline.DurationNS），完全落在节目之外的片段不可闻，直接跳过。
+			if cl.StartNS >= tl.DurationNS {
+				continue
+			}
+			endNS := cl.StartNS + clipDurationNS
+			sourceOutNS := cl.SourceOutNS
+			if endNS > tl.DurationNS {
+				visibleNS := tl.DurationNS - cl.StartNS
+				// 可见时长是播放时间，素材出点必须乘回播放速度。
+				trimmed := cl.SourceInNS + int64(math.Round(float64(visibleNS)*playbackRate))
+				if trimmed < sourceOutNS {
+					sourceOutNS = trimmed
+				}
+				endNS = tl.DurationNS
+			}
+			if sourceOutNS <= cl.SourceInNS {
+				continue // 截断后没有可播放内容
+			}
 			mt.Inputs = append(mt.Inputs, mixer.Input{
-				Path:       asset.Path,
-				StartNS:    cl.StartNS,
-				EndNS:      cl.StartNS + cl.DurationNS(),
-				SourceInNS: cl.SourceInNS,
-				SourceOutNS: cl.SourceOutNS,
+				Path:         asset.Path,
+				StartNS:      cl.StartNS,
+				EndNS:        endNS,
+				SourceInNS:   cl.SourceInNS,
+				SourceOutNS:  sourceOutNS,
 				PlaybackRate: playbackRate,
-				Volume:     cl.Volume,
-				Muted:      cl.Muted,
-				FadeInNS:   cl.FadeInNS,
-				FadeOutNS:  cl.FadeOutNS,
+				Volume:       cl.Volume,
+				Muted:        cl.Muted,
+				FadeInNS:     cl.FadeInNS,
+				FadeOutNS:    cl.FadeOutNS,
 			})
 		}
 		if len(mt.Inputs) == 0 {

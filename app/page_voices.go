@@ -10,6 +10,7 @@ import (
 
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
+	"DubMan/internal/jobs"
 	"DubMan/internal/media"
 
 	"github.com/egoist/mygo/ui"
@@ -711,10 +712,10 @@ func (a *app) generateVoicePreview(id, language, referenceText string) {
 	outputPath := filepath.Join(a.userData, "runtime", fmt.Sprintf("voice-preview-%s-%d.wav", v.ID, time.Now().UnixNano()))
 	c := ui.Current()
 	go func() {
-		data, err := a.engine.Synthesize(ctx, engine.Synthesis{
+		data, err := a.synthesizeTask(ctx, engine.Synthesis{
 			Text: text, ReferencePath: v.SamplePath, ReferenceText: referenceText,
 			Language: languageCode(language), ModelFamily: familyFor(a.modelID.Peek()), ModelID: "DubMan",
-		})
+		}, "", jobs.PriorityForeground)
 		if err == nil {
 			err = media.ValidateWAV(data)
 		}
