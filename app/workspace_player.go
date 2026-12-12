@@ -2,7 +2,7 @@ package app
 
 import (
 	"fmt"
-	"strings"
+	"strconv"
 
 	"DubMan/internal/model"
 
@@ -114,13 +114,14 @@ func (a *app) timeline() {
 				Children(func() {
 					ui.Column().Style(s.Gap(4)).Children(func() {
 						a.rulerRow()
+						a.originalLineLane()
+						// 每条 Timeline Track 独立显示；片段位置和长度直接来自 Clip，
+						// 不再借用 Line.Start/End 绘制配音块。
 						ui.For(
-							func() []speaker { return a.currentGet().Speakers },
-							func(sp speaker) string { return sp.ID },
-							func(sp speaker) { a.lane(sp) },
+							func() []model.Track { return a.currentGet().Timeline.Tracks },
+							func(tr model.Track) string { return tr.ID },
+							func(tr model.Track) { a.timelineTrackLane(tr) },
 						)
-						// 音轨区：每条已生成的配音版本（原声就是上面的台词行），可选用、可删除。
-						a.audioTrackLanes()
 						ui.Show(func() bool { return len(a.currentGet().Lines) == 0 }, func() {
 							a.timelineEmpty()
 						})
@@ -243,143 +244,92 @@ func (a *app) playheadOverlay() {
 // timelineLabelW 是所有轨道行左侧标签列的宽度，刻度与块据此对齐。
 const timelineLabelW = 150
 
-// audioTrackLanes 是时间线底部的音轨区：每条已生成的配音版本一行。
-// 点行选中播放哪条；配音行的删除按钮常显。
-func (a *app) audioTrackLanes() {
-	ui.Show(func() bool { return len(a.currentGet().AudioTracks) > 0 }, func() {
-		// 配音音轨一行一条；原声不在这里（上面的说话人行就是原声）。
-		ui.For(
-			a.audioTrackPillsGet,
-			func(t audioTrack) string { return t.ID },
-			func(t audioTrack) { a.audioLane(t) },
-		)
+// originalLineLane 是原始台词参考轨。台词只在这里按 ASR 时间定位，
+// 该时间不会随配音片段的移动而变化。
+func (a *app) originalLineLane() {
+	ui.Row().Style(s.Height(28), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(timelineLabelW), s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			dot(accent, 6)
+			ui.Text("原始台词").Style(s.FontSize(fsMicro), s.TextColor(ink2), s.NoWrap(true))
+		})
+		ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
+			ui.For(
+				func() []line { return a.currentGet().Lines },
+				func(ln line) int { return ln.ID },
+				func(ln line) { sp := a.speakerGet(ln.SpeakerID); a.lineBlock(sp, ln) },
+			)
+		})
 	})
 }
 
-// audioLane 是一条可选播放的配音音轨：复选框 + 名字 + 与台词对齐的配音块。
-func (a *app) audioLane(t audioTrack) {
-	selected := func() bool { return a.audioTrackSel.Get() == t.ID }
-	hover := ui.NewSignal(false)
-	ui.Row().
-		Style(
-			s.Height(26), s.Gap(8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Radius(6),
-			s.Dynamic(func() s.Attr {
-				switch {
-				case selected():
-					return s.Of(s.Background(accentSoft))
-				case hover.Get():
-					return s.Of(s.Background(surfaceSubtle))
-				default:
-					return s.Of(s.Background(s.Transparent))
-				}
-			}),
-		).
-		OnHover(func(in bool) { hover.Set(in) }).
-		OnClick(func() { a.toggleAudioTrack(t.ID) }).
-		Children(func() {
-			// 标签列：复选框（勾选哪条就播放哪条，再点取消）+ 名字 + 删除（悬停出现）。
-			ui.Row().Style(s.Width(timelineLabelW), s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				ui.Box().
-					Role(ui.RoleButton).
-					Focusable().
-					Label(func() string {
-						if selected() {
-							return "正在播放 " + t.Name
-						}
-						return "播放 " + t.Name
-					}).
-					Tooltip("勾选哪条音轨，播放视频时就播哪条；再点一次取消，回到原声").
-					OnClick(func() { a.toggleAudioTrack(t.ID) }).
-					Style(s.Width(14), s.Height(14), s.Radius(4), s.NoShrink(true),
-						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-						s.Dynamic(func() s.Attr {
-							if selected() {
-								return s.Of(s.Background(accent))
-							}
-							return s.Of(s.Background(card), s.BorderWidth(1), s.BorderColor(ruleStrong))
-						})).
-					Children(func() {
-						ui.Show(selected, func() {
-							ui.Icon(icoCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.RGB(255, 255, 255)))
-						})
-					})
-				ui.Text(func() string { return t.Name }).
-					Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.Grow(1))
-				ui.Show(func() bool { return hover.Get() && t.Model != nil }, func() {
-					rowActionIcon("删除 "+t.Name, icoTrash, func() { a.deleteAudioTrack(t.ID) })
-				})
-			})
-			// 配音块：和这位说话人的台词块一一对齐（音轨就是按这些槽位混出来的）。
-			ui.Box().
-				Style(s.Width(s.Fill), s.Height(18), s.Radius(5), s.Position(s.Relative), s.Overflow(s.Clip),
-					s.Background(surfaceSubtle),
-				).
-				Children(func() {
-					sp, known := a.dubTrackSpeaker(t)
-					if !known {
-						// 旧数据没记说话人：退化为整条提示。
-						ui.Row().Style(s.Padding(0, 7), s.Align(s.Center), s.Height(s.Fill)).Children(func() {
-							ui.Text("配音 · 点击播放这条").
-								Style(s.FontSize(fsMicro-1), s.NoWrap(true), s.TextColor(okInk))
-						})
-						return
-					}
-					ui.For(
-						func() []line {
-							p := a.currentGet()
-							out := make([]line, 0, 4)
-							for _, ln := range p.Lines {
-								if ln.SpeakerID == sp.ID && strings.TrimSpace(ln.Text) != "" {
-									out = append(out, ln)
-								}
-							}
-							return out
-						},
-						func(ln line) int { return ln.ID },
-						func(ln line) { a.dubBlock(selected, sp, ln) },
-					)
-				})
+// timelineTrackLane 显示一条真实 Timeline 轨道及其 Clip。
+func (a *app) timelineTrackLane(tr model.Track) {
+	ui.Row().Style(s.Height(28), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(timelineLabelW), s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			dot(okCol, 6)
+			ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true))
 		})
+		ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
+			ui.For(
+				func() []model.Clip { return tr.Clips },
+				func(cl model.Clip) string { return cl.ID },
+				func(cl model.Clip) { a.timelineClipBlock(tr.ID, cl) },
+			)
+		})
+	})
 }
 
-// dubTrackSpeaker 找出音轨对应的说话人；找不到（旧数据/已改名）返回 false。
-func (a *app) dubTrackSpeaker(t audioTrack) (speaker, bool) {
-	if t.Model == nil || t.Model.SpeakerID == "" {
-		return speaker{}, false
-	}
-	return a.currentPeek().Speaker(t.Model.SpeakerID)
-}
-
-// dubBlock 是配音音轨上的一小块：位置与说话人的台词块相同，
-// 选中音轨时实心高亮，未选中时是描边块。
-func (a *app) dubBlock(selected func() bool, sp speaker, ln line) {
+// timelineClipBlock 的几何位置完全由 Clip.StartNS / DurationNS 决定。
+// 拖动只更新 Clip.StartNS，不触碰 Line.Start / Line.End。
+func (a *app) timelineClipBlock(trackID string, cl model.Clip) {
+	var pressX, laneW float32
+	var moved bool
+	lineID, _ := strconv.Atoi(cl.LineID)
 	ui.Box().
+		Role(ui.RoleButton).
+		Focusable().
+		Label("配音片段，拖动可调整位置").
+		Tooltip(fmt.Sprintf("开始 %.3fs · 结束 %.3fs · 时长 %.3fs", model.NStoSeconds(cl.StartNS), model.NStoSeconds(cl.EndNS()), model.NStoSeconds(cl.DurationNS()))).
+		OnClick(func() { if lineID > 0 { a.selectLine(lineID); a.revealLine(lineID) } }).
+		OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button != 0 { return }
+				pressX = ev.Window.X
+				laneW = ui.Current().Size().Get().Width
+				if laneW <= 0 { laneW = 1 }
+				moved = false
+			case ui.PointerMove:
+				if ev.Button == 0 && ev.Window.X != pressX { moved = true }
+			case ui.PointerRelease:
+				if !moved || laneW <= 0 { return }
+				duration := a.currentPeek().Timeline.DurationNS
+				if duration <= 0 { duration = model.SecondsToNS(a.currentPeek().Duration) }
+				delta := int64(float64(ev.Window.X-pressX) / float64(laneW) * float64(duration))
+				newStart := cl.StartNS + delta
+				if newStart < 0 { newStart = 0 }
+				a.update(func(p *project) { moveTimelineClip(p, trackID, cl.ID, newStart) })
+			}
+		}).
 		Style(
-			s.Position(s.Absolute), s.Top(3), s.Height(12), s.Radius(4),
-			s.Cursor(s.CursorPointer),
+			s.Position(s.Absolute), s.Top(3), s.Height(22), s.Radius(5),
+			s.PaddingX(5), s.Overflow(s.Clip), s.Cursor(s.CursorGrab),
 			s.Dynamic(func() s.Attr {
 				p := a.currentGet()
-				left, w := float32(0), float32(0.02)
-				if p.Duration > 0 {
-					left = float32(ln.Start/p.Duration) * 100
-					w = float32((ln.End-ln.Start)/p.Duration) * 100
-					if w < 0.02 {
-						w = 0.02
-					}
-				}
-				base := speakerColor(sp.Color)
-				if selected() {
-					return s.Of(
-						s.Left(s.Percent(left)), s.Width(s.Percent(w)),
-						s.Background(base), s.BorderWidth(0),
-					)
-				}
-				return s.Of(
-					s.Left(s.Percent(left)), s.Width(s.Percent(w)),
-					s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(base),
-				)
+				duration := p.Timeline.DurationNS
+				if duration <= 0 { duration = model.SecondsToNS(p.Duration) }
+				if duration <= 0 { return s.Of(s.Left(s.Percent(0)), s.Width(s.Percent(0.5))) }
+				left := float32(float64(cl.StartNS) / float64(duration) * 100)
+				width := float32(float64(cl.DurationNS()) / float64(duration) * 100)
+				if width < 0.35 { width = 0.35 }
+				if left + width > 100 { width = max(0.0, 100-left) }
+				return s.Of(s.Left(s.Percent(left)), s.Width(s.Percent(width)), s.Background(s.RGBA(18, 166, 111, 0.18)), s.BorderWidth(1), s.BorderColor(okBorder))
 			}),
-		)
+		).
+		Children(func() {
+			ui.Text(func() string { if lineID > 0 { return fmt.Sprintf("台词 %02d", lineID) }; return "音频片段" }).
+				Style(s.FontSize(fsMicro-1), s.TextColor(okInk), s.NoWrap(true), s.MaxLines(1))
+		})
 }
 
 // timelineEmpty 是时间线里的空态提示。
