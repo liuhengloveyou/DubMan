@@ -451,7 +451,6 @@ func (a *app) Close() error {
 	a.clearTTSResult()
 	a.cancelDub()
 	a.cancelDubExport()
-	a.stopDubPlayer()
 	a.closePlayer()
 	a.closeAudioPlayer()
 	if a.playback != nil {
