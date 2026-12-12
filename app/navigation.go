@@ -224,13 +224,24 @@ func (a *app) syncPlaybackUI(s playback.Snapshot) {
 		return
 	}
 	if s.Mode == playback.ModeVideo && (s.State == playback.StatePlaying || s.State == playback.StatePaused) {
-		a.player.Set(a.playback.ActiveMediaPlayer())
+		if a.player.Peek() == nil {
+			a.player.Set(a.playback.ActiveMediaPlayer())
+		}
+		position := time.Duration(s.PositionNS)
+		a.playhead.Set(position.Seconds())
+		if s.State == playback.StatePlaying {
+			a.anchorPlayhead(position)
+		}
 		return
 	}
 	if s.State == playback.StateIdle || s.State == playback.StateError || s.State == playback.StateStopping {
 		a.player.Set(nil)
 		a.playerPath = ""
 		a.playerSourceIdentity = ""
+		a.playhead.Set(0)
+		if a.playheadTrack != nil {
+			a.playheadTrack.Reset(0, time.Now())
+		}
 	}
 }
 
