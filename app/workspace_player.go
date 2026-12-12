@@ -113,8 +113,9 @@ func (a *app) timeline() {
 			ui.Box().
 				Style(s.Width(s.Fill), s.Position(s.Relative), s.Overflow(s.Clip)).
 				Children(func() {
-					ui.Column().Style(s.Gap(4)).Children(func() {
-						a.rulerRow()
+						ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).TrackScroll(a.timelineScroll).Children(func() {
+							ui.Column().Style(s.Gap(4), s.Width(func() float32 { return a.timelineCanvasWidth() })).Children(func() {
+								a.rulerRow()
 						a.originalLineLane()
 						// 每条 Timeline Track 独立显示；片段位置和长度直接来自 Clip，
 						// 不再借用 Line.Start/End 绘制配音块。
@@ -128,11 +129,10 @@ func (a *app) timeline() {
 							func(tr model.Track) string { return tr.ID },
 							func(tr model.Track) { a.timelineTrackLane(tr) },
 						)
-						ui.Show(func() bool { return len(a.currentGet().Lines) == 0 }, func() {
-							a.timelineEmpty()
+								ui.Show(func() bool { return len(a.currentGet().Lines) == 0 }, func() { a.timelineEmpty() })
+							})
 						})
-					})
-					a.playheadOverlay()
+						a.playheadOverlay()
 				})
 		})
 }
@@ -149,9 +149,11 @@ func (a *app) timelineHeader() {
 			return "/ " + model.FmtClock(a.currentGet().Duration)
 		}).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true), s.NoShrink(true))
 		ui.Box().Style(s.Grow(1))
-		ui.Text(func() string {
-			return fmt.Sprintf("时间线 · %d 句台词", len(a.currentGet().Lines))
-		}).Style(s.FontSize(fsCaption), s.TextColor(ink3))
+		ui.Text(func() string { return fmt.Sprintf("时间线 · %d 句台词", len(a.currentGet().Lines)) }).Style(s.FontSize(fsCaption), s.TextColor(ink3))
+		ui.Button("−").OnClick(func() { a.setTimelineZoom(a.timelineZoom.Peek() / 1.25) }).Style(s.Width(24), s.Height(24), s.Padding(0))
+		ui.Text(func() string { return fmt.Sprintf("%.0f%%", a.timelineZoom.Get()*100) }).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true))
+		ui.Button("+").OnClick(func() { a.setTimelineZoom(a.timelineZoom.Peek() * 1.25) }).Style(s.Width(24), s.Height(24), s.Padding(0))
+		ui.Button("适合窗口").OnClick(func() { a.setTimelineZoom(1) }).Style(s.Height(24), s.PaddingX(6), s.FontSize(fsMicro))
 		a.timelineClipTimeEditor()
 	})
 }
@@ -258,53 +260,51 @@ func (a *app) timelineClipTimeEditor() {
 		parts := strings.SplitN(key, "|", 2)
 		if len(parts) != 2 { return }
 		lineID, err := strconv.Atoi(parts[0])
-		if err != nil || lineID <= 0 { return }
-		selectedTrackID := ""
-		if parts[1] != audioTrackOriginal { selectedTrackID = "track_version_" + parts[1] }
-		if selectedTrackID == "" { return }
+		if err != nil || lineID <= 0 || parts[1] == audioTrackOriginal { return }
+		trackID := "track_version_" + parts[1]
 		var clip model.Clip
 		found := false
 		for _, tr := range a.currentPeek().Timeline.Tracks {
-			if selectedTrackID != "" && tr.ID != selectedTrackID { continue }
-			for _, cl := range tr.Clips {
-				if cl.LineID == strconv.Itoa(lineID) { clip, found = cl, true; break }
-			}
+			if tr.ID != trackID { continue }
+			for _, cl := range tr.Clips { if cl.LineID == strconv.Itoa(lineID) { clip, found = cl, true; break } }
 			if found { break }
 		}
 		if !found { return }
 		start := ui.NewSignal(fmt.Sprintf("%.3f", model.NStoSeconds(clip.StartNS)))
 		end := ui.NewSignal(fmt.Sprintf("%.3f", model.NStoSeconds(clip.EndNS())))
-		apply := func() {
-			sv, es := strconv.ParseFloat(strings.TrimSpace(start.Peek()), 64)
-			ev, ee := strconv.ParseFloat(strings.TrimSpace(end.Peek()), 64)
-			if es != nil || ee != nil || sv < 0 || ev <= sv { return }
-			a.update(func(p *project) { setTimelineClipRange(p, selectedTrackID, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) })
-		}
-		syncing := false
-		ui.Watch(start.Get, func(_, _ string) { if !syncing { apply() } })
-		ui.Watch(end.Get, func(_, _ string) { if !syncing { apply() } })
-		ui.Watch(func() string {
-			for _, tr := range a.currentGet().Timeline.Tracks {
-				if tr.ID != selectedTrackID { continue }
-				for _, cl := range tr.Clips { if cl.LineID == strconv.Itoa(lineID) { return fmt.Sprintf("%.3f|%.3f", model.NStoSeconds(cl.StartNS), model.NStoSeconds(cl.EndNS())) } }
-			}
-			return ""
-		}, func(value, _ string) {
-			parts := strings.SplitN(value, "|", 2)
-			if len(parts) != 2 { return }
-			syncing = true
-			if start.Peek() != parts[0] { start.Set(parts[0]) }
-			if end.Peek() != parts[1] { end.Set(parts[1]) }
-			syncing = false
-		})
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 			ui.Text("片段").Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true))
 			ui.TextInput(start).Placeholder("开始秒").Label("配音片段开始时间，秒").Style(s.Width(64), s.Height(24), s.FontSize(fsMicro), s.Padding(2, 4))
 			ui.Text("—").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 			ui.TextInput(end).Placeholder("结束秒").Label("配音片段结束时间，秒").Style(s.Width(64), s.Height(24), s.FontSize(fsMicro), s.Padding(2, 4))
-			ui.Button("更新试听").OnClick(func() { a.rebuildTimelineVersionAudio(selectedTrackID) }).Style(s.PaddingX(6), s.Height(24), s.FontSize(fsMicro))
+			ui.Button("应用").OnClick(func() {
+				sv, es := strconv.ParseFloat(strings.TrimSpace(start.Peek()), 64)
+				ev, ee := strconv.ParseFloat(strings.TrimSpace(end.Peek()), 64)
+				if es != nil || ee != nil || sv < 0 || ev <= sv { ui.Current().Toast("请输入有效的开始和结束时间"); return }
+				if !a.update(func(p *project) { setTimelineClipRange(p, trackID, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) }) {
+					ui.Current().Toast("时间范围超出素材或项目时长"); return
+				}
+				a.rebuildTimelineVersionAudio(trackID)
+			}).Style(s.PaddingX(6), s.Height(24), s.FontSize(fsMicro))
 		})
 	})
+}
+
+// timelineCanvasWidth 将项目时长映射为可横向滚动的像素宽度。
+func (a *app) timelineCanvasWidth() float32 {
+	duration := a.currentGet().Duration
+	if duration <= 0 { duration = model.NStoSeconds(a.currentGet().Timeline.DurationNS) }
+	width := duration * 100 * a.timelineZoom.Get()
+	if width < 1200 { width = 1200 }
+	if width > 200000 { width = 200000 }
+	return float32(width) + timelineLabelW
+}
+
+// setTimelineZoom 限制缩放范围，避免过小无法编辑或过大导致布局溢出。
+func (a *app) setTimelineZoom(value float64) {
+	if value < 0.25 { value = 0.25 }
+	if value > 8 { value = 8 }
+	a.timelineZoom.Set(value)
 }
 
 // originalLineLane 是原始台词参考轨。台词只在这里按 ASR 时间定位，
