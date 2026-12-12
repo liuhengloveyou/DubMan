@@ -136,13 +136,12 @@ func (r *recorder) Start(path string) error {
 
 func (r *recorder) Stop() error {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	s := r.session
 	if s == nil {
-		r.mu.Unlock()
 		return errors.New("没有正在进行的录音")
 	}
 	r.session = nil
-	r.mu.Unlock()
 
 	stopErr := s.device.Stop()
 	s.device.Uninit()
