@@ -144,16 +144,22 @@ func (c *Controller) SyncTimeline(ctx context.Context, key string, source Source
 		c.mu.Unlock()
 
 		// 暂停态只记录位置，不做 Seek：恢复时由 Resume 前的显式 Seek 对齐。
-		if state == StatePaused {
-			return nil
-		}
-		if driftNS < 0 {
-			driftNS = 0
-		}
-		if pos-positionNS > driftNS || positionNS-pos > driftNS {
+		if state == StatePaused { return nil }
+		if driftNS < 0 { driftNS = 0 }
+		diff := positionNS - pos // 正数表示视频领先，音频需要稍微加速。
+		absDiff := diff
+		if absDiff < 0 { absDiff = -absDiff }
+		if absDiff > driftNS {
+			if err := backend.SetRate(1); err != nil { return err }
 			return backend.Seek(positionNS)
 		}
-		return nil
+		// 在阈值内不做硬 Seek，而是在 5 秒窗口内缓慢追齐；
+		// 速度限制在 ±2%，且 AudioBackend 使用保音高 time-stretch。
+		rate := 1 + float64(diff)/float64(5_000_000_000)
+		if absDiff < 5_000_000 { rate = 1 }
+		if rate < 0.98 { rate = 0.98 }
+		if rate > 1.02 { rate = 1.02 }
+		return backend.SetRate(rate)
 	}
 	c.mu.Unlock()
 	return c.start(ctx, key, ModeTimeline, source, positionNS)
