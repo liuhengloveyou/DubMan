@@ -20,37 +20,42 @@
 
 ## 2. 目标目录结构
 
+采用“保留上游内部结构 + DubMan 业务边界独立”的方式，不为目录整齐而拆散上游紧密耦合的渲染实现：
+
 ```
 player/
-  doc.go                    # package 职责、线程与生命周期约定
-  player.go                 # Player 门面、New、Open、Close
-  options.go                # Options、OpenOptions、Snapshot、State
-  playback.go               # Play、Pause、Stop、Seek、Rate、Volume、Mute
-  tracks.go                 # Track、AudioTracks、Select/Disable/Add/Remove
-  events.go                 # 状态事件、EOF、错误与回调注销
-  stats.go                  # A/V sync、丢帧、编解码信息等诊断数据
-  view.go                   # MyGo scene-graph View/ImageSource 接口
-  power.go                  # 可选的系统防休眠/锁屏策略
-  library/                  # libmpv 动态库解析、加载、符号绑定
+  doc.go
+  library.go                 # libmpv 动态库加载与 manifest
+  options.go                 # Options、OpenOptions、Snapshot、Track、State
+  player.go                  # Player、生命周期、事件循环、播放控制
+  power.go                   # 可选的系统防休眠策略
+  stats.go                   # 编解码、A/V sync、丢帧、缓存诊断
+  track.go                   # 音轨/字幕轨/章节查询与切换
+  screenshot.go              # 截图
+  view.go                    # MyGo scene-graph View/ImageSource
+  external_audio.go          # DubMan 扩展：外部音频添加/移除
+  renderer_*.go              # 平台渲染实现（与 Player 私有状态同包）
+  pixel_*.go                 # SIMD/像素格式转换实现
   internal/
-    mpv/                    # libmpv C API 类型、常量、Client、FFI
-    render/                 # 渲染器接口与公共逻辑
-    render_darwin.go        # macOS IOSurface/Metal 路径
-    render_desktop_sw.go    # Windows/Linux software-render -> Bitmap
-    render_worker.go        # 帧更新与 UI 通知 worker
-  LICENSE                   # 上游 MIT 许可与来源归属
-  THIRD_PARTY_LICENSES.md   # libmpv LGPL 与再链接说明
+    mpv/                     # libmpv C API 类型、常量、Client、FFI
+  scripts/                   # libmpv 跨平台构建与 manifest 工具
+  examples/player/            # 上游示例 UI（旧 MyGo DSL，暂作迁移参考）
+  *_test.go                  # 上游播放器、渲染、性能和回归测试
+  LICENSE
+  THIRD_PARTY_LICENSES.md
+  README.md
+  README_ZH.md
 
 internal/
-  playback/
-    backend.go              # 现有 Backend 接口；后续增加 PlayerBackend
-    controller.go           # DubMan 会话编排、generation、状态转换
-    ...
-  timeline/                 # 时间轴模型编译与缓存
-  mixer/                    # 离线多轨混音
+  playback/                  # DubMan 播放业务编排
+  timeline/                  # 时间轴模型编译与缓存
+  mixer/                     # 离线多轨混音
+app/                         # 编辑器与 UI
 ```
 
-目录是职责边界，不要求机械照搬上游文件名。移植时可在 `player/internal/` 内重组上游实现，但公开 API 应保持精简；libmpv FFI、平台渲染细节不得泄漏给 DubMan app。
+**为什么 renderer 文件暂时留在 `player` 根 package：** 上游渲染器与 Player 的私有状态、回调、锁和生命周期紧密耦合。强行拆成 `internal/render` 会迫使大量内部接口导出或引入循环依赖，反而降低可控性。等移植完成、边界稳定后，再评估是否值得拆包。
+
+示例播放器 UI 依赖上游 MyGo v0.11.1 的旧 DSL，与 DubMan 的 beta.12 不兼容；源码保留并加上 `mygo_player_legacy_demo` 构建标签，避免影响正式包和 CI。播放器内核本身按 beta.12 适配，示例 UI 后续单独迁移。
 
 ## 3. Player 公共 API 设计原则
 
@@ -115,11 +120,11 @@ internal/
 - 确认 MyGo beta.12 对应 API 与上游 v0.11.1 实现的兼容差异。
 
 ### B. 建立独立 player package
-- 先移植 library/FFI/mpv Client，再移植 Player 状态与事件循环。
-- 移植 renderer 抽象、macOS native texture 和 Windows/Linux Bitmap 实现。
+- 已将上游 Player、FFI/mpv Client、平台 renderer、像素处理、截图、轨道和统计代码源码移植进独立 package。
+- 已保留 macOS native texture 和 Windows/Linux Bitmap 渲染路径，并开始适配 MyGo beta.12 的 scene-graph/reactive image 接口。
 - 去除上游 module import，整理为仓库内 `player/` package。
 - 保留 MIT 来源声明与 LGPL 第三方说明。
-- 加入无 libmpv 环境下可运行的单元测试/假边界测试；真实播放测试按平台条件执行。
+- 已移植上游播放器、渲染器、像素正确性、性能基准和 FFI 安全测试；继续修复旧 MyGo UI 测试适配问题，真实播放测试按平台条件执行。
 
 ### C. 外部音轨与统一时钟
 - 实现并验证外部音轨 add/select/disable/remove。
