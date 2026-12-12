@@ -261,6 +261,7 @@ func (a *app) timelineClipTimeEditor() {
 		if err != nil || lineID <= 0 { return }
 		selectedTrackID := ""
 		if parts[1] != audioTrackOriginal { selectedTrackID = "track_version_" + parts[1] }
+		if selectedTrackID == "" { return }
 		var clip model.Clip
 		found := false
 		for _, tr := range a.currentPeek().Timeline.Tracks {
@@ -277,7 +278,8 @@ func (a *app) timelineClipTimeEditor() {
 			sv, es := strconv.ParseFloat(strings.TrimSpace(start.Peek()), 64)
 			ev, ee := strconv.ParseFloat(strings.TrimSpace(end.Peek()), 64)
 			if es != nil || ee != nil || sv < 0 || ev <= sv { return }
-			a.update(func(p *project) { setTimelineClipRange(p, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) })
+			a.update(func(p *project) { setTimelineClipRange(p, selectedTrackID, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) })
+			a.rebuildTimelineVersionAudio(selectedTrackID)
 		}
 		ui.Watch(start.Get, func(_, _ string) { apply() })
 		ui.Watch(end.Get, func(_, _ string) { apply() })
@@ -366,6 +368,7 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, lane ui.Element) 
 				newStart := cl.StartNS + delta
 				if newStart < 0 { newStart = 0 }
 				a.update(func(p *project) { moveTimelineClip(p, trackID, cl.ID, newStart) })
+				a.rebuildTimelineVersionAudio(trackID)
 			}
 		}).
 		Style(
@@ -401,6 +404,7 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, lane ui.Element) 
 							if duration <= 0 { duration = model.SecondsToNS(a.currentPeek().Duration) }
 							delta := int64(float64(ev.Window.X-fromX) / float64(width) * float64(duration))
 							a.update(func(p *project) { trimTimelineClip(p, trackID, cl.ID, delta, left) })
+							a.rebuildTimelineVersionAudio(trackID)
 						}
 					}).
 					Style(s.Dynamic(func() s.Attr { if left { return s.Left(0) }; return s.Right(0) }))
