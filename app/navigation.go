@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"DubMan/internal/playback"
@@ -126,10 +127,20 @@ func (a *app) cancelGeneration() {
 }
 
 func (a *app) closePlayer() {
+	if a.previewCancel != nil {
+		a.previewCancel()
+		a.previewCancel = nil
+	}
+	a.previewJob++
 	if p := a.player.Peek(); p != nil {
 		p.Pause()
 		p.Close()
 		a.player.Set(nil)
+	}
+	a.playerPath = ""
+	if a.previewDir != "" {
+		_ = os.RemoveAll(a.previewDir)
+		a.previewDir = ""
 	}
 }
 
@@ -205,6 +216,7 @@ func (a *app) loadVideo(path string) {
 	// 先暂停再挂上去，进页面停在第一帧，由用户点播放。
 	p.Pause()
 	a.player.Set(p)
+	a.playerPath = path
 	if duration := p.Duration().Seconds(); duration > 0 {
 		a.update(func(project *project) { project.Duration = duration })
 	}
