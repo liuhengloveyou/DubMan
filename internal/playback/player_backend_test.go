@@ -18,9 +18,18 @@ type fakePlayerEngine struct {
 	muted bool
 	closed bool
 	playing bool
+	openStarted chan struct{}
+	allowOpen chan struct{}
 }
 
-func (f *fakePlayerEngine) Open(path string, _ ...player.OpenOptions) error { f.opened = path; return nil }
+func (f *fakePlayerEngine) Open(path string, _ ...player.OpenOptions) error {
+	f.opened = path
+	if f.openStarted != nil {
+		close(f.openStarted)
+		<-f.allowOpen
+	}
+	return nil
+}
 func (f *fakePlayerEngine) Play() error { f.playing = true; return nil }
 func (f *fakePlayerEngine) Pause() error { f.playing = false; return nil }
 func (f *fakePlayerEngine) Stop() error { f.playing = false; return nil }
@@ -105,4 +114,40 @@ func TestPlayerBackendUpdatesExternalTracksWithoutReopeningVideo(t *testing.T) {
 	if !paths[a] || !paths[c] || paths[b] { t.Fatalf("external tracks after update = %v", paths) }
 	if engine.selected == 0 { t.Fatal("selected business track was not restored after replacement") }
 	if err := backend.Close(); err != nil { t.Fatal(err) }
+}
+
+func TestPlayerBackendCloseBeforeOpenPreventsLateInitialization(t *testing.T) {
+	factoryCalled := false
+	backend := NewPlayerBackendWithFactory(func(player.Options) (PlayerEngine, error) {
+		factoryCalled = true
+		return &fakePlayerEngine{}, nil
+	})
+	if err := backend.Close(); err != nil { t.Fatal(err) }
+	err := backend.Open(context.Background(), Source{VideoPath:"movie.mp4"})
+	if err == nil { t.Fatal("Open after Close should fail") }
+	if factoryCalled { t.Fatal("engine factory ran after backend was closed") }
+}
+
+func TestPlayerBackendCloseSerializesWithInFlightOpen(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	engine := &fakePlayerEngine{openStarted:started, allowOpen:release}
+	backend := NewPlayerBackendWithFactory(func(player.Options) (PlayerEngine, error) { return engine, nil })
+
+	openDone := make(chan error, 1)
+	go func() { openDone <- backend.Open(context.Background(), Source{VideoPath:"movie.mp4"}) }()
+	<-started
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- backend.Close() }()
+	select {
+	case err := <-closeDone:
+		t.Fatalf("Close returned while Open was still using the engine: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	close(release)
+	if err := <-openDone; err != nil { t.Fatalf("Open failed: %v", err) }
+	if err := <-closeDone; err != nil { t.Fatalf("Close failed: %v", err) }
+	if !engine.closed { t.Fatal("engine created by in-flight Open was leaked") }
 }
