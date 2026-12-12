@@ -85,9 +85,10 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 				return fmt.Errorf("%w: %s 不是有效音频素材", ErrAssetMissing, cl.AssetID)
 			}
 			mt.Inputs = append(mt.Inputs, mixer.Input{
-				Path:      asset.Path,
-				StartNS:   cl.StartNS,
-				EndNS:     cl.StartNS + cl.DurationNS(),
+				Path:       asset.Path,
+				StartNS:    cl.StartNS,
+				EndNS:      cl.StartNS + cl.DurationNS(),
+				SourceInNS: cl.SourceInNS,
 				Volume:    cl.Volume,
 				FadeInNS:  cl.FadeInNS,
 				FadeOutNS: cl.FadeOutNS,
