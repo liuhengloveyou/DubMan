@@ -423,6 +423,8 @@ func sameTrackPath(a, b string) bool {
 }
 
 func (b *PlayerBackend) Close() error {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
 	b.mu.Lock()
 	p := b.engine
 	b.engine = nil

@@ -145,6 +145,18 @@ func (c *Controller) SelectAudioTrack(id string) error {
 	return selector.SelectAudioTrack(id)
 }
 
+// UpdateAudioTracks applies external audio additions/removals/replacements in the active video session.
+func (c *Controller) UpdateAudioTracks(tracks []AudioTrackSource) error {
+	c.mu.Lock()
+	backend := c.backend
+	c.mu.Unlock()
+	updater, ok := backend.(interface{ UpdateAudioTracks([]AudioTrackSource) error })
+	if !ok {
+		return errors.New("当前播放后端不支持动态音轨更新")
+	}
+	return updater.UpdateAudioTracks(tracks)
+}
+
 func (c *Controller) start(ctx context.Context, mode Mode, source Source, positionNS int64) error {
 	c.mu.Lock()
 	old := c.detachLocked()

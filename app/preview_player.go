@@ -28,10 +28,27 @@ func (a *app) computePlaybackIdentity() string {
 func videoSourceIdentity(p project) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s|", p.VideoPath)
+	revisions := make(map[string]int64, len(p.Assets))
+	for _, asset := range p.Assets {
+		revisions[asset.Path] = asset.Revision
+	}
 	for _, track := range p.AudioTracks {
-		fmt.Fprintf(&b, "%s:%s;", track.ID, track.File)
+		fmt.Fprintf(&b, "%s:%s:%d;", track.ID, track.File, revisions[track.File])
 	}
 	return b.String()
+}
+
+func audioTrackSources(p project) []playback.AudioTrackSource {
+	revisions := make(map[string]int64, len(p.Assets))
+	for _, asset := range p.Assets {
+		revisions[asset.Path] = asset.Revision
+	}
+	tracks := make([]playback.AudioTrackSource, 0, len(p.AudioTracks))
+	for _, track := range p.AudioTracks {
+		if track.ID == "" || track.File == "" { continue }
+		tracks = append(tracks, playback.AudioTrackSource{ID:track.ID, Path:track.File, Revision:revisions[track.File]})
+	}
+	return tracks
 }
 
 // refreshPreview 只在媒体源/音轨素材集合变化时重开媒体。
@@ -50,7 +67,15 @@ func (a *app) refreshPreview(identity string) {
 
 	sourceIdentity := videoSourceIdentity(p)
 	snap := a.playback.Snapshot()
-	if snap.Mode == playback.ModeVideo && (snap.State == playback.StatePlaying || snap.State == playback.StatePaused) && a.playerPath == p.VideoPath && a.playerSourceIdentity == sourceIdentity {
+	if snap.Mode == playback.ModeVideo && (snap.State == playback.StatePlaying || snap.State == playback.StatePaused) && a.playerPath == p.VideoPath {
+		if a.playerSourceIdentity != sourceIdentity {
+			if err := a.playback.UpdateAudioTracks(audioTrackSources(p)); err != nil {
+				a.playbackError.Set(err.Error())
+				ui.Current().Toast("更新配音音轨失败：" + err.Error())
+				return
+			}
+			a.playerSourceIdentity = sourceIdentity
+		}
 		if err := a.playback.SelectAudioTrack(a.audioTrackSel.Peek()); err != nil {
 			a.playbackError.Set(err.Error())
 			ui.Current().Toast("切换音轨失败：" + err.Error())
@@ -86,12 +111,9 @@ func (a *app) openVideoSource(path string, preserve bool) {
 		StartPaused: true,
 		SelectedAudioTrack: a.audioTrackSel.Peek(),
 	}
-	available := make(map[string]bool, len(cur.AudioTracks))
-	for _, track := range cur.AudioTracks {
-		if track.ID == "" || track.File == "" {
-			continue
-		}
-		source.AudioTracks = append(source.AudioTracks, playback.AudioTrackSource{ID: track.ID, Path: track.File})
+	source.AudioTracks = audioTrackSources(cur)
+	available := make(map[string]bool, len(source.AudioTracks))
+	for _, track := range source.AudioTracks {
 		available[track.ID] = true
 	}
 	if source.SelectedAudioTrack != "" && source.SelectedAudioTrack != audioTrackOriginal && !available[source.SelectedAudioTrack] {

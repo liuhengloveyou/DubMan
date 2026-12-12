@@ -35,6 +35,15 @@ func (f *fakePlayerEngine) AddAudioFile(path string) error {
 	f.tracks = append(f.tracks, player.Track{ID:int64(len(f.tracks)+10), Type:player.TrackAudio, External:true, ExternalFilename:path})
 	return nil
 }
+func (f *fakePlayerEngine) RemoveAudioTrack(id int64) error {
+	for i, track := range f.tracks {
+		if track.ID == id {
+			f.tracks = append(f.tracks[:i], f.tracks[i+1:]...)
+			return nil
+		}
+	}
+	return nil
+}
 func (f *fakePlayerEngine) SelectAudioTrack(id int64) error { f.selected = id; return nil }
 func (f *fakePlayerEngine) DisableAudioTrack() error { f.selected = 0; return nil }
 func (f *fakePlayerEngine) Close() error { f.closed = true; return nil }
@@ -70,4 +79,30 @@ func TestPlayerBackendRejectsDuplicateBusinessTrackIDs(t *testing.T) {
 	})
 	if err == nil { t.Fatal("expected duplicate track ID error") }
 	if !engine.closed { t.Fatal("engine should be closed after invalid source") }
+}
+
+func TestPlayerBackendUpdatesExternalTracksWithoutReopeningVideo(t *testing.T) {
+	engine := &fakePlayerEngine{tracks: []player.Track{{ID:1, Type:player.TrackAudio, Default:true}}}
+	backend := NewPlayerBackendWithFactory(func(player.Options) (PlayerEngine, error) { return engine, nil })
+	a := filepath.Join(t.TempDir(), "a.wav")
+	b := filepath.Join(t.TempDir(), "b.wav")
+	c := filepath.Join(t.TempDir(), "c.wav")
+	if err := backend.Open(context.Background(), Source{VideoPath:"movie.mp4", AudioTracks:[]AudioTrackSource{
+		{ID:"voice-a",Path:a,Revision:1},{ID:"voice-b",Path:b,Revision:1},
+	}}); err != nil { t.Fatal(err) }
+	if err := backend.SelectAudioTrack("voice-a"); err != nil { t.Fatal(err) }
+	videoOpenCount := engine.opened
+	if err := backend.UpdateAudioTracks([]AudioTrackSource{
+		{ID:"voice-a",Path:a,Revision:2},
+		{ID:"voice-c",Path:c,Revision:1},
+	}); err != nil { t.Fatal(err) }
+	if engine.opened != videoOpenCount || engine.opened != "movie.mp4" {
+		t.Fatalf("video was reopened or replaced: %q", engine.opened)
+	}
+	if len(engine.tracks) != 3 { t.Fatalf("tracks = %+v, want embedded + 2 external", engine.tracks) }
+	paths := map[string]bool{}
+	for _, track := range engine.tracks { if track.External { paths[track.ExternalFilename] = true } }
+	if !paths[a] || !paths[c] || paths[b] { t.Fatalf("external tracks after update = %v", paths) }
+	if engine.selected == 0 { t.Fatal("selected business track was not restored after replacement") }
+	if err := backend.Close(); err != nil { t.Fatal(err) }
 }
