@@ -17,6 +17,7 @@ type fakeBackend struct {
 	stopped int
 	closed  int
 	seeks   []int64
+	rates   []float64
 
 	endFn   func()
 	endOffs int
@@ -73,6 +74,7 @@ func (f *fakeBackend) DurationNS() int64 {
 }
 func (f *fakeBackend) SetVolume(float64) error { return nil }
 func (f *fakeBackend) SetMuted(bool) error     { return nil }
+func (f *fakeBackend) SetRate(rate float64) error { f.mu.Lock(); f.rates = append(f.rates, rate); f.mu.Unlock(); return nil }
 func (f *fakeBackend) OnEnd(fn func()) func() {
 	f.mu.Lock()
 	f.endFn = fn
@@ -278,16 +280,14 @@ func TestSyncTimelineReuseAndDrift(t *testing.T) {
 	if err := c.SyncTimeline(context.Background(), "track-1", src, 50_000_000, 80_000_000); err != nil {
 		t.Fatal(err)
 	}
-	if len(b.seeks) != 0 {
-		t.Fatalf("small drift should not seek: %+v", b.seeks)
-	}
+	if len(b.seeks) != 0 { t.Fatalf("small drift should not seek: %+v", b.seeks) }
+	if len(b.rates) == 0 || b.rates[len(b.rates)-1] <= 1 { t.Fatalf("audio should gently speed up when video leads: %+v", b.rates) }
 	// 视频位置 2s：超出阈值，触发一次 Seek，且不重建后端。
 	if err := c.SyncTimeline(context.Background(), "track-1", src, 2_000_000_000, 80_000_000); err != nil {
 		t.Fatal(err)
 	}
-	if len(b.seeks) != 1 || b.seeks[0] != 2_000_000_000 {
-		t.Fatalf("large drift seek missing: %+v", b.seeks)
-	}
+	if len(b.seeks) != 1 || b.seeks[0] != 2_000_000_000 { t.Fatalf("large drift seek missing: %+v", b.seeks) }
+	if len(b.rates) < 2 || b.rates[len(b.rates)-1] != 1 { t.Fatalf("large drift should reset rate before seek: %+v", b.rates) }
 	if len(*bs) != 1 {
 		t.Fatalf("session was rebuilt: %d backends", len(*bs))
 	}
