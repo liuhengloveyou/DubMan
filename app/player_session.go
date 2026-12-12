@@ -63,8 +63,8 @@ func audioTrackSources(p project) []playback.AudioTrackSource {
 	return tracks
 }
 
-// refreshPreview 只在媒体源/音轨素材集合变化时重开媒体。
-// 单纯切换原声或配音版本时只切换 libmpv 音轨，不重开视频。
+// refreshPreview 将当前项目状态同步到唯一视频会话。
+// 视频路径变化才重开 Player；配音轨新增、删除、Revision 替换和选择均在原会话内完成。
 func (a *app) refreshPreview(identity string) {
 	if identity == a.playbackIdentity {
 		return

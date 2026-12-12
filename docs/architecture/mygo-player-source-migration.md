@@ -81,15 +81,15 @@ app/                         # 编辑器 UI 与业务交互
 
 ## 4. DubMan 必需的外部音频轨能力
 
-上游公开 API 目前提供内嵌音轨枚举/切换，但没有完整公开 DubMan 所需的外部音频轨生命周期接口。移植后必须补充并测试：
+上游播放器已补齐 DubMan 所需的外部音频轨生命周期接口，并由播放后端封装业务 ID 到当前 libmpv TrackID 的映射：
 
-- `AddAudioFile(path, mode) (TrackID, error)`：通过 libmpv `audio-add` 添加外部音频，明确 select/auto/cached 行为。
+- `AddAudioFile(path) error`：通过 libmpv `audio-add` 添加外部音频；TrackID 从实际 `track-list` 异步解析，不猜测或硬编码。
 - `SelectAudioTrack(id) error`：选择指定音轨。
 - `DisableAudioTrack() error`：禁用声音输出。
-- `RemoveAudioFile(id) error`：通过可验证的 mpv 命令/属性移除对应外部音轨。
+- `RemoveAudioTrack(id int64) error`：通过 libmpv `audio-remove` 移除当前会话的外部音轨。
 - `AudioTracks() []Track`：统一返回内嵌和外部轨道，包含稳定的当前会话 ID、来源、文件路径、标题、语言和 Selected 状态。
 
-不能假设 mpv 的 track ID 在重新 Open 后仍稳定。DubMan 侧保存的轨道业务 ID 与播放器当前会话 TrackID 必须分离。外部轨添加/删除后以 `track-list` 的实际事件/属性为准，处理异步更新、重复添加、路径规范化、文件缺失、媒体切换和 Close 竞态。若 mpv 对单轨移除能力存在限制，必须先验证可行命令及其副作用，再确定替代策略，不能伪造 Remove API。
+不能假设 mpv 的 track ID 在重新 Open 后仍稳定。DubMan 侧保存稳定的轨道业务 ID；播放器当前会话 TrackID 通过 `track-list` 和外部文件路径解析。`PlayerBackend.UpdateAudioTracks` 支持新增、删除、同路径内容 Revision 替换，并在删除当前选中配音时回退原声。打开/关闭、音轨更新和切换由同一把操作锁串行化。
 
 ## 5. DubMan 播放编排接入
 
@@ -138,8 +138,8 @@ app/                         # 编辑器 UI 与业务交互
 - 已移植上游播放器、渲染器、像素正确性、性能基准和 FFI 安全测试；继续修复旧 MyGo UI 测试适配问题，真实播放测试按平台条件执行。
 
 ### C. 外部音轨与统一时钟
-- 实现并验证外部音轨 add/select/disable/remove。
-- 一个 Player 实例内完成视频、原声、配音的切换。
+- 已实现外部音轨 add/select/disable/remove，并覆盖动态新增、删除、Revision 替换和删除当前选中轨后的原声回退。
+- 已在一个 Player 实例内完成视频、原声、配音的切换；选择音轨不重新打开视频。
 - 验证反复切换、Seek、暂停/恢复、EOF、重新 Open 和 Close。
 - 检查 track-list 更新顺序、AVSync、丢帧与长时间播放表现。
 
@@ -147,7 +147,7 @@ app/                         # 编辑器 UI 与业务交互
 - 增加 PlayerBackend/播放编排接口，保持现有 UI 行为和 Controller 的必要稳定性。
 - 已将 app 视频预览接入 PlayerBackend：原视频与全部配音版本作为外部音轨进入同一会话；初次打开暂停，恢复/Seek/音轨切换统一走 Controller。
 - 验收原声/多条配音轨切换、播放头、台词高亮、时间轴定位、逐句生成后预览、项目重开和导出。
-- 已删除旧 muxed preview manager 和预览临时文件生命周期；后续继续清理遗留的双播放器跟随接口与过时测试。
+- 已删除旧 muxed preview manager、预览临时文件生命周期和双播放器跟随接口；`ModeTimeline`、`SyncTimeline`、`FollowClock` 及旧同步测试均已清理。
 
 ## 9. 首轮回归清单
 
