@@ -199,3 +199,25 @@ func TestNSToSamplesRoundsWithoutMultiplicationOverflow(t *testing.T) {
 	if got := nsToSamples(10_416_667, 48_000); got != 500 { t.Fatalf("half-millisecond = %d samples, want 500", got) }
 	if got := nsToSamples(86_400_000_000_000, 48_000); got != 4_147_200_000 { t.Fatalf("one day = %d samples", got) }
 }
+
+func TestBuildFilterPlanAppliesPitchPreservingPlaybackRate(t *testing.T) {
+	cfg := cfgWithTracks(3_000_000_000,
+		Track{Enabled: true, Volume: 1, Inputs: []Input{{
+			Path: "/take.wav", StartNS: 1_000_000_000, EndNS: 3_000_000_000,
+			SourceInNS: 500_000_000, SourceOutNS: 4_500_000_000, PlaybackRate: 2,
+		}}},
+	)
+	p, err := buildFilterPlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.filter, "atrim=start=0.5:end=4.5") {
+		t.Fatalf("mixer did not use exact source range: %s", p.filter)
+	}
+	if !strings.Contains(p.filter, "atempo=2") {
+		t.Fatalf("mixer did not apply pitch-preserving 2x tempo: %s", p.filter)
+	}
+	if !strings.Contains(p.filter, "adelay=48000S:all=1") {
+		t.Fatalf("timeline placement changed: %s", p.filter)
+	}
+}
