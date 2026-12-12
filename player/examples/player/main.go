@@ -1,3 +1,5 @@
+//go:build mygo_player_legacy_demo
+
 // Example player demonstrates DubMan/player in a MyGo native
 // UI window on macOS (zero-copy IOSurface -> Metal), Windows and Linux
 // (software render API -> ui.Bitmap): MKV playback, multi-audio track
