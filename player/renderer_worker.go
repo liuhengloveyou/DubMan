@@ -5,7 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/arixbit/mygo-player/internal/mpv"
+	"DubMan/player/internal/mpv"
 )
 
 const defaultSWAutoMaxDim = 1920
