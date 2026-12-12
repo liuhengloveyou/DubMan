@@ -9,9 +9,10 @@ import (
 	"time"
 
 	"DubMan/internal/model"
-	"DubMan/internal/playback"
+	"DubMan/internal/render"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/video"
 )
 
 // 多音轨：每次生成完成，都会把当时的配音合成一条新的音轨版本，保留下来。
@@ -96,7 +97,7 @@ func (a *app) selectAudioTrack(id string) {
 		p.Timeline.Version++
 	})
 	a.audioTrackSel.Set(id)
-	a.syncDubPlayback(a.positionPeek())
+	a.refreshTimelinePreview()
 }
 
 // toggleAudioTrack 保留片段点击时“再次点击取消选择”的交互。
@@ -108,7 +109,114 @@ func (a *app) toggleAudioTrack(id string) {
 	a.selectAudioTrack(id)
 }
 
-// selectedTrackFile 返回选中音轨的 WAV 路径；原声或文件缺失时返回空。
+// refreshTimelinePreview 将当前 Timeline 版本编译为临时 MP4，并由单个系统 VideoPlayer 播放。
+// 选中原声时直接播放源视频；选中配音版本时，视频画面与时间轴混音进入同一个媒体会话。
+func (a *app) refreshTimelinePreview() {
+	if a.openID.Peek() == "" { return }
+	p := a.currentPeek()
+	if p.VideoPath == "" { return }
+
+	if a.previewCancel != nil {
+		a.previewCancel()
+		a.previewCancel = nil
+	}
+	a.previewJob++
+	job := a.previewJob
+
+	selected := a.audioTrackSel.Peek()
+	if selected == audioTrackOriginal {
+		if a.playerPath == p.VideoPath {
+			if player := a.player.Peek(); player != nil { player.SetMuted(false) }
+			return
+		}
+		position, playing := a.positionPeek(), false
+		if player := a.player.Peek(); player != nil { playing = player.Playing() }
+		if err := a.switchVideoSource(p.VideoPath, position, playing, ""); err != nil {
+			ui.Current().Toast("切回原声失败：" + err.Error())
+		}
+		return
+	}
+
+	selectedTrack := false
+	for _, tr := range p.Timeline.Tracks {
+		if audioVersionTrackID(&p, tr.ID) == selected && tr.Enabled && !tr.Muted {
+			selectedTrack = true
+			break
+		}
+	}
+	if !selectedTrack {
+		ui.Current().Toast("所选配音版本没有对应的启用时间轴轨道")
+		return
+	}
+	if a.renderer == nil { return }
+
+	position, playing := a.positionPeek(), false
+	if player := a.player.Peek(); player != nil {
+		playing = player.Playing()
+		// 预览编译期间不允许旧视频/旧版本继续发声；画面可继续播放。
+		player.SetMuted(true)
+	}
+	dir, err := a.tempDir("timeline-preview")
+	if err != nil {
+		ui.Current().Toast("创建预览目录失败：" + err.Error())
+		return
+	}
+	output := filepath.Join(dir, "preview.mp4")
+	ctx, cancel := context.WithCancel(context.Background())
+	a.previewCancel = cancel
+	uiContext := ui.Current()
+	projectSnapshot := p
+	go func() {
+		err := a.renderer.Render(ctx, render.Config{
+			Project: projectSnapshot, OutputPath: output, DurationNS: projectSnapshot.Timeline.DurationNS,
+		}, nil)
+		uiContext.Post(func() {
+			if job != a.previewJob || ctx.Err() != nil {
+				_ = os.RemoveAll(dir)
+				return
+			}
+			a.previewCancel = nil
+			if err != nil {
+				_ = os.RemoveAll(dir)
+				ui.Current().Toast("生成时间轴预览失败：" + err.Error())
+				return
+			}
+			// 编译期间用户仍可播放、暂停或拖动播放头；以切换源时的实时位置和状态为准。
+			latestPosition, latestPlaying := a.positionPeek(), false
+			if player := a.player.Peek(); player != nil { latestPlaying = player.Playing() }
+			if err := a.switchVideoSource(output, latestPosition, latestPlaying, dir); err != nil {
+				_ = os.RemoveAll(dir)
+				ui.Current().Toast("打开时间轴预览失败：" + err.Error())
+			}
+		})
+	}()
+}
+
+// switchVideoSource 以原子方式切换系统视频播放器，保留播放位置和播放/暂停状态。
+// 只有新播放器打开成功后才关闭旧播放器；旧预览目录在旧播放器关闭后清理。
+func (a *app) switchVideoSource(path string, position float64, playing bool, previewDir string) error {
+	next, err := video.Open(path)
+	if err != nil { return err }
+	next.Pause()
+	next.SetMuted(false)
+	if position > 0 { next.Seek(time.Duration(position * float64(time.Second))) }
+
+	old := a.player.Peek()
+	oldDir := a.previewDir
+	a.player.Set(next)
+	a.playerPath = path
+	a.previewDir = previewDir
+	if old != nil {
+		old.Pause()
+		old.Close()
+	}
+	if oldDir != "" && oldDir != previewDir { _ = os.RemoveAll(oldDir) }
+	if playing { next.Play() }
+	return nil
+}
+
+// selectedTrackFile 返回选中音轨的 WAV 路径；仅用于无 Timeline 的旧项目兼容导出/试听。
+
 func (a *app) selectedTrackFile() string {
 	id := a.audioTrackSel.Peek()
 	if id == audioTrackOriginal {
