@@ -44,6 +44,10 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test ./app -run TestSampleAuditionDoesNotReplaceVideoControllerSession
+      - name: Test playhead media clock integration
+        env:
+          CGO_ENABLED: "1"
+        run: go test ./app -run TestSyncPlaybackUIUsesControllerMediaPosition
       - name: Test
         env:
           CGO_ENABLED: "1"
