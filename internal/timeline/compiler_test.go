@@ -197,3 +197,23 @@ func TestCompilerCarriesPlaybackRateAndRejectsUnsupportedRate(t *testing.T) {
 		t.Fatalf("unsupported playback rate error = %v, want ErrInvalidClip", err)
 	}
 }
+
+func TestCompilerCarriesClipMuteState(t *testing.T) {
+	tl := model.Timeline{DurationNS: 2_000_000_000, Tracks: []model.Track{{
+		Type: model.TrackAudio, Enabled: true, Volume: 1,
+		Clips: []model.Clip{
+			{ID: "muted", AssetID: "a", SourceOutNS: 500_000_000, Muted: true, Enabled: true},
+			{ID: "audible", AssetID: "a", StartNS: 500_000_000, SourceOutNS: 1_000_000_000, Enabled: true},
+		},
+	}}}
+	assets := []model.Asset{{ID: "a", Type: model.AssetAudio, Path: "/a.wav", DurationNS: 1_000_000_000}}
+	fm := &fakeMixer{}
+	cmp := NewCompiler(fm, NewResolver(assets))
+	if err := cmp.CompileAudio(context.Background(), tl, filepath.Join(t.TempDir(), "mix.wav"), nil); err != nil {
+		t.Fatal(err)
+	}
+	inputs := fm.gotConfig.Tracks[0].Inputs
+	if len(inputs) != 2 || !inputs[0].Muted || inputs[1].Muted {
+		t.Fatalf("clip mute state was not preserved: %+v", inputs)
+	}
+}
