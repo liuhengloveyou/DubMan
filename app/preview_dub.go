@@ -290,10 +290,9 @@ func (a *app) syncDubPlayback(pos float64) {
 	posNS := int64(pos * float64(time.Second))
 
 	if !playing {
-		// 视频暂停：暂停跟随会话；恢复时由下面的分支先 Seek 对齐再 Resume。
-		if inSession && snap.State == playback.StatePlaying {
-			_ = a.playback.Pause()
-		}
+		// 视频暂停：暂停音频时钟，避免后台音频继续跑；视频恢复原速。
+		if p != nil { p.SetRate(1) }
+		if inSession && snap.State == playback.StatePlaying { _ = a.playback.Pause() }
 		return
 	}
 
@@ -301,10 +300,27 @@ func (a *app) syncDubPlayback(pos float64) {
 	if inSession && snap.State == playback.StatePaused {
 		_ = a.playback.Seek(posNS)
 		_ = a.playback.Resume()
+		if p != nil { p.SetRate(1) }
 		return
 	}
 
-	// 播放中 / 换轨：以视频为主时钟做漂移校正（同 key 复用会话，换 key 重建）。
+	if inSession && snap.State == playback.StatePlaying {
+		// 音频设备时钟推进更稳定；视频按它的时间轻微变速跟随，
+		// 只有超出容差才 Seek，避免反复跳画面。
+		correction := playback.FollowClock(snap.PositionNS, posNS, dubDriftNS)
+		if p != nil {
+			if correction.Seek {
+				p.SetRate(1)
+				p.Seek(time.Duration(correction.SeekNS))
+			} else {
+				p.SetRate(correction.Rate)
+			}
+		}
+		return
+	}
+
+	// 首次播放或换轨：先把配音音频定位到当前视频位置，再由音频时钟主导。
+	if p != nil { p.SetRate(1) }
 	src := playback.Source{AudioPath: file}
 	_ = a.playback.SyncTimeline(context.Background(), sel, src, posNS, dubDriftNS)
 }
