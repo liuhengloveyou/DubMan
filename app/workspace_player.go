@@ -362,7 +362,10 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, lane ui.Element) 
 		Label("配音片段，拖动可调整位置").
 		Tooltip(fmt.Sprintf("开始 %.3fs · 结束 %.3fs · 时长 %.3fs", model.NStoSeconds(cl.StartNS), model.NStoSeconds(cl.EndNS()), model.NStoSeconds(cl.DurationNS()))).
 		OnClick(func() {
-			if strings.HasPrefix(trackID, "track_version_") { a.audioTrackSel.Set(strings.TrimPrefix(trackID, "track_version_")) }
+			if strings.HasPrefix(trackID, "track_version_") {
+				versionID := strings.TrimPrefix(trackID, "track_version_")
+				if a.audioTrackSel.Peek() != versionID { a.audioTrackSel.Set(versionID); a.syncDubPlayback(a.positionPeek()) }
+			}
 			if lineID > 0 { a.selectLine(lineID); a.revealLine(lineID) }
 		}).
 		OnPointer(func(ev ui.PointerEvent) {
