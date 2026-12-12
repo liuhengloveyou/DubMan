@@ -43,7 +43,7 @@ type app struct {
 	engine             engine.Service
 	media              *media.Service
 	timelineMixer      mixer.Mixer
-	playback           *playback.Controller // 唯一的播放控制入口
+	playback           *playback.Controller // 独立音频试听会话；视频预览由单个 VideoPlayer 承载
 	downloader         *download.Downloader
 	recorder           voicerec.Recorder
 	userData           string
@@ -88,7 +88,7 @@ type app struct {
 	scriptPanelW *ui.Signal[float32] // 台词与角色面板宽度，可拖拽调整
 
 	// 音轨选择：视频播放时选中的音轨（原声 / 每次生成的配音版本）。
-	// 跟随播放由统一的 playback.Controller 管理，不再单独持有播放器。
+	// 配音版本通过 Timeline 编译成 muxed preview，由同一个 VideoPlayer 播放。
 	audioTrackSel *ui.Signal[string]
 	// 模型列表的用途标签页（tts / vc / asr），设置页与模型弹窗共用。
 	modelListTab *ui.Signal[string]
