@@ -46,6 +46,10 @@ type Clip struct {
 	SourceInNS int64
 	SourceOutNS int64
 
+	// PlaybackRate 是素材播放速度；0 表示旧项目默认的 1.0 倍。
+	// 允许范围由 Timeline Compiler 校验，默认使用保音高的 atempo。
+	PlaybackRate float64
+
 	Volume   float64
 	FadeInNS  int64
 	FadeOutNS int64
@@ -53,8 +57,24 @@ type Clip struct {
 	Enabled bool
 }
 
-// DurationNS 返回片段在时间轴上的时长（等于使用素材的时长）。
-func (c Clip) DurationNS() int64 { return c.SourceOutNS - c.SourceInNS }
+// EffectivePlaybackRate 返回有效播放速度；0 是旧项目序列化字段的默认值，按 1 倍处理。
+func (c Clip) EffectivePlaybackRate() float64 {
+	if c.PlaybackRate == 0 {
+		return 1
+	}
+	return c.PlaybackRate
+}
+
+// DurationNS 返回片段在时间轴上的时长。源素材时长除以播放速度，
+// 使用四舍五入到纳秒，避免浮点秒在时间轴上累计误差。
+func (c Clip) DurationNS() int64 {
+	sourceDuration := c.SourceOutNS - c.SourceInNS
+	rate := c.EffectivePlaybackRate()
+	if sourceDuration <= 0 || rate <= 0 {
+		return 0
+	}
+	return int64(float64(sourceDuration)/rate + 0.5)
+}
 
 // EndNS 返回片段在时间轴上的结束位置。
 func (c Clip) EndNS() int64 { return c.StartNS + c.DurationNS() }
@@ -96,6 +116,9 @@ func (t *Timeline) Normalize() {
 			}
 			if cl.SourceOutNS < cl.SourceInNS {
 				cl.SourceOutNS = cl.SourceInNS
+			}
+			if cl.PlaybackRate == 0 {
+				cl.PlaybackRate = 1
 			}
 			if cl.FadeInNS < 0 {
 				cl.FadeInNS = 0
