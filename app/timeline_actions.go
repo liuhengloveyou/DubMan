@@ -182,8 +182,10 @@ func setTimelineClipRange(p *project, lineID int, startNS, endNS int64) bool {
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
 			if cl.LineID != lineKey { continue }
+			newOut := cl.SourceInNS + (endNS - startNS)
+			for _, asset := range p.Assets { if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS { return false } }
 			cl.StartNS = startNS
-			cl.SourceOutNS = cl.SourceInNS + (endNS - startNS)
+			cl.SourceOutNS = newOut
 			p.Timeline.Version++
 			return true
 		}
