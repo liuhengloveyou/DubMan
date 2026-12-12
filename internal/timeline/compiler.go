@@ -102,6 +102,7 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 				StartNS:    cl.StartNS,
 				EndNS:      cl.StartNS + cl.DurationNS(),
 				SourceInNS: cl.SourceInNS,
+				SourceOutNS: cl.SourceOutNS,
 				PlaybackRate: playbackRate,
 				Volume:     cl.Volume,
 				FadeInNS:   cl.FadeInNS,
