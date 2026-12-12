@@ -110,6 +110,9 @@ func (a *app) prepareEngine() bool {
 // runGeneration 按顺序合成范围内还没生成的句子；输入没变的已生成句子
 // 直接复用现有音频，不重复烧 GPU。onlyLine / onlySpeaker 为空表示全项目。
 func (a *app) runGeneration(projectID string, onlyLine int, onlySpeaker string, force bool) {
+	// 每次点生成都重新来过：删掉本轮范围内上一轮的配音文件和临时残留，
+	// 清空句子状态。这样进度从 0 逐句推进，不会一进来就是满格。
+	a.clearTakesForGeneration(projectID, onlyLine, onlySpeaker)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.generationCancel = cancel
 	a.generating.Set(true)
@@ -244,6 +247,53 @@ func (a *app) runGeneration(projectID string, onlyLine int, onlySpeaker string, 
 		}
 		c.Post(func() { a.finishGeneration(projectID, onlyLine, onlySpeaker, synthesized, firstErr) })
 	}()
+}
+
+// clearTakesForGeneration 在每轮生成开始前调用：删除本轮范围内上一次生成的
+// 配音文件与临时残留（含中断遗留的 .partial），并清空这些句子的结果状态。
+// 这样每次点「生成」都是从零开始，进度条也随逐句合成从 0 推进到 100%。
+// onlyLine / onlySpeaker 与 runGeneration 一致：0 / 空表示整项目。
+func (a *app) clearTakesForGeneration(projectID string, onlyLine int, onlySpeaker string) {
+	list := append([]project(nil), a.projects.Peek()...)
+	changed := false
+	for i := range list {
+		if list[i].ID != projectID {
+			continue
+		}
+		dir := filepath.Join(a.userData, "takes", projectID)
+		for j := range list[i].Lines {
+			ln := &list[i].Lines[j]
+			if onlyLine != 0 && ln.ID != onlyLine {
+				continue
+			}
+			if onlySpeaker != "" && ln.SpeakerID != onlySpeaker {
+				continue
+			}
+			// 删除当前绑定声音对应的成稿与临时文件；文件名是 {lineID}-{voiceID}.wav，
+			// 声音换过会留下旧 voiceID 的文件，这里用行号前缀一并清掉，避免堆积。
+			if ln.TakePath != "" {
+				_ = os.Remove(ln.TakePath)
+				_ = os.Remove(ln.TakePath + ".partial")
+			}
+			if entries, err := os.ReadDir(dir); err == nil {
+				prefix := fmt.Sprintf("%d-", ln.ID)
+				for _, e := range entries {
+					if strings.HasPrefix(e.Name(), prefix) {
+						_ = os.Remove(filepath.Join(dir, e.Name()))
+					}
+				}
+			}
+			if ln.Status != takePending || ln.TakePath != "" || ln.TakeSig != "" || ln.TakeError != "" || ln.TakeDuration != 0 || ln.TakeVoice != "" {
+				ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takePending, "", "", 0, "", ""
+				changed = true
+			}
+		}
+	}
+	// 状态变了才写回，避免无意义地触发整棵 UI 重绘与落盘。
+	if changed {
+		a.projects.Set(list)
+		a.persist()
+	}
 }
 
 // takeSignature 是决定一句配音结果的全部输入：文本、声音（样本文件、
