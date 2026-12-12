@@ -1,5 +1,7 @@
 package model
 
+import "math"
+
 // TrackType 区分视频轨与音频轨。
 type TrackType string
 
@@ -69,35 +71,82 @@ func (c Clip) EffectivePlaybackRate() float64 {
 // DurationNS 返回片段在时间轴上的时长。源素材时长除以播放速度，
 // 使用四舍五入到纳秒，避免浮点秒在时间轴上累计误差。
 func (c Clip) DurationNS() int64 {
-	sourceDuration := c.SourceOutNS - c.SourceInNS
+	if c.SourceInNS < 0 || c.SourceOutNS <= c.SourceInNS {
+		return 0
+	}
 	rate := c.EffectivePlaybackRate()
-	if sourceDuration <= 0 || rate <= 0 {
+	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return 0
 	}
-	return int64(float64(sourceDuration)/rate + 0.5)
+	duration := float64(c.SourceOutNS-c.SourceInNS) / rate
+	if duration <= 0 || duration >= float64(math.MaxInt64) {
+		return 0
+	}
+	return int64(math.Round(duration))
 }
 
-// EndNS 返回片段在时间轴上的结束位置。
-func (c Clip) EndNS() int64 { return c.StartNS + c.DurationNS() }
+// EndNS 返回片段在时间轴上的结束位置；非法或溢出时返回 0。
+func (c Clip) EndNS() int64 {
+	duration := c.DurationNS()
+	if c.StartNS < 0 || duration <= 0 || c.StartNS > math.MaxInt64-duration {
+		return 0
+	}
+	return c.StartNS + duration
+}
 
-// NSToSamples 把纳秒时间换算成采样点数。
+// NSToSamples 把非负纳秒时间换算成最接近的采样点数。
+// 采用拆分乘法，避免长时间轴直接 ns*sampleRate 溢出；
+// 超出 int64 表示范围时饱和到 MaxInt64。
 func NSToSamples(ns int64, sampleRate int) int64 {
-	if sampleRate <= 0 {
+	if ns <= 0 || sampleRate <= 0 {
 		return 0
 	}
-	return ns * int64(sampleRate) / 1_000_000_000
+	rate := int64(sampleRate)
+	if rate > math.MaxInt64/1_000_000_000 {
+		return math.MaxInt64
+	}
+	whole, rem := ns/1_000_000_000, ns%1_000_000_000
+	if whole > math.MaxInt64/rate {
+		return math.MaxInt64
+	}
+	base := whole * rate
+	fraction := (rem*rate + 500_000_000) / 1_000_000_000
+	if base > math.MaxInt64-fraction {
+		return math.MaxInt64
+	}
+	return base + fraction
 }
 
-// SamplesToNS 把采样点数换算成纳秒时间。
+// SamplesToNS 把非负采样点数换算成最接近的纳秒；
+// 超出 int64 表示范围时饱和到 MaxInt64。
 func SamplesToNS(samples int64, sampleRate int) int64 {
-	if sampleRate <= 0 {
+	if samples <= 0 || sampleRate <= 0 {
 		return 0
 	}
-	return samples * 1_000_000_000 / int64(sampleRate)
+	rate := int64(sampleRate)
+	whole, rem := samples/rate, samples%rate
+	if whole > math.MaxInt64/1_000_000_000 || rate > math.MaxInt64/1_000_000_000 {
+		return math.MaxInt64
+	}
+	base := whole * 1_000_000_000
+	fraction := (rem*1_000_000_000 + rate/2) / rate
+	if base > math.MaxInt64-fraction {
+		return math.MaxInt64
+	}
+	return base + fraction
 }
 
 // SecondsToNS 把秒（float64）换算成纳秒。仅用于读取旧的 float64 字段。
-func SecondsToNS(sec float64) int64 { return int64(sec * 1_000_000_000) }
+func SecondsToNS(sec float64) int64 {
+	if sec <= 0 || math.IsNaN(sec) || math.IsInf(sec, 0) {
+		return 0
+	}
+	ns := sec * 1_000_000_000
+	if ns >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(math.Round(ns))
+}
 
 // NStoSeconds 把纳秒换算成秒（float64），用于 UI 展示与兼容旧接口。
 func NStoSeconds(ns int64) float64 { return float64(ns) / 1_000_000_000 }
