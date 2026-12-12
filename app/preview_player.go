@@ -7,14 +7,12 @@ import (
 	"time"
 
 	"DubMan/internal/playback"
-	mediaPlayer "DubMan/player"
-
 	"github.com/egoist/mygo/ui"
 )
 
-// computePreviewIdentity 描述当前视频预览选择。它用于触发音轨切换或媒体源更新，
+// computePlaybackIdentity 描述当前视频预览选择。它用于触发音轨切换或媒体源更新，
 // 不再生成 muxed preview：视频和每条配音 WAV 由同一个 Player 实例管理。
-func (a *app) computePreviewIdentity() string {
+func (a *app) computePlaybackIdentity() string {
 	p := a.currentGet()
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s|%s|%s|%d|", p.ID, p.VideoPath, a.audioTrackSel.Get(), p.Timeline.Version)
@@ -39,23 +37,22 @@ func videoSourceIdentity(p project) string {
 // refreshPreview 只在媒体源/音轨素材集合变化时重开媒体。
 // 单纯切换原声或配音版本时只切换 libmpv 音轨，不重开视频。
 func (a *app) refreshPreview(identity string) {
-	if identity == a.previewIdentity {
+	if identity == a.playbackIdentity {
 		return
 	}
-	a.previewIdentity = identity
+	a.playbackIdentity = identity
 	p := a.currentPeek()
 	if p.ID == "" || p.VideoPath == "" {
 		a.closePlayerForSwitch()
 		return
 	}
-	a.previewBuilding.Set(false)
-	a.previewError.Set("")
+	a.playbackError.Set("")
 
 	sourceIdentity := videoSourceIdentity(p)
 	snap := a.playback.Snapshot()
 	if snap.Mode == playback.ModeVideo && (snap.State == playback.StatePlaying || snap.State == playback.StatePaused) && a.playerPath == p.VideoPath && a.playerSourceIdentity == sourceIdentity {
 		if err := a.playback.SelectAudioTrack(a.audioTrackSel.Peek()); err != nil {
-			a.previewError.Set(err.Error())
+			a.playbackError.Set(err.Error())
 			ui.Current().Toast("切换音轨失败：" + err.Error())
 		}
 		return
@@ -112,7 +109,6 @@ func (a *app) openVideoSource(path string, preserve bool) {
 	a.player.Set(a.playback.ActiveMediaPlayer())
 	a.playerPath = path
 	a.playerSourceIdentity = videoSourceIdentity(cur)
-	a.previewPath.Set("")
 	if wasPlaying {
 		if err := a.playback.Resume(); err != nil {
 			ui.Current().Toast("恢复视频播放失败：" + err.Error())
@@ -131,16 +127,3 @@ func (a *app) closePlayerForSwitch() {
 	a.playerSourceIdentity = ""
 }
 
-// cancelPreviewBuild 兼容尚未移除的旧预览构建任务。
-func (a *app) cancelPreviewBuild() {
-	if a.previewCancel != nil {
-		a.previewCancel()
-		a.previewCancel = nil
-	}
-	a.previewJob++
-	a.previewIdentity = ""
-	a.previewBuilding.Set(false)
-}
-
-// Keep this compile-time assertion close to the app integration boundary.
-var _ = (*mediaPlayer.Player)(nil)

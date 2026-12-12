@@ -203,15 +203,12 @@ func (a *app) timelineHeader() {
 		}).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true), s.NoShrink(true))
 		// 重建期间明确告知用户：此时播放器仍是旧源，但不会冒充“当前选择已生效”。
 		ui.Text(func() string {
-			if a.previewError.Get() != "" {
-				return "预览失败"
-			}
-			if a.previewBuilding.Get() {
-				return "正在准备预览…"
+			if a.playbackError.Get() != "" {
+				return "音轨切换失败"
 			}
 			return ""
 		}).Style(s.FontSize(fsMicro), s.TextColor(func() s.Color {
-			if a.previewError.Get() != "" {
+			if a.playbackError.Get() != "" {
 				return warnInk
 			}
 			return ink3

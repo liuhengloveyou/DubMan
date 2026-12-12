@@ -98,7 +98,7 @@ func (a *app) workspace() {
 
 	// 统一播放：音轨选择、时间轴编辑或素材替换后重建 muxed preview。
 	// 位置信号不再参与同步，避免任何 UI 轮询驱动音频纠偏。
-	ui.Watch(func() string { return a.computePreviewIdentity() }, func(id, _ string) {
+	ui.Watch(func() string { return a.computePlaybackIdentity() }, func(id, _ string) {
 		a.refreshPreview(id)
 	})
 

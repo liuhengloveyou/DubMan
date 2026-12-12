@@ -11,7 +11,6 @@ import (
 
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
-	"DubMan/internal/export"
 	"DubMan/internal/history"
 	"DubMan/internal/jobs"
 	"DubMan/internal/media"
@@ -20,7 +19,6 @@ import (
 	"DubMan/internal/platform"
 	"DubMan/internal/playback"
 	"DubMan/internal/playhead"
-	"DubMan/internal/preview"
 	"DubMan/internal/render"
 	"DubMan/internal/store"
 	"DubMan/internal/playback/timeline"
@@ -117,14 +115,8 @@ type app struct {
 	player            *ui.Signal[*mediaPlayer.Player]
 	playerPath        string // 当前 Player 打开的原始视频源
 	playerSourceIdentity string // 视频与外部音轨集合签名；切换选择不改变它
-	previewDir        string // 当前 muxed preview 的临时目录，关闭播放器后清理
-	previewCancel     context.CancelFunc
-	previewJob        int
-	previewIdentity   string // 上次已调度/已完成的预览输入签名，避免重复重建
-	previewer         *preview.Manager
-	previewBuilding   *ui.Signal[bool]
-	previewError      *ui.Signal[string]
-	previewPath       *ui.Signal[string]
+	playbackIdentity string // 当前视频源/外部音轨集合及选中音轨签名
+	playbackError    *ui.Signal[string]
 	audioPlayer       *ui.Signal[*audio.Player]
 	audioPlayingLabel *ui.Signal[string] // 正在播的音频标签（声音样本 / 克隆试听…），空表示没在播
 	generating        *ui.Signal[bool]
@@ -212,7 +204,6 @@ type app struct {
 	dubExportError  *ui.Signal[string]
 	dubExportCancel context.CancelFunc
 	dubExportJob    int
-	muxer           export.Muxer
 	// renderer 是按时间轴渲染成片的 Render Engine（与预览共用 Timeline Compiler）。
 	renderer render.Renderer
 	// mixCache 缓存时间轴混音结果，避免每次播放/导出都重新完整混音。
@@ -251,9 +242,7 @@ func newApp() *app {
 		playhead:          ui.NewSignal(0.0),
 		playheadTrack:     playhead.New(0), // 默认 250ms 采样周期
 		player:            ui.NewSignal[*mediaPlayer.Player](nil),
-		previewBuilding:   ui.NewSignal(false),
-		previewError:      ui.NewSignal(""),
-		previewPath:       ui.NewSignal(""),
+		playbackError:     ui.NewSignal(""),
 		playback:          playback.New(nil),
 		jobs:              jobs.New(nil),
 		audioPlayer:       ui.NewSignal[*audio.Player](nil),
@@ -453,11 +442,8 @@ func New(userData string) (*Application, error) {
 		a.darkMode.Set(v == "dark")
 	}
 	a.timelineMixer = mixer.NewFFmpeg("")
-	a.muxer = export.NewFFmpeg("")
 	a.mixCache = timeline.NewCache(filepath.Join(userData, "mixcache"))
 	a.renderer = newRenderer("", a.mixCache)
-	a.previewDir = filepath.Join(userData, "preview")
-	a.previewer = preview.New(a.previewDir, a.timelineMixer, a.mixCache, a.muxer)
 	a.dubModelID.Set(defaultDubModel(a.modelAvailableIDs.Peek()))
 	if id := a.dubModelID.Peek(); id != "" {
 		if v, err := st.GetSetting("dub_model_id"); err == nil && v != "" && a.modelIsAvailable(v) {

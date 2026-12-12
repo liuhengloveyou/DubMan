@@ -128,13 +128,7 @@ func (a *app) cancelGeneration() {
 }
 
 func (a *app) closePlayer() {
-	a.cancelPreviewBuild()
 	a.closePlayerForSwitch()
-	// 先关播放器释放文件句柄，再清理预览临时文件（Windows 顺序不能反）。
-	if a.previewer != nil {
-		a.previewer.Cleanup()
-	}
-	a.previewPath.Set("")
 	a.resetPlayhead()
 }
 
