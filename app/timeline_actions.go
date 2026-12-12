@@ -168,3 +168,22 @@ func moveTimelineClip(p *project, trackID, clipID string, startNS int64) bool {
 	}
 	return false
 }
+
+
+// setTimelineClipRange 设置时间轴片段的绝对开始/结束时间，保持素材入点不变。
+func setTimelineClipRange(p *project, lineID int, startNS, endNS int64) bool {
+	if startNS < 0 || endNS <= startNS { return false }
+	lineKey := fmt.Sprint(lineID)
+	for ti := range p.Timeline.Tracks {
+		tr := &p.Timeline.Tracks[ti]
+		for ci := range tr.Clips {
+			cl := &tr.Clips[ci]
+			if cl.LineID != lineKey { continue }
+			cl.StartNS = startNS
+			cl.SourceOutNS = cl.SourceInNS + (endNS - startNS)
+			p.Timeline.Version++
+			return true
+		}
+	}
+	return false
+}
