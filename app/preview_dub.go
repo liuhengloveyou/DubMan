@@ -326,7 +326,7 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 				p.Timeline.Version++
 				})
 			})
-			c.Post(func() { a.audioTrackSel.Set(id); a.syncDubPlayback(a.positionPeek()) })
+			c.Post(func() { a.audioTrackSel.Set(id); a.refreshTimelinePreview() })
 		}()
 	}
 	for _, sp := range cur.Speakers {
@@ -382,81 +382,9 @@ func (a *app) deleteAudioTrack(id string) {
 	for path := range paths { _ = os.Remove(path) }
 	if a.audioTrackSel.Peek() == id {
 		a.audioTrackSel.Set(audioTrackOriginal)
-		a.syncDubPlayback(a.positionPeek())
+		a.refreshTimelinePreview()
 	}
 	ui.Current().Toast("已删除 " + removed.Name)
-}
-
-// dubDriftNS 是配音与视频允许的最大偏差（80ms）。超过它才校正，
-// 避免每帧 Seek 造成卡顿；0.3 秒的偏差人耳已能明显听出叠句。
-const dubDriftNS = int64(80 * time.Millisecond)
-
-// syncDubPlayback 让选中的配音轨与视频保持同步，所有音频输出都由统一
-// 的 PlaybackController 承载。视频是主时钟，pos 来自视频当前位置。
-//   - 选中配音轨时静音视频原声（暂停时也保持静音，避免恢复瞬间原声冒出）；
-//   - 播放中只在偏差超过 dubDriftNS 时校正 Seek，不每帧重建播放器；
-//   - 暂停时暂停会话，恢复时先对齐到视频位置再 Resume；
-//   - 换轨（key 变化）由 Controller 重建会话，切回原声则停止会话。
-func (a *app) syncDubPlayback(pos float64) {
-	if a.playback == nil {
-		return
-	}
-	p := a.player.Peek()
-	playing := p != nil && p.Playing()
-	sel := a.audioTrackSel.Peek()
-	file := a.selectedTrackFile()
-
-	// 选中配音轨就静音原声；暂停时也保持，避免恢复播放的瞬间原声冒出来。
-	if p != nil {
-		p.SetMuted(file != "")
-	}
-
-	// 原声或音轨文件缺失：停止跟随会话。
-	if file == "" {
-		// 切回原声或选中版本文件缺失时，必须恢复视频原速。
-		if p != nil { p.SetRate(1) }
-		a.stopDubPlayer()
-		return
-	}
-
-	snap := a.playback.Snapshot()
-	inSession := a.playback.InSession(sel)
-	posNS := int64(pos * float64(time.Second))
-
-	if !playing {
-		// 视频暂停：暂停音频时钟，避免后台音频继续跑；视频恢复原速。
-		if p != nil { p.SetRate(1) }
-		if inSession && snap.State == playback.StatePlaying { _ = a.playback.Pause() }
-		return
-	}
-
-	// 从暂停恢复：先对齐到视频位置，再恢复播放。
-	if inSession && snap.State == playback.StatePaused {
-		_ = a.playback.SeekNS(posNS)
-		_ = a.playback.Resume()
-		if p != nil { p.SetRate(1) }
-		return
-	}
-
-	if inSession && snap.State == playback.StatePlaying {
-		// 音频设备时钟推进更稳定；视频按它的时间轻微变速跟随，
-		// 只有超出容差才 Seek，避免反复跳画面。
-		correction := playback.FollowClock(snap.PositionNS, posNS, dubDriftNS)
-		if p != nil {
-			if correction.Seek {
-				p.SetRate(1)
-				p.Seek(time.Duration(correction.SeekNS))
-			} else {
-				p.SetRate(correction.Rate)
-			}
-		}
-		return
-	}
-
-	// 首次播放或换轨：先把配音音频定位到当前视频位置，再由音频时钟主导。
-	if p != nil { p.SetRate(1) }
-	src := playback.Source{AudioPath: file}
-	_ = a.playback.SyncTimeline(context.Background(), sel, src, posNS, dubDriftNS)
 }
 
 // positionPeek 读取当前播放位置，不做被追踪的信号读取（事件回调里用）。
@@ -477,10 +405,3 @@ func (a *app) tempDir(prefix string) (string, error) {
 	return dir, nil
 }
 
-// stopDubPlayer 停止视频跟随的配音会话。统一由 Controller 管理，
-// 不再单独持有播放器实例。
-func (a *app) stopDubPlayer() {
-	if a.playback != nil && a.playback.Snapshot().Mode == playback.ModeTimeline {
-		a.playback.Stop()
-	}
-}
