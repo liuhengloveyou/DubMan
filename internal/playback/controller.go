@@ -440,8 +440,15 @@ func (c *Controller) detachLocked() sessionResources {
 
 // cleanupSession 执行可能触发回调或等待设备线程的资源释放，必须在锁外调用。
 func cleanupSession(r sessionResources) {
-	if r.cancel != nil { r.cancel() }
-	if r.offEnd != nil { r.offEnd() }
+	if r.cancel != nil {
+		r.cancel()
+	}
+	if r.offState != nil {
+		r.offState()
+	}
+	if r.offEnd != nil {
+		r.offEnd()
+	}
 	if r.backend != nil {
 		_ = r.backend.Stop()
 		_ = r.backend.Close()

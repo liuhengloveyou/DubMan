@@ -320,3 +320,55 @@ func TestPlayVideoCanOpenPausedAndResume(t *testing.T) {
 		t.Fatalf("resume called Play %d times, want 1", b.played)
 	}
 }
+
+type observableBackend struct {
+	*fakeBackend
+	stateChange func()
+}
+
+func (b *observableBackend) OnStateChange(fn func()) func() {
+	b.mu.Lock()
+	b.stateChange = fn
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		b.stateChange = nil
+		b.mu.Unlock()
+	}
+}
+
+func (b *observableBackend) fireStateChange(position int64) {
+	b.mu.Lock()
+	b.position = position
+	fn := b.stateChange
+	b.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func TestBackendPositionChangesRefreshControllerSnapshot(t *testing.T) {
+	backend := &observableBackend{fakeBackend:&fakeBackend{}}
+	c := New(func() Backend { return backend })
+	var snapshots []Snapshot
+	c.SetOnChange(func(s Snapshot) { snapshots = append(snapshots, s) })
+
+	if err := c.PlayVideo(context.Background(), Source{VideoPath:"movie.mp4",StartPaused:true}, 0); err != nil {
+		t.Fatal(err)
+	}
+	before := len(snapshots)
+	backend.fireStateChange(420_000_000)
+	if len(snapshots) != before+1 {
+		t.Fatalf("state change notifications = %d, want %d", len(snapshots), before+1)
+	}
+	if got := snapshots[len(snapshots)-1].PositionNS; got != 420_000_000 {
+		t.Fatalf("position snapshot = %d, want 420000000", got)
+	}
+
+	c.Stop()
+	afterStop := len(snapshots)
+	backend.fireStateChange(900_000_000)
+	if len(snapshots) != afterStop {
+		t.Fatalf("stale backend notification escaped after Stop: %d -> %d", afterStop, len(snapshots))
+	}
+}

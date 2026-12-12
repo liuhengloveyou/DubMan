@@ -162,3 +162,29 @@ func TestPlayerBackendCloseSerializesWithInFlightOpen(t *testing.T) {
 	if err := <-closeDone; err != nil { t.Fatalf("Close failed: %v", err) }
 	if !engine.closed { t.Fatal("engine created by in-flight Open was leaked") }
 }
+
+func TestPlayerBackendForwardsStateChangeNotifications(t *testing.T) {
+	engine := &fakePlayerEngine{}
+	var options player.Options
+	backend := NewPlayerBackendWithFactory(func(opts player.Options) (PlayerEngine, error) {
+		options = opts
+		return engine, nil
+	})
+	if err := backend.Open(context.Background(), Source{VideoPath:"movie.mp4"}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	off := backend.OnStateChange(func() { calls++ })
+	options.OnStateChange()
+	if calls != 1 {
+		t.Fatalf("state change callbacks = %d, want 1", calls)
+	}
+	off()
+	options.OnStateChange()
+	if calls != 1 {
+		t.Fatalf("callback fired after unregister: %d", calls)
+	}
+	if err := backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
