@@ -32,7 +32,10 @@ func (a *app) workspace() {
 
 	// 播放时记住台词面板当前该高亮哪一句。
 	ui.Watch(func() int {
-		cur := a.currentGet()
+		// 播放位置变化驱动高亮；项目数据在回调中用 Peek 读取，
+		// 项目切换由下面独立的 openID watcher 负责重置，避免把非播放依赖
+		// 混入逐帧 watcher。
+		cur := a.currentPeek()
 		t := a.position()
 		for _, ln := range cur.Lines {
 			if t >= ln.Start && t <= ln.End {
@@ -44,6 +47,9 @@ func (a *app) workspace() {
 		if a.nowLine.Peek() != id {
 			a.nowLine.Set(id)
 		}
+	})
+	ui.Watch(func() string { return a.openID.Get() }, func(_, _ string) {
+		a.nowLine.Set(0)
 	})
 
 	// 打开项目时恢复当前启用的配音版本，确保预览与导出使用同一条版本轨道。
