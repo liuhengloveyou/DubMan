@@ -153,7 +153,7 @@ func (a *app) timelineHeader() {
 		ui.Button("−").OnClick(func() { a.setTimelineZoom(a.timelineZoom.Peek() / 1.25) }).Style(s.Width(24), s.Height(24), s.Padding(0))
 		ui.Text(func() string { return fmt.Sprintf("%.0f%%", a.timelineZoom.Get()*100) }).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true))
 		ui.Button("+").OnClick(func() { a.setTimelineZoom(a.timelineZoom.Peek() * 1.25) }).Style(s.Width(24), s.Height(24), s.Padding(0))
-		ui.Button("适合窗口").OnClick(func() { a.setTimelineZoom(1) }).Style(s.Height(24), s.PaddingX(6), s.FontSize(fsMicro))
+		ui.Button("100%").OnClick(func() { a.setTimelineZoom(1) }).Style(s.Height(24), s.PaddingX(6), s.FontSize(fsMicro))
 		a.timelineClipTimeEditor()
 	})
 }
@@ -295,7 +295,7 @@ func (a *app) timelineCanvasWidth() float32 {
 	duration := a.currentGet().Duration
 	if duration <= 0 { duration = model.NStoSeconds(a.currentGet().Timeline.DurationNS) }
 	width := duration * 100 * a.timelineZoom.Get()
-	if width < 1200 { width = 1200 }
+	if width < 320 { width = 320 }
 	if width > 200000 { width = 200000 }
 	return float32(width) + timelineLabelW
 }
