@@ -276,8 +276,26 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 			_ = os.Remove(tmp)
 			return
 		}
-		if runtime.GOOS == "windows" { _ = os.Remove(output) }
-		if err := os.Rename(tmp, output); err != nil {
+		if runtime.GOOS == "windows" {
+			// Windows 不允许 Rename 覆盖已存在的目标文件；先保留旧文件为备份，
+			// 新文件替换成功后再删除备份，失败则恢复旧版本。
+			backup := fmt.Sprintf("%s.backup-%d", output, time.Now().UnixNano())
+			if err := os.Rename(output, backup); err != nil {
+				_ = os.Remove(tmp)
+				uiContext.Post(func() { ui.Current().Toast("备份旧配音预览失败：" + err.Error()) })
+				return
+			}
+			if err := os.Rename(tmp, output); err != nil {
+				_ = os.Rename(backup, output)
+				_ = os.Remove(tmp)
+				uiContext.Post(func() {
+					ui.Current().Toast("替换配音预览失败：" + err.Error())
+					if selectedForPlayback { a.syncDubPlayback(a.positionPeek()) }
+				})
+				return
+			}
+			_ = os.Remove(backup)
+		} else if err := os.Rename(tmp, output); err != nil {
 			_ = os.Remove(tmp)
 			uiContext.Post(func() {
 				ui.Current().Toast("替换配音预览失败：" + err.Error())
