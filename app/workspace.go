@@ -96,7 +96,7 @@ func (a *app) workspace() {
 		return true
 	})
 
-	// 统一播放：音轨选择、时间轴编辑或素材替换后重建 muxed preview。
+	// 统一播放：音轨选择只切换当前 Player 的音轨；时间轴版本变化时才刷新外部音轨集合。
 	// 位置信号不再参与同步，避免任何 UI 轮询驱动音频纠偏。
 	ui.Watch(func() string { return a.computePlaybackIdentity() }, func(id, _ string) {
 		a.refreshPreview(id)

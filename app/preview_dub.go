@@ -491,9 +491,7 @@ func (a *app) deleteTimelineTrack(trackID string) {
 }
 
 // syncDubPlayback 保留为调用点兼容入口，但不再驱动任何音频时钟。
-// 统一播放后视频与配音处于同一个 muxed preview 媒体会话：不需要静音原声、
-// 不需要 Seek 纠偏，也不允许用 UI 位置信号改变播放速率（方案 §11/§12）。
-// 它只负责确保没有遗留的独立时间轴音频会话在后台出声。
+// 视频与原声/配音现在属于同一个 libmpv 会话和媒体时钟，不需要独立音频播放器做 Seek 纠偏。该兼容入口只清理历史遗留的 ModeTimeline 会话。
 func (a *app) syncDubPlayback(_ float64) {
 	a.stopDubPlayer()
 }

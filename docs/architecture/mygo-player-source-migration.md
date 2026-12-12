@@ -47,17 +47,26 @@ player/
   README_ZH.md
 
 internal/
-  playback/                  # DubMan 播放业务编排
-  timeline/                  # 时间轴模型编译与缓存
-  mixer/                     # 离线多轨混音
-app/                         # 编辑器与 UI
+  playback/                  # DubMan 播放子系统边界
+    controller.go            # 播放会话与 Player 编排
+    player_backend.go        # 单实例 libmpv 后端
+    mixer/                   # FFmpeg 离线多轨混音
+    timeline/                # 时间轴编译、派生链解析与缓存
+app/                         # 编辑器 UI 与业务交互
 ```
 
 **为什么 renderer 文件暂时留在 `player` 根 package：** 上游渲染器与 Player 的私有状态、回调、锁和生命周期紧密耦合。强行拆成 `internal/render` 会迫使大量内部接口导出或引入循环依赖，反而降低可控性。等移植完成、边界稳定后，再评估是否值得拆包。
 
 示例播放器 UI 依赖上游 MyGo v0.11.1 的旧 DSL，与 DubMan 的 beta.12 不兼容；源码保留并加上 `mygo_player_legacy_demo` 构建标签，避免影响正式包和 CI。播放器内核本身按 beta.12 适配，示例 UI 后续单独迁移。
 
-### 子包依赖约束\n\n- `internal/playback/timeline` 可以依赖 `internal/playback/mixer`、`internal/model` 和 `internal/audioformat`。\n- `internal/playback/mixer` 只依赖音频格式与平台基础设施，不依赖 `app` 或 Player。\n- `internal/playback` 根 package 负责播放控制；不得反向依赖 `timeline`/`mixer` 的具体实现来驱动媒体时钟。\n- `app` 是该子系统的调用方，不拥有播放器、编译器或混音器的生命周期实现。\n\n## 3. Player 公共 API 设计原则
+### 子包依赖约束
+
+- `internal/playback/timeline` 可以依赖 `internal/playback/mixer`、`internal/model` 和 `internal/audioformat`。
+- `internal/playback/mixer` 只依赖音频格式与平台基础设施，不依赖 `app` 或 Player。
+- `internal/playback` 根 package 负责播放控制；不得反向依赖 `timeline`/`mixer` 的具体实现来驱动媒体时钟。
+- `app` 是该子系统的调用方，不拥有播放器、编译器或混音器的生命周期实现。
+
+## 3. Player 公共 API 设计原则
 
 - `New(Options) (*Player, error)` 创建独立实例；每个实例拥有自己的 mpv handle、事件循环和 renderer。
 - `Open(path, OpenOptions) error` 打开一个媒体源，并明确重置上一媒体的轨道、位置、时长、EOF 和错误状态。
@@ -82,7 +91,7 @@ app/                         # 编辑器与 UI
 
 ## 5. DubMan 播放编排接入
 
-保留 `internal/playback.Controller` 的业务入口，新增 `PlayerBackend` 或更合适的专用编排接口。注意当前 Backend 仅以单一 AudioPath 为中心，无法完整表达“视频 + 内嵌原声 + 多条外部配音轨”；接入时应扩展能力而不是把视频路径硬塞进音频后端。
+保留 `internal/playback.Controller` 作为唯一播放入口。`Source` 显式表达视频路径、外部音轨集合、选中的业务音轨 ID 和是否暂停打开；`PlayerBackend` 将这些信息映射到一个 `player.Player` 实例。独立 TTS/VC 试听仍使用 AudioBackend，但不能与视频会话同时输出声音。
 
 目标行为：
 
@@ -91,7 +100,7 @@ app/                         # 编辑器与 UI
 3. 选择原声时选择内嵌音轨；选择配音版本时选择对应外部音频轨；静音/禁用声音不需要销毁视频会话。
 4. 切换音轨不应重建视频解码器或重开视频；只有媒体源变化才 Open 新媒体。
 5. UI 时间轴、播放头和台词高亮从 Player Snapshot 的媒体位置驱动。
-6. 预览 WAV 仍由 DubMan timeline/mixer 生成；新架构验证通过前保留当前预览路径作为回退。
+6. DubMan 的时间轴编译器和离线混音器负责生成每个配音版本的独立 WAV；视频预览直接打开原视频，并把这些 WAV 作为外部音轨挂载，不再生成 muxed preview 中间视频。
 
 ## 6. 渲染、并发与生命周期硬约束
 
@@ -134,9 +143,9 @@ app/                         # 编辑器与 UI
 
 ### D. DubMan 集成
 - 增加 PlayerBackend/播放编排接口，保持现有 UI 行为和 Controller 的必要稳定性。
-- 保留旧预览路径，先在测试项目中验证新后端。
+- 已将 app 视频预览接入 PlayerBackend：原视频与全部配音版本作为外部音轨进入同一会话；初次打开暂停，恢复/Seek/音轨切换统一走 Controller。
 - 验收原声/多条配音轨切换、播放头、台词高亮、时间轴定位、逐句生成后预览、项目重开和导出。
-- 全部通过后再删除旧双播放器/临时预览路径；不提前删除旧功能。
+- 已删除旧 muxed preview manager 和预览临时文件生命周期；后续继续清理遗留的双播放器跟随接口与过时测试。
 
 ## 9. 首轮回归清单
 
@@ -146,6 +155,6 @@ app/                         # 编辑器与 UI
 - 多条外部 WAV 添加、切换、禁用、删除、重新添加。
 - 音轨选择/删除 UI 和多配音版本业务行为。
 - 台词高亮、播放头、时间轴定位。
-- 逐句生成、预览重建、项目重新打开、旧项目迁移和导出。
+- 逐句生成、外部音轨文件刷新、项目重新打开、旧项目迁移和导出。
 - 反复切轨/Seek/Open/Close，无死锁、崩溃、声音重叠或旧会话状态污染。
 - renderer、事件 goroutine、mpv handle 和动态库资源正确释放。
