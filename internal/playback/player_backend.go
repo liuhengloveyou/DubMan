@@ -150,7 +150,7 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 	return nil
 }
 
-func (b *PlayerBackend) engineSnapshot() PlayerEngine {
+func (b *PlayerBackend) Player() *player.Player {\n\tb.mu.RLock()\n\tp := b.engine\n\tb.mu.RUnlock()\n\tif native, ok := p.(*player.Player); ok { return native }\n\treturn nil\n}\n\nfunc (b *PlayerBackend) engineSnapshot() PlayerEngine {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.engine

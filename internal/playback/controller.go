@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/audio"\n\n\t"DubMan/player"
 )
 
 // Mode 表示当前播放的用途，UI 据此决定如何展示传输控件。
@@ -97,7 +97,7 @@ func (c *Controller) Snapshot() Snapshot {
 // ActivePlayer 返回当前会话的底层音频播放器，供 UI 作为镜像读取。
 // 若当前后端不是 AudioBackend 或没有会话，返回 nil。
 // 注意：不要直接控制返回的播放器，所有播放行为必须经由 Controller。
-func (c *Controller) ActivePlayer() *audio.Player {
+func (c *Controller) ActiveMediaPlayer() *player.Player {\n\tc.mu.Lock()\n\tbackend := c.backend\n\tc.mu.Unlock()\n\tif b, ok := backend.(*PlayerBackend); ok {\n\t\treturn b.Player()\n\t}\n\treturn nil\n}\n\nfunc (c *Controller) ActivePlayer() *audio.Player {
 	c.mu.Lock()
 	backend := c.backend
 	c.mu.Unlock()
@@ -122,7 +122,7 @@ func (c *Controller) PlayAudio(ctx context.Context, path string) error {
 	return c.start(ctx, "", ModeAudioPreview, Source{AudioPath: path}, 0)
 }
 
-// PlayTimeline 播放一条时间轴的混音结果，可从指定位置开始。
+// PlayVideo starts one libmpv session for the video and all available external audio tracks.\n// The selected business track ID is resolved against the live libmpv track-list.\nfunc (c *Controller) PlayVideo(ctx context.Context, source Source, positionNS int64) error {\n\treturn c.start(ctx, "", ModeVideo, source, positionNS)\n}\n\n// SelectAudioTrack changes the selected embedded/external track without reopening media.\nfunc (c *Controller) SelectAudioTrack(id string) error {\n\tc.mu.Lock()\n\tbackend := c.backend\n\tc.mu.Unlock()\n\tselector, ok := backend.(interface{ SelectAudioTrack(string) error })\n\tif !ok {\n\t\treturn errors.New("当前播放后端不支持音轨切换")\n\t}\n\treturn selector.SelectAudioTrack(id)\n}\n\n// PlayTimeline 播放一条时间轴的混音结果，可从指定位置开始。
 func (c *Controller) PlayTimeline(ctx context.Context, source Source, positionNS int64) error {
 	return c.start(ctx, "", ModeTimeline, source, positionNS)
 }
