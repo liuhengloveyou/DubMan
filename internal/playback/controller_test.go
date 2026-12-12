@@ -395,3 +395,30 @@ func TestFollowClockRateAndSeek(t *testing.T) {
 		})
 	}
 }
+
+func TestPlayVideoCanOpenPausedAndResume(t *testing.T) {
+	c, backends := newFakeController()
+	source := Source{VideoPath: "movie.mp4", StartPaused: true}
+	if err := c.PlayVideo(context.Background(), source, 2_000_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Snapshot(); got.State != StatePaused || got.Mode != ModeVideo {
+		t.Fatalf("opened session = %+v, want paused video", got)
+	}
+	b := (*backends)[0]
+	if b.played != 0 {
+		t.Fatalf("paused open started backend %d times", b.played)
+	}
+	if len(b.seeks) != 1 || b.seeks[0] != 2_000_000_000 {
+		t.Fatalf("initial seek = %v", b.seeks)
+	}
+	if err := c.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Snapshot(); got.State != StatePlaying {
+		t.Fatalf("after resume = %+v", got)
+	}
+	if b.played != 1 {
+		t.Fatalf("resume called Play %d times, want 1", b.played)
+	}
+}

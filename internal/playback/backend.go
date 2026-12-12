@@ -23,6 +23,8 @@ type Source struct {
 	VideoPath string
 	AudioTracks []AudioTrackSource
 	SelectedAudioTrack string
+	// StartPaused opens the session on its first frame without starting playback.
+	StartPaused bool
 	DurationNS int64
 }
 

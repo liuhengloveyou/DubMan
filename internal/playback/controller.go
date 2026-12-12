@@ -266,9 +266,11 @@ func (c *Controller) start(ctx context.Context, key string, mode Mode, source So
 			return err
 		}
 	}
-	if err := backend.Play(); err != nil {
-		c.fail(gen, err)
-		return err
+	if !source.StartPaused {
+		if err := backend.Play(); err != nil {
+			c.fail(gen, err)
+			return err
+		}
 	}
 
 	c.mu.Lock()
@@ -276,7 +278,11 @@ func (c *Controller) start(ctx context.Context, key string, mode Mode, source So
 		c.mu.Unlock()
 		return nil
 	}
-	c.state = StatePlaying
+	if source.StartPaused {
+		c.state = StatePaused
+	} else {
+		c.state = StatePlaying
+	}
 	snap := c.snapshotLocked()
 	fn := c.onChange
 	c.mu.Unlock()
