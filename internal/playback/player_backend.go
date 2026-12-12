@@ -15,8 +15,14 @@ import (
 // AudioTrackSource is a DubMan-owned audio asset attached to the video session.
 // ID is a stable business identifier; libmpv track IDs are resolved per media session.
 type AudioTrackSource struct {
-	ID   string
-	Path string
+	ID       string
+	Path     string
+	Revision int64
+}
+
+type audioTrackRef struct {
+	path     string
+	revision int64
 }
 
 // PlayerEngine is the narrow part of player.Player used by PlayerBackend.
@@ -33,6 +39,7 @@ type PlayerEngine interface {
 	Snapshot() player.Snapshot
 	AudioTracks() []player.Track
 	AddAudioFile(string) error
+	RemoveAudioTrack(int64) error
 	SelectAudioTrack(int64) error
 	DisableAudioTrack() error
 	Close() error
@@ -42,10 +49,12 @@ type PlayerEngine interface {
 // through one libmpv instance. It never creates a second audio clock.
 type PlayerBackend struct {
 	mu sync.RWMutex
+	trackOpMu sync.Mutex
 
 	newEngine func(player.Options) (PlayerEngine, error)
 	engine    PlayerEngine
-	tracks    map[string]string // business track ID -> absolute file path
+	tracks    map[string]audioTrackRef // business track ID -> absolute file path + content revision
+	selectedTrack string
 	volume    float64
 	muted     bool
 	onEnd     func()
@@ -66,7 +75,7 @@ func NewPlayerBackendWithFactory(factory func(player.Options) (PlayerEngine, err
 	if factory == nil {
 		factory = func(opts player.Options) (PlayerEngine, error) { return player.New(opts) }
 	}
-	return &PlayerBackend{newEngine: factory, tracks: make(map[string]string), volume: 1}
+	return &PlayerBackend{newEngine: factory, tracks: make(map[string]audioTrackRef), volume: 1}
 }
 
 func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
@@ -108,7 +117,7 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 		return fmt.Errorf("打开视频失败：%w", err)
 	}
 
-	paths := make(map[string]string, len(source.AudioTracks))
+	paths := make(map[string]audioTrackRef, len(source.AudioTracks))
 	for _, track := range source.AudioTracks {
 		if track.ID == "" || track.Path == "" {
 			_ = engine.Close()
@@ -123,10 +132,10 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 			_ = engine.Close()
 			return fmt.Errorf("配音音轨 ID 重复：%s", track.ID)
 		}
-		paths[track.ID] = abs
+		paths[track.ID] = audioTrackRef{path: abs, revision: track.Revision}
 	}
 	for _, track := range source.AudioTracks {
-		path := paths[track.ID]
+		path := paths[track.ID].path
 		if err := ctx.Err(); err != nil {
 			_ = engine.Close()
 			return err
@@ -258,48 +267,153 @@ func (b *PlayerBackend) OnEnd(fn func()) (off func()) {
 // SelectAudioTrack switches audio without reopening the video or resetting its clock.
 // An empty ID selects the video's embedded default audio track.
 func (b *PlayerBackend) SelectAudioTrack(id string) error {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
+	return b.selectAudioTrackLocked(id)
+}
+
+func (b *PlayerBackend) selectAudioTrackLocked(id string) error {
 	p := b.engineSnapshot()
 	if p == nil {
 		return errors.New("播放器未打开")
 	}
 	if id == "" || id == "original" {
-		for _, track := range p.AudioTracks() {
+		tracks := p.AudioTracks()
+		for _, track := range tracks {
 			if !track.External && track.Default {
-				return p.SelectAudioTrack(track.ID)
+				if err := p.SelectAudioTrack(track.ID); err != nil { return err }
+				b.mu.Lock(); b.selectedTrack = "original"; b.mu.Unlock()
+				return nil
 			}
 		}
-		for _, track := range p.AudioTracks() {
+		for _, track := range tracks {
 			if !track.External {
-				return p.SelectAudioTrack(track.ID)
+				if err := p.SelectAudioTrack(track.ID); err != nil { return err }
+				b.mu.Lock(); b.selectedTrack = "original"; b.mu.Unlock()
+				return nil
 			}
 		}
-		return p.DisableAudioTrack()
+		if err := p.DisableAudioTrack(); err != nil { return err }
+		b.mu.Lock(); b.selectedTrack = "original"; b.mu.Unlock()
+		return nil
 	}
 
 	b.mu.RLock()
-	path, ok := b.tracks[id]
+	trackRef, ok := b.tracks[id]
 	b.mu.RUnlock()
 	if !ok {
 		return fmt.Errorf("找不到配音音轨：%s", id)
 	}
-	abs, _ := filepath.Abs(path)
-	for _, track := range p.AudioTracks() {
-		if track.External && sameTrackPath(track.ExternalFilename, abs) {
-			return p.SelectAudioTrack(track.ID)
-		}
+	track, err := waitExternalTrack(p, trackRef.path, 3*time.Second)
+	if err != nil {
+		return fmt.Errorf("选择配音音轨 %s 失败：%w", id, err)
 	}
-	// libmpv publishes track-list asynchronously after audio-add. Do not guess
-	// IDs; wait for the observed track-list to contain the exact external file.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+	if err := p.SelectAudioTrack(track.ID); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.selectedTrack = id
+	b.mu.Unlock()
+	return nil
+}
+
+// UpdateAudioTracks applies additions, removals and file revisions without reopening the video.
+// The business IDs remain stable while libmpv track IDs are resolved from each live track-list.
+func (b *PlayerBackend) UpdateAudioTracks(sources []AudioTrackSource) error {
+	next := make(map[string]audioTrackRef, len(sources))
+	for _, source := range sources {
+		if source.ID == "" || source.Path == "" {
+			return errors.New("配音音轨缺少 ID 或文件路径")
+		}
+		abs, err := filepath.Abs(source.Path)
+		if err != nil {
+			return fmt.Errorf("解析配音音轨路径失败：%w", err)
+		}
+		if _, exists := next[source.ID]; exists {
+			return fmt.Errorf("配音音轨 ID 重复：%s", source.ID)
+		}
+		next[source.ID] = audioTrackRef{path: abs, revision: source.Revision}
+	}
+
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
+	p := b.engineSnapshot()
+	if p == nil {
+		return errors.New("播放器未打开")
+	}
+	b.mu.RLock()
+	current := make(map[string]audioTrackRef, len(b.tracks))
+	for id, ref := range b.tracks { current[id] = ref }
+	selected := b.selectedTrack
+	b.mu.RUnlock()
+
+	// Remove stale or replaced external tracks first. Wait until libmpv's
+	// track-list confirms each removal before adding a replacement.
+	for id, old := range current {
+		fresh, exists := next[id]
+		if exists && fresh == old { continue }
+		track, err := waitExternalTrack(p, old.path, 3*time.Second)
+		if err != nil {
+			return fmt.Errorf("定位待移除配音音轨 %s 失败：%w", id, err)
+		}
+		if err := p.RemoveAudioTrack(track.ID); err != nil {
+			return fmt.Errorf("移除配音音轨 %s 失败：%w", id, err)
+		}
+		if err := waitTrackRemoval(p, track.ID, 3*time.Second); err != nil {
+			return fmt.Errorf("等待配音音轨 %s 移除失败：%w", id, err)
+		}
+		b.mu.Lock()
+		delete(b.tracks, id)
+		b.mu.Unlock()
+	}
+
+	for _, source := range sources {
+		fresh := next[source.ID]
+		old, exists := current[source.ID]
+		if exists && old == fresh { continue }
+		if err := p.AddAudioFile(fresh.path); err != nil {
+			return fmt.Errorf("添加配音音轨 %s 失败：%w", source.ID, err)
+		}
+		b.mu.Lock()
+		b.tracks[source.ID] = fresh
+		b.mu.Unlock()
+	}
+
+	if selected != "" && selected != "original" {
+		if _, exists := next[selected]; exists {
+			return b.selectAudioTrackLocked(selected)
+		}
+		return b.selectAudioTrackLocked("original")
+	}
+	return nil
+}
+
+func waitExternalTrack(p PlayerEngine, path string, timeout time.Duration) (player.Track, error) {
+	deadline := time.Now().Add(timeout)
+	for {
 		for _, track := range p.AudioTracks() {
-			if track.External && sameTrackPath(track.ExternalFilename, abs) {
-				return p.SelectAudioTrack(track.ID)
+			if track.External && sameTrackPath(track.ExternalFilename, path) {
+				return track, nil
 			}
 		}
+		if time.Now().After(deadline) { break }
+		time.Sleep(20 * time.Millisecond)
 	}
-	return fmt.Errorf("播放器尚未发布配音音轨：%s", id)
+	return player.Track{}, fmt.Errorf("外部音轨尚未出现在 track-list：%s", path)
+}
+
+func waitTrackRemoval(p PlayerEngine, id int64, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		found := false
+		for _, track := range p.AudioTracks() {
+			if track.ID == id { found = true; break }
+		}
+		if !found { return nil }
+		if time.Now().After(deadline) { break }
+		time.Sleep(20 * time.Millisecond)
+	}
+	return fmt.Errorf("libmpv 仍报告音轨 ID %d", id)
 }
 
 func sameTrackPath(a, b string) bool {
@@ -312,7 +426,8 @@ func (b *PlayerBackend) Close() error {
 	b.mu.Lock()
 	p := b.engine
 	b.engine = nil
-	b.tracks = make(map[string]string)
+	b.tracks = make(map[string]audioTrackRef)
+	b.selectedTrack = ""
 	b.mu.Unlock()
 	if p != nil {
 		return p.Close()
