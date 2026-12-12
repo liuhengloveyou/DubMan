@@ -345,7 +345,7 @@ func (a *app) timelineTrackLane(tr model.Track) {
 			Style(s.Width(timelineLabelW), s.Gap(5), s.Align(s.Center), s.NoShrink(true), s.PaddingX(4), s.Radius(5), s.Cursor(s.CursorPointer), s.Dynamic(func() s.Attr { if selected() { return s.Background(accentSoft) }; return s.Attr{} })).
 			OnClick(func() { if isVersion { a.toggleAudioTrack(versionID) } }).
 			Children(func() {
-				dot(okCol, 6)
+				if tr.Enabled { dot(okCol, 6) } else { dot(ink3, 6) }
 				ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true), s.Grow(1))
 				ui.Show(func() bool { return isVersion }, func() { rowActionIcon("删除配音版本", icoTrash, func() { a.deleteAudioTrack(versionID) }) })
 			})
@@ -372,9 +372,9 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, laneWidth func() 
 		Label("配音片段，拖动可调整位置").
 		Tooltip(fmt.Sprintf("开始 %.3fs · 结束 %.3fs · 时长 %.3fs", model.NStoSeconds(cl.StartNS), model.NStoSeconds(cl.EndNS()), model.NStoSeconds(cl.DurationNS()))).
 		OnClick(func() {
-			if strings.HasPrefix(trackID, "track_version_") {
-				versionID := strings.TrimPrefix(trackID, "track_version_")
-				if a.audioTrackSel.Peek() != versionID { a.audioTrackSel.Set(versionID); a.syncDubPlayback(a.positionPeek()) }
+			current := a.currentPeek()
+			if versionID := audioVersionTrackID(&current, trackID); versionID != "" && a.audioTrackSel.Peek() != versionID {
+				a.toggleAudioTrack(versionID)
 			}
 			if lineID > 0 { a.selectLine(lineID); a.revealLine(lineID) }
 		}).
