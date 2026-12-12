@@ -355,11 +355,11 @@ func (c *Controller) onPlaybackEnd(gen uint64) {
 		c.mu.Unlock()
 		return
 	}
-	// 播放自然结束也执行完整清理：关闭后端、注销回调、递增 generation，
-	// 让任何迟到的回调都失效。
-	c.stopLocked()
+	// 自然结束时先摘除会话，再在锁外释放后端，避免结束回调重入死锁。
+	resources := c.detachLocked()
 	snap, fn := c.snapshotLocked(), c.onChange
 	c.mu.Unlock()
+	cleanupSession(resources)
 	if fn != nil {
 		fn(snap)
 	}
