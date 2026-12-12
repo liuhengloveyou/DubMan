@@ -13,6 +13,7 @@ import (
 	"DubMan/internal/engine"
 	"DubMan/internal/export"
 	"DubMan/internal/media"
+	"DubMan/internal/mixer"
 	"DubMan/internal/model"
 	"DubMan/internal/platform"
 	"DubMan/internal/playback"
@@ -41,6 +42,7 @@ type app struct {
 	store              *store.Store
 	engine             engine.Service
 	media              *media.Service
+	timelineMixer      mixer.Mixer
 	playback           *playback.Controller // 唯一的播放控制入口
 	downloader         *download.Downloader
 	recorder           voicerec.Recorder
@@ -403,6 +405,7 @@ func New(userData string) (*Application, error) {
 	if v, err := st.GetSetting("theme"); err == nil {
 		a.darkMode.Set(v == "dark")
 	}
+	a.timelineMixer = mixer.NewFFmpeg("")
 	a.muxer = export.NewFFmpeg("")
 	a.mixCache = timeline.NewCache(filepath.Join(userData, "mixcache"))
 	a.renderer = newRenderer("", a.mixCache)
