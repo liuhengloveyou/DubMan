@@ -305,7 +305,8 @@ func (a *app) timelineCanvasWidth() float32 {
 	if duration <= 0 { duration = model.NStoSeconds(current.Timeline.DurationNS) }
 	width := duration * 100 * a.timelineZoom.Peek()
 	if width < 320 { width = 320 }
-	if width > 200000 { width = 200000 }
+	// 不对长视频画布设置固定上限：Clip 的位置按项目时长百分比计算，
+	// 画布一旦被截断，刻度、播放头和 Clip 就不再对应同一时间坐标。
 	return float32(width) + timelineLabelW
 }
 
@@ -313,7 +314,19 @@ func (a *app) timelineCanvasWidth() float32 {
 func (a *app) setTimelineZoom(value float64) {
 	if value < 0.25 { value = 0.25 }
 	if value > 8 { value = 8 }
+	old := a.timelineZoom.Peek()
+	if old <= 0 { old = 1 }
+	if value == old { return }
+	// 以当前可视区域中心对应的时间为锚点缩放，避免每次点击 +/-
+	// 都把用户正在编辑的片段甩出视口。ScrollTo 会在新布局完成后应用。
+	canvasWidth := a.timelineCanvasWidth()
+	viewportWidth := canvasWidth - a.timelineScroll.MaxX()
+	if viewportWidth < 1 { viewportWidth = 1 }
+	anchorX := a.timelineScroll.X() + viewportWidth/2
+	newX := anchorX*float32(value/old) - viewportWidth/2
+	if newX < 0 { newX = 0 }
 	a.timelineZoom.Set(value)
+	a.timelineScroll.ScrollTo(newX, a.timelineScroll.Y())
 }
 
 // originalLineLane 是原始台词参考轨。台词只在这里按 ASR 时间定位，
