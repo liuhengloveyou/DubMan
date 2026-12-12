@@ -17,6 +17,7 @@ type Input struct {
 	PlaybackRate float64 // 素材播放速度；0 表示旧配置默认 1.0 倍
 
 	Volume float64
+	Muted  bool
 
 	FadeInNS  int64
 	FadeOutNS int64
