@@ -147,9 +147,9 @@ func TestSampleAuditionDoesNotReplaceVideoControllerSession(t *testing.T) {
 	if got := audition.Snapshot(); got.Mode != playback.ModeAudioPreview || got.State != playback.StatePlaying {
 		t.Fatalf("sample audition did not start independently: %+v", got)
 	}
-	if err := audition.Stop(); err != nil { t.Fatal(err) }
+	audition.Stop()
 	if got := video.Snapshot(); got.Mode != playback.ModeVideo || got.State != playback.StatePaused {
 		t.Fatalf("stopping sample audition changed video session: %+v", got)
 	}
-	_ = video.Stop()
+	video.Stop()
 }
