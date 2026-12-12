@@ -66,6 +66,7 @@ type Controller struct {
 
 	cancel   context.CancelFunc
 	offEnd   func()
+	offState func()
 	onChange func(Snapshot)
 }
 
@@ -198,16 +199,22 @@ func (c *Controller) start(ctx context.Context, mode Mode, source Source, positi
 		}
 	}
 
-	// 结束回调捕获本次 generation：只有当前会话才能把自己的结束写回状态。
-	// 注册后必须在锁内保存注销函数，供会话清理时注销。
+	// 后端状态通知包括 libmpv 的 time-pos 更新，用于刷新时间轴播放头。
+	// 两类回调都捕获本次 generation，旧会话的迟到通知不会污染新会话。
+	offState := func() {}
+	if observer, ok := backend.(interface{ OnStateChange(func()) func() }); ok {
+		offState = observer.OnStateChange(func() { c.onBackendStateChange(gen) })
+	}
 	off := backend.OnEnd(func() { c.onPlaybackEnd(gen) })
 	c.mu.Lock()
 	if gen != c.generation {
 		c.mu.Unlock()
 		off()
+		offState()
 		return nil
 	}
 	c.offEnd = off
+	c.offState = offState
 	c.mu.Unlock()
 
 	if err := backend.SetVolume(1); err != nil {
@@ -359,6 +366,22 @@ func (c *Controller) Close() {
 
 // onPlaybackEnd 由后端在播放到末尾时调用。generation 不匹配时直接忽略，
 // 防止上一次播放的结束回调修改新会话的状态。
+// onBackendStateChange forwards position/duration/state changes from the active
+// backend. PlayerBackend uses libmpv's throttled time-pos notifications so the
+// timeline playhead follows the same media clock as the video and audio tracks.
+func (c *Controller) onBackendStateChange(gen uint64) {
+	c.mu.Lock()
+	if gen != c.generation || c.backend == nil {
+		c.mu.Unlock()
+		return
+	}
+	snap, fn := c.snapshotLocked(), c.onChange
+	c.mu.Unlock()
+	if fn != nil {
+		fn(snap)
+	}
+}
+
 func (c *Controller) onPlaybackEnd(gen uint64) {
 	c.mu.Lock()
 	if gen != c.generation || c.state == StateIdle {
@@ -397,16 +420,17 @@ func (c *Controller) fail(gen uint64, err error) {
 
 // sessionResources 是从 Controller 摘除、等待在锁外释放的一组会话资源。
 type sessionResources struct {
-	cancel  context.CancelFunc
-	offEnd  func()
-	backend Backend
+	cancel   context.CancelFunc
+	offEnd   func()
+	offState func()
+	backend  Backend
 }
 
 // detachLocked 只修改控制器状态并摘除资源，不调用任何后端代码。
 // 调用者必须持有 c.mu；返回值必须在解锁后交给 cleanupSession。
 func (c *Controller) detachLocked() sessionResources {
-	r := sessionResources{cancel: c.cancel, offEnd: c.offEnd, backend: c.backend}
-	c.cancel, c.offEnd, c.backend = nil, nil, nil
+	r := sessionResources{cancel: c.cancel, offEnd: c.offEnd, offState: c.offState, backend: c.backend}
+	c.cancel, c.offEnd, c.offState, c.backend = nil, nil, nil, nil
 	c.state = StateIdle
 	c.mode = ModeNone
 	c.err = nil

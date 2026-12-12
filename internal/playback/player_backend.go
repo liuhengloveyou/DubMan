@@ -61,6 +61,9 @@ type PlayerBackend struct {
 	onEnd     func()
 	nextEndID uint64
 	activeEndID uint64
+	onStateChange func()
+	nextStateChangeID uint64
+	activeStateChangeID uint64
 }
 
 var _ Backend = (*PlayerBackend)(nil)
@@ -113,6 +116,14 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 				// libmpv may invoke OnEndFile from its event loop. Closing the
 				// Player from that callback must happen on another goroutine.
 				go fn()
+			}
+		},
+		OnStateChange: func() {
+			b.mu.RLock()
+			fn := b.onStateChange
+			b.mu.RUnlock()
+			if fn != nil {
+				fn()
 			}
 		},
 	})
@@ -285,6 +296,29 @@ func (b *PlayerBackend) SetRate(rate float64) error {
 		return p.SetSpeed(rate)
 	}
 	return nil
+}
+
+func (b *PlayerBackend) OnStateChange(fn func()) (off func()) {
+	b.trackOpMu.Lock()
+	defer b.trackOpMu.Unlock()
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return func() {}
+	}
+	b.nextStateChangeID++
+	id := b.nextStateChangeID
+	b.activeStateChangeID = id
+	b.onStateChange = fn
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		if b.activeStateChangeID == id {
+			b.onStateChange = nil
+			b.activeStateChangeID = 0
+		}
+		b.mu.Unlock()
+	}
 }
 
 func (b *PlayerBackend) OnEnd(fn func()) (off func()) {
@@ -479,6 +513,10 @@ func (b *PlayerBackend) Close() error {
 	b.engine = nil
 	b.tracks = make(map[string]audioTrackRef)
 	b.selectedTrack = ""
+	b.onEnd = nil
+	b.activeEndID = 0
+	b.onStateChange = nil
+	b.activeStateChangeID = 0
 	b.mu.Unlock()
 	if p != nil {
 		return p.Close()
