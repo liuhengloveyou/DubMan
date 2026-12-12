@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"DubMan/internal/audioformat"
 	"DubMan/internal/mixer"
 	"DubMan/internal/model"
 
@@ -322,5 +323,26 @@ func mixTimelineTrackSnapshot(mix mixer.Mixer, projectID string, duration float6
 		Timeline: model.Timeline{DurationNS: durationNS, Version: 1, Tracks: []model.Track{track}},
 	}
 	provider := &timelineMixProvider{mixer: mix, cache: nil}
-	return provider.Mix(context.Background(), projectSnapshot, output, nil)
+	if err := provider.Mix(context.Background(), projectSnapshot, output, nil); err != nil {
+		return err
+	}
+	// 不能只凭 FFmpeg 退出码认定整轨完整。重新用解码器读取最终 WAV，
+	// 验证它确实覆盖完整项目时长；容差最多一个输出采样点。
+	actualNS, err := probeAudioDuration(output)
+	if err != nil {
+		_ = os.Remove(output)
+		return fmt.Errorf("混音文件无法完整解码：%w", err)
+	}
+	if actualNS <= 0 {
+		_ = os.Remove(output)
+		return fmt.Errorf("混音文件没有音频帧")
+	}
+	oneSampleNS := model.SamplesToNS(1, audioformat.Standard().SampleRate)
+	diff := actualNS - durationNS
+	if diff < 0 { diff = -diff }
+	if diff > oneSampleNS {
+		_ = os.Remove(output)
+		return fmt.Errorf("混音时长不完整：期望 %.6fs，实际 %.6fs", model.NStoSeconds(durationNS), model.NStoSeconds(actualNS))
+	}
+	return nil
 }
