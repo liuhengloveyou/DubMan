@@ -48,17 +48,22 @@ func audioVersionTrackID(p *project, trackID string) string {
 	return ""
 }
 
+func setSelectedAudioVersion(p *project, selected string) {
+	for i := range p.Timeline.Tracks {
+		tr := &p.Timeline.Tracks[i]
+		versionID := audioVersionTrackID(p, tr.ID)
+		if versionID == "" { continue }
+		active := selected != audioTrackOriginal && versionID == selected
+		tr.Enabled = active
+		tr.Muted = !active
+	}
+}
+
 func (a *app) toggleAudioTrack(id string) {
 	selected := id
 	if a.audioTrackSel.Peek() == id { selected = audioTrackOriginal }
 	a.update(func(p *project) {
-		for i := range p.Timeline.Tracks {
-			tr := &p.Timeline.Tracks[i]
-			if audioVersionTrackID(p, tr.ID) == "" { continue }
-			active := selected != audioTrackOriginal && audioVersionTrackID(p, tr.ID) == selected
-			tr.Enabled = active
-			tr.Muted = !active
-		}
+		setSelectedAudioVersion(p, selected)
 		p.Timeline.Version++
 	})
 	a.audioTrackSel.Set(selected)
@@ -161,12 +166,9 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 			c.Post(func() {
 				a.update(func(p *project) {
 					p.AudioTracks = append(p.AudioTracks, model.AudioTrack{ID: id, Name: name, File: file, Created: time.Now().Format("15:04"), SpeakerID: sp.ID})
-				for i := range p.Timeline.Tracks {
-					tr := &p.Timeline.Tracks[i]
-					if audioVersionTrackID(p, tr.ID) != "" { tr.Enabled = false; tr.Muted = true }
-				}
 				p.Assets = append(p.Assets, versionAssets...)
 				p.Timeline.Tracks = append(p.Timeline.Tracks, versionTrack)
+				setSelectedAudioVersion(p, id)
 				p.Timeline.Version++
 				})
 			})
