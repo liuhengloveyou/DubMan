@@ -198,7 +198,7 @@ func TestCompilerCarriesPlaybackRateAndRejectsUnsupportedRate(t *testing.T) {
 	}
 }
 
-func TestCompilerCarriesClipMuteState(t *testing.T) {
+func TestCompilerSkipsMutedClips(t *testing.T) {
 	tl := model.Timeline{DurationNS: 2_000_000_000, Tracks: []model.Track{{
 		Type: model.TrackAudio, Enabled: true, Volume: 1,
 		Clips: []model.Clip{
@@ -213,7 +213,11 @@ func TestCompilerCarriesClipMuteState(t *testing.T) {
 		t.Fatal(err)
 	}
 	inputs := fm.gotConfig.Tracks[0].Inputs
-	if len(inputs) != 2 || !inputs[0].Muted || inputs[1].Muted {
-		t.Fatalf("clip mute state was not preserved: %+v", inputs)
+	if len(inputs) != 1 || inputs[0].StartNS != 500_000_000 {
+		t.Fatalf("muted clip reached mixer: %+v", inputs)
+	}
+	tl.Tracks[0].Clips[1].Muted = true
+	if err := cmp.CompileAudio(context.Background(), tl, filepath.Join(t.TempDir(), "silent.wav"), nil); !errors.Is(err, ErrNoAudio) {
+		t.Fatalf("all clips muted error = %v, want ErrNoAudio", err)
 	}
 }
