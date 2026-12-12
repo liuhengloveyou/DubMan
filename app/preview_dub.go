@@ -402,7 +402,6 @@ func (a *app) deleteAudioTrack(id string) {
 		cur := a.currentPeek()
 		if selectionTrackID(&cur, sel) == "" {
 			a.audioTrackSel.Set(audioTrackOriginal)
-			a.syncDubPlayback(a.positionPeek())
 		}
 	}
 	ui.Current().Toast("已删除 " + removedName + "（可撤销）")
@@ -482,7 +481,6 @@ func (a *app) deleteTimelineTrack(trackID string) {
 		cur := a.currentPeek()
 		if selectionTrackID(&cur, sel) == "" {
 			a.audioTrackSel.Set(audioTrackOriginal)
-			a.syncDubPlayback(a.positionPeek())
 		}
 	}
 	ui.Current().Toast("已删除音轨 " + removedName + "（可撤销）")
