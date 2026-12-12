@@ -88,6 +88,10 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 				return fmt.Errorf("%w: %s 不是有效音频素材", ErrAssetMissing, cl.AssetID)
 			}
 			clipDurationNS := cl.DurationNS()
+			playbackRate := cl.EffectivePlaybackRate()
+			if playbackRate < 0.5 || playbackRate > 2 {
+				return fmt.Errorf("%w: clip=%s 播放速度 %.3f 超出 0.5–2.0 范围", ErrInvalidClip, cl.ID, playbackRate)
+			}
 			if cl.StartNS < 0 || cl.SourceInNS < 0 || clipDurationNS <= 0 ||
 				cl.StartNS > tl.DurationNS || clipDurationNS > tl.DurationNS-cl.StartNS ||
 				(asset.DurationNS > 0 && cl.SourceOutNS > asset.DurationNS) {
@@ -98,6 +102,7 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 				StartNS:    cl.StartNS,
 				EndNS:      cl.StartNS + cl.DurationNS(),
 				SourceInNS: cl.SourceInNS,
+				PlaybackRate: playbackRate,
 				Volume:     cl.Volume,
 				FadeInNS:   cl.FadeInNS,
 				FadeOutNS:  cl.FadeOutNS,
