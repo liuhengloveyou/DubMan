@@ -113,7 +113,7 @@ func (a *app) timeline() {
 			ui.Box().
 				Style(s.Width(s.Fill), s.Position(s.Relative), s.Overflow(s.Clip)).
 				Children(func() {
-						ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).TrackScroll(a.timelineScroll).Children(func() {
+						ui.ScrollView().Style(s.Width(s.Fill), s.Height(156), s.NoShrink(true)).TrackScroll(a.timelineScroll).Children(func() {
 							ui.Box().Style(s.Dynamic(func() s.Attr { return s.Width(a.timelineCanvasWidth()) }), s.Position(s.Relative)).Children(func() {
 								ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
 									a.rulerRow()
