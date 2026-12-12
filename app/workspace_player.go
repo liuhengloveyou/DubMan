@@ -114,7 +114,7 @@ func (a *app) timeline() {
 				Style(s.Width(s.Fill), s.Position(s.Relative), s.Overflow(s.Clip)).
 				Children(func() {
 						ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).TrackScroll(a.timelineScroll).Children(func() {
-							ui.Box().Style(s.Width(func() float32 { return a.timelineCanvasWidth() }), s.Position(s.Relative)).Children(func() {
+							ui.Box().Style(s.Dynamic(func() s.Attr { return s.Width(a.timelineCanvasWidth()) }), s.Position(s.Relative)).Children(func() {
 								ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
 									a.rulerRow()
 									a.originalLineLane()
@@ -292,10 +292,10 @@ func (a *app) timelineClipTimeEditor() {
 
 // timelineCanvasWidth 将项目时长映射为可横向滚动的像素宽度。
 func (a *app) timelineCanvasWidth() float32 {
-	current := a.currentPeek()
+	current := a.currentGet()
 	duration := current.Duration
 	if duration <= 0 { duration = model.NStoSeconds(current.Timeline.DurationNS) }
-	width := duration * 100 * a.timelineZoom.Peek()
+	width := duration * 100 * a.timelineZoom.Get()
 	if width < 320 { width = 320 }
 	if width > 200000 { width = 200000 }
 	return float32(width) + timelineLabelW
