@@ -89,7 +89,7 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 		}
 		var streamLabels []string
 		for _, in := range tr.Inputs {
-			if in.Path == "" {
+			if in.Muted || in.Path == "" {
 				continue
 			}
 			durNS := in.EndNS - in.StartNS
