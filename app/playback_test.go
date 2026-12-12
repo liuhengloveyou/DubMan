@@ -20,6 +20,7 @@ type previewSessionBackend struct {
 	position int64
 	selected string
 	end func()
+	stateChange func()
 }
 
 func (b *previewSessionBackend) Open(_ context.Context, source playback.Source) error {
@@ -37,6 +38,15 @@ func (b *previewSessionBackend) SetVolume(float64) error { return nil }
 func (b *previewSessionBackend) SetMuted(bool) error { return nil }
 func (b *previewSessionBackend) SetRate(float64) error { return nil }
 func (b *previewSessionBackend) OnEnd(fn func()) func() { b.end = fn; return func() { b.end = nil } }
+func (b *previewSessionBackend) OnStateChange(fn func()) func() {
+	b.stateChange = fn
+	return func() { b.stateChange = nil }
+}
+func (b *previewSessionBackend) fireStateChange() {
+	if b.stateChange != nil {
+		b.stateChange()
+	}
+}
 func (b *previewSessionBackend) Close() error { b.closed++; return nil }
 func (b *previewSessionBackend) SelectAudioTrack(id string) error { b.selected = id; return nil }
 func (b *previewSessionBackend) UpdateAudioTracks(tracks []playback.AudioTrackSource) error { b.source.AudioTracks = append([]playback.AudioTrackSource(nil), tracks...); return nil }
@@ -71,6 +81,12 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 		t.Fatalf("video sessions = %d, want 1", len(backends))
 	}
 	first := backends[0]
+	first.position = 420_000_000
+	first.fireStateChange()
+	tt.Frame()
+	if got := a.playhead.Peek(); got < 0.419 || got > 0.421 {
+		t.Fatalf("timeline playhead = %.3f, want 0.420", got)
+	}
 	if first.source.VideoPath != videoPath {
 		t.Fatalf("video source = %q, want %q", first.source.VideoPath, videoPath)
 	}
