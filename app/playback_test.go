@@ -90,7 +90,6 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	// Selecting original audio must switch the active track in-place, not reopen video.
 	a.audioTrackSel.Set(audioTrackOriginal)
 	a.refreshPreview(a.computePlaybackIdentity())
-	tt.Frame()
 	if len(backends) != 1 {
 		t.Fatalf("switching audio tracks reopened video: sessions=%d", len(backends))
 	}
@@ -106,7 +105,6 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	projects[0].Timeline.Version++
 	a.projects.Set(projects)
 	a.refreshPreview(a.computePlaybackIdentity())
-	tt.Frame()
 	if len(backends) != 1 {
 		t.Fatalf("updating external tracks reopened video: sessions=%d", len(backends))
 	}
@@ -115,7 +113,6 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	}
 
 	a.closePlayer()
-	tt.Frame()
 	if first.closed != 1 {
 		t.Fatalf("current player session not closed: %+v", first)
 	}
