@@ -508,7 +508,7 @@ func (a *app) lane(sp speaker) {
 						return out
 					},
 					func(ln line) int { return ln.ID },
-					func(ln line) { a.lineBlock(sp, ln) },
+					func(ln line) { a.lineBlock(ln) },
 				)
 			})
 	})
