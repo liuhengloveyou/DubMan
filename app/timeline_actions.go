@@ -104,11 +104,14 @@ func syncTakesToTimeline(p *project) int {
 			ti = len(p.Timeline.Tracks)
 			trackIndex[trackID] = ti
 			p.Timeline.Tracks = append(p.Timeline.Tracks, model.Track{
-				ID: trackID, Name: name + "·配音", Type: model.TrackAudio,
-				Enabled: true, Volume: 1,
+				ID: trackID, Name: name + "·当前逐句素材（内部）", Type: model.TrackAudio,
+				Enabled: false, Volume: 1,
 			})
 		}
 		tr := &p.Timeline.Tracks[ti]
+		// 当前 Line.TakePath 是生成工作区，不是历史版本；不参与最终混音。
+		// 真正可播放/导出的版本由 buildTrackFromTakes 创建独立快照轨道。
+		tr.Enabled = false
 		clip := model.Clip{
 			ID: takeClipID(ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID),
 			StartNS: model.SecondsToNS(ln.Start),
