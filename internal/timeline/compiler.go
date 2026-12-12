@@ -87,8 +87,9 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 			if asset.Type != model.AssetAudio || asset.Path == "" {
 				return fmt.Errorf("%w: %s 不是有效音频素材", ErrAssetMissing, cl.AssetID)
 			}
-			if cl.StartNS < 0 || cl.SourceInNS < 0 || cl.SourceOutNS <= cl.SourceInNS ||
-				cl.EndNS() > tl.DurationNS ||
+			clipDurationNS := cl.DurationNS()
+			if cl.StartNS < 0 || cl.SourceInNS < 0 || clipDurationNS <= 0 ||
+				cl.StartNS > tl.DurationNS || clipDurationNS > tl.DurationNS-cl.StartNS ||
 				(asset.DurationNS > 0 && cl.SourceOutNS > asset.DurationNS) {
 				return fmt.Errorf("%w: clip=%s asset=%s", ErrInvalidClip, cl.ID, cl.AssetID)
 			}
