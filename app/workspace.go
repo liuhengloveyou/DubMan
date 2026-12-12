@@ -157,6 +157,15 @@ func (a *app) stepBar() {
 			return p.Exported
 		}
 	}
+	stepOnPeek := func(i int) bool {
+		p := a.currentPeek()
+		switch i {
+		case 0: return len(p.Speakers) > 0 && len(p.Lines) > 0
+		case 1: return p.AllVoiced()
+		case 2: return p.AllReady()
+		default: return p.Exported
+		}
+	}
 	current := func() int {
 		p := a.currentGet()
 		switch {
