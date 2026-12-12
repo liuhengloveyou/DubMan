@@ -126,13 +126,13 @@ func (a *app) cancelGeneration() {
 }
 
 func (a *app) closePlayer() {
+	a.closeAudioPlayer()
 	a.closePlayerForSwitch()
 	a.resetPlayhead()
 }
 
-// playAudio 是应用内所有独立试听（TTS、VC、样本、整轨、单句配音）的唯一入口。
-// 它把播放交给统一的 PlaybackController：新试听会先彻底停止旧会话，
-// 结束回调也由控制器统一分发，不再有每处各自的 OnEnd 逻辑。
+// playAudio 是应用内所有独立样本试听（TTS、VC、样本、整轨、单句配音）的唯一入口。
+// 它使用独立 AudioBackend；视频 Player 保持打开，试听期间暂停并在结束后按原状态恢复。
 func (a *app) playAudio(path, label string) {
 	if a.audition == nil {
 		ui.Current().Toast("音频试听服务未初始化")
