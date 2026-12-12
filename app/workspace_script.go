@@ -612,8 +612,7 @@ func (a *app) scriptRow(id int, role string) {
 		Children(func() {
 			a.scriptRowActions(id)
 			a.scriptRowIndex(id)
-			a.scriptTimeInputs(id)
-			a.scriptDurationCell(id)
+			a.scriptTakeDurationCell(id)
 			ui.Box().
 				Style(s.Width(70), s.NoShrink(true), s.Overflow(s.Clip)).
 				Children(func() { a.scriptRoleChip(id) })
@@ -745,93 +744,8 @@ func (a *app) scriptRowIndex(id int) ui.Element {
 		})
 }
 
-// scriptTimeInputs 是开始/结束两个上下排列的小输入框；输入合法即写回模型，
-// 不合法时输入框标红、不改模型。
-func (a *app) scriptTimeInputs(id int) ui.Element {
-	// 行内容可能在响应式 flush 里重建，初始值用 Peek 读，避免未追踪的信号读取。
-	ln0, _ := a.currentPeek().LineByID(id)
-	start := ui.NewSignal(strconv.FormatFloat(ln0.Start, 'f', 1, 64))
-	end := ui.NewSignal(strconv.FormatFloat(ln0.End, 'f', 1, 64))
-
-	apply := func() {
-		s, errS := strconv.ParseFloat(strings.TrimSpace(start.Peek()), 64)
-		e, errE := strconv.ParseFloat(strings.TrimSpace(end.Peek()), 64)
-		if errS != nil || errE != nil || s < 0 || e <= s {
-			return
-		}
-		cur, ok := a.currentPeek().LineByID(id)
-		if !ok {
-			return
-		}
-		// 输入框就是模型值的样子（含 1 位小数格式）时什么都不做：
-		// 否则刚打开识别来的项目就会把时间悄悄抹成 0.1s 精度。
-		if strings.TrimSpace(start.Peek()) == strconv.FormatFloat(cur.Start, 'f', 1, 64) &&
-			strings.TrimSpace(end.Peek()) == strconv.FormatFloat(cur.End, 'f', 1, 64) {
-			return
-		}
-		if !lineFits(s, e, a.currentPeek().Duration) {
-			return
-		}
-		a.updateLine(id, func(ln *line) { ln.Start, ln.End = round1(s), round1(e) })
-	}
-	ui.Watch(start.Get, func(_, _ string) { apply() })
-	ui.Watch(end.Get, func(_, _ string) { apply() })
-	// 拆分等操作在别处改了时间时，让输入框跟着模型走。
-	ui.Watch(func() string {
-		ln := a.lineGet(id)
-		return strconv.FormatFloat(ln.Start, 'f', 1, 64) + "|" + strconv.FormatFloat(ln.End, 'f', 1, 64)
-	}, func(_, _ string) {
-		ln, ok := a.currentPeek().LineByID(id)
-		if !ok {
-			return
-		}
-		wantStart := strconv.FormatFloat(ln.Start, 'f', 1, 64)
-		wantEnd := strconv.FormatFloat(ln.End, 'f', 1, 64)
-		if start.Peek() != wantStart {
-			start.Set(wantStart)
-		}
-		if end.Peek() != wantEnd {
-			end.Set(wantEnd)
-		}
-	})
-
-	badStart := func() bool {
-		v, err := strconv.ParseFloat(strings.TrimSpace(start.Get()), 64)
-		return err != nil || v < 0
-	}
-	badEnd := func() bool {
-		e, err := strconv.ParseFloat(strings.TrimSpace(end.Get()), 64)
-		return err != nil || e <= 0
-	}
-	badPair := func() bool {
-		s, errS := strconv.ParseFloat(strings.TrimSpace(start.Get()), 64)
-		e, errE := strconv.ParseFloat(strings.TrimSpace(end.Get()), 64)
-		return errS == nil && errE == nil && (e <= s || !lineFits(s, e, a.currentPeek().Duration))
-	}
-	timeField := func(value *ui.Signal[string], label, placeholder string, bad func() bool) ui.Element {
-		return ui.TextInput(value).
-			Placeholder(placeholder).
-			Label(fmt.Sprintf("台词 %02d %s", id, label)).
-			Style(
-				s.Width(62), s.Height(22), s.FontSize(fsMicro), s.NoShrink(true),
-				s.Padding(2, 5), s.Radius(6),
-				s.Background(card),
-				s.Dynamic(func() s.Attr {
-					if bad() || badPair() {
-						return s.BorderColor(badCol)
-					}
-					return s.BorderColor(rule)
-				}),
-			)
-	}
-	return ui.Column().Style(s.Gap(3), s.NoShrink(true)).Children(func() {
-		timeField(start, "开始时间", "0.0", badStart)
-		timeField(end, "结束时间", "3.0", badEnd)
-	})
-}
-
-// scriptDurationCell 是时长与状态：已生成时点时长直接试听，失败时给「重试」。
-func (a *app) scriptDurationCell(id int) ui.Element {
+// scriptTakeDurationCell 只显示生成配音的实际时长，不再显示或编辑原始台词时间。
+func (a *app) scriptTakeDurationCell(id int) ui.Element {
 	return ui.Column().
 		Style(s.Width(38), s.Gap(3), s.Align(s.Center), s.NoShrink(true)).
 		Children(func() {
@@ -890,7 +804,7 @@ func (a *app) scriptDurationCell(id int) ui.Element {
 					Children(func() {
 						ui.Text(func() string {
 							ln := a.lineGet(id)
-							return fmt.Sprintf("%.1fs", max(ln.End-ln.Start, 0))
+							return fmt.Sprintf("%.1fs", max(ln.TakeDuration, 0))
 						}).Style(
 							s.FontSize(fsMicro), s.NoWrap(true),
 							s.Dynamic(func() s.Attr {
