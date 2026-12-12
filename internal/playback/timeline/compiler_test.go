@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"DubMan/internal/mixer"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
 )
 

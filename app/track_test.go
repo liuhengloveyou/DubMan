@@ -12,7 +12,7 @@ import (
 
 	"DubMan/internal/engine"
 	"DubMan/internal/media"
-	"DubMan/internal/mixer"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
 	"DubMan/internal/store"
 
