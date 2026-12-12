@@ -1,8 +1,11 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"strings"
+	"time"
 
 	"DubMan/internal/model"
 
@@ -184,6 +187,7 @@ func setTimelineClipRange(p *project, lineID int, startNS, endNS int64) bool {
 			if cl.LineID != lineKey { continue }
 			newOut := cl.SourceInNS + (endNS - startNS)
 			for _, asset := range p.Assets { if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS { return false } }
+			if p.Timeline.DurationNS > 0 && endNS > p.Timeline.DurationNS { return false }
 			cl.StartNS = startNS
 			cl.SourceOutNS = newOut
 			p.Timeline.Version++
@@ -211,6 +215,7 @@ func trimTimelineClip(p *project, trackID, clipID string, deltaNS int64, left bo
 			} else {
 				newOut := cl.SourceOutNS + deltaNS
 				if newOut <= cl.SourceInNS { return false }
+				if p.Timeline.DurationNS > 0 && cl.StartNS + (newOut-cl.SourceInNS) > p.Timeline.DurationNS { return false }
 				for _, asset := range p.Assets {
 					if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS { return false }
 				}
@@ -221,4 +226,49 @@ func trimTimelineClip(p *project, trackID, clipID string, deltaNS int64, left bo
 		}
 	}
 	return false
+}
+
+
+// rebuildTimelineVersionAudio 使用与导出相同的 Timeline Compiler 重建所选版本的试听 WAV。
+// 编辑只更新临时文件；成功后原子替换，避免播放器读到半成品。
+func (a *app) rebuildTimelineVersionAudio(trackID string) {
+	if !strings.HasPrefix(trackID, "track_version_") { return }
+	versionID := strings.TrimPrefix(trackID, "track_version_")
+	p := a.currentPeek()
+	output := ""
+	for _, t := range p.AudioTracks { if t.ID == versionID { output = t.File; break } }
+	if output == "" { return }
+	var selected model.Track
+	found := false
+	for _, tr := range p.Timeline.Tracks { if tr.ID == trackID { selected, found = tr, true; break } }
+	if !found { return }
+	projectSnapshot := p
+	projectSnapshot.Timeline.Tracks = []model.Track{selected}
+	version := p.Timeline.Version
+	tmp := fmt.Sprintf("%s.timeline-%d.tmp", output, time.Now().UnixNano())
+	uiContext := ui.Current()
+	go func() {
+		provider := &timelineMixProvider{mixer: mixer.NewFFmpeg(""), cache: nil}
+		if err := provider.Mix(context.Background(), projectSnapshot, tmp, nil); err != nil {
+			_ = os.Remove(tmp)
+			uiContext.Post(func() { ui.Current().Toast("更新配音预览失败：" + err.Error()) })
+			return
+		}
+		current, ok := findProject(a.projects.Peek(), projectSnapshot.ID)
+		if !ok || current.Timeline.Version != version {
+			_ = os.Remove(tmp)
+			return
+		}
+		if err := os.Rename(tmp, output); err != nil {
+			_ = os.Remove(tmp)
+			uiContext.Post(func() { ui.Current().Toast("替换配音预览失败：" + err.Error()) })
+			return
+		}
+		uiContext.Post(func() {
+			if a.audioTrackSel.Peek() == versionID {
+				a.stopDubPlayer()
+				a.syncDubPlayback(a.positionPeek())
+			}
+		})
+	}()
 }
