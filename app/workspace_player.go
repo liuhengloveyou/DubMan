@@ -124,9 +124,12 @@ func (a *app) timeline() {
 									a.originalLineLane()
 									ui.For(
 										func() []model.Track {
-										all := a.currentGet().Timeline.Tracks
+										current := a.currentGet()
+										all := current.Timeline.Tracks
 										visible := make([]model.Track, 0, len(all))
-										for _, tr := range all { if tr.Enabled { visible = append(visible, tr) } }
+										for _, tr := range all {
+											if tr.Enabled || audioVersionTrackID(&current, tr.ID) != "" { visible = append(visible, tr) }
+										}
 										return visible
 									},
 									func(tr model.Track) string { return tr.ID },
