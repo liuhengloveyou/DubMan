@@ -130,7 +130,7 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 				versionClips = append(versionClips, model.Clip{ID: fmt.Sprintf("clip_%s_%d", id, ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID), StartNS: model.SecondsToNS(ln.Start), SourceOutNS: durNS, Volume: 1, Enabled: true})
 			}
 			versionTrack := model.Track{ID: "track_version_" + id, Name: name, Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: versionClips}
-			if err := mixTimelineTrackSnapshot(cur.ID, cur.Duration, versionAssets, versionTrack, file); err != nil {
+			if err := mixTimelineTrackSnapshot(a.timelineMixer, cur.ID, cur.Duration, versionAssets, versionTrack, file); err != nil {
 				for _, path := range versionFiles { _ = os.Remove(path) }
 				c.Post(func() { ui.Current().Toast("配音音轨合成失败：" + err.Error()) })
 				return
