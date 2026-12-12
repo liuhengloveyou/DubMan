@@ -34,14 +34,10 @@ func (a *app) exportProjectVideo() {
 	// Timeline 为空的历史项目回退到旧的“勾选整轨”封装流程。
 	useTimeline := len(cur.Timeline.Tracks) > 0 && a.renderer != nil
 	trackFile := a.selectedTrackFile()
-	// 导出项目：默认用完整 Timeline；若用户勾选了某条整轨，则只让那条整轨
-	// 进入混音，保证“导出与试听所选一致”。
+	// Timeline 是唯一编辑事实来源。当前选中的版本已经通过
+	// setSelectedAudioVersion 反映在 Track.Enabled/Muted 上；
+	// 不得再用旧的整轨 WAV 覆盖逐句 Clip 的移动、裁剪和淡入淡出。
 	exportProject := cur
-	if useTimeline && trackFile != "" {
-		if p, ok := selectedTrackProject(cur, trackFile); ok {
-			exportProject = p
-		}
-	}
 	if !useTimeline && trackFile == "" {
 		ui.Current().Toast("先在时间线勾选一条配音音轨，再导出视频")
 		return
