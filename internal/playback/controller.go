@@ -129,7 +129,7 @@ func (c *Controller) PlayTimeline(ctx context.Context, source Source, positionNS
 
 // SyncTimeline 让视频跟随的配音会话与视频位置保持同步。
 // key 标识配音源（音轨 ID）：key 不变且会话仍在播放/暂停时复用现有后端，
-// 只有当位置偏差超过 driftNS 才 Seek，避免每帧无条件校正；key 变化则重建会话。
+// 小偏差通过保音高速率微调缓慢校正；超过 driftNS 才 Seek；key 变化则重建会话。
 // 视频是主时钟，positionNS 来自视频当前位置。
 func (c *Controller) SyncTimeline(ctx context.Context, key string, source Source, positionNS, driftNS int64) error {
 	c.mu.Lock()
