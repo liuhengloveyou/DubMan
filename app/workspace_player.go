@@ -211,7 +211,7 @@ func (a *app) playheadOverlay() {
 					s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Width(11),
 					s.Cursor(s.CursorPointer),
 					s.Dynamic(func() s.Attr {
-						p := a.currentGet()
+						p := a.currentPeek()
 						if p.Duration <= 0 {
 							return s.Of(s.Background(s.Transparent))
 						}
@@ -399,7 +399,7 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, laneWidth func() 
 			s.Position(s.Absolute), s.Top(3), s.Height(22), s.Radius(5),
 			s.PaddingX(5), s.Overflow(s.Clip), s.Cursor(s.CursorPointer),
 			s.Dynamic(func() s.Attr {
-				p := a.currentGet()
+				p := a.currentPeek()
 				duration := p.Timeline.DurationNS
 				if duration <= 0 { duration = model.SecondsToNS(p.Duration) }
 				if duration <= 0 { return s.Of(s.Left(s.Percent(0)), s.Width(s.Percent(0.5))) }
@@ -512,7 +512,7 @@ func (a *app) lineBlock(sp speaker, ln line) {
 		Style(
 			s.Position(s.Absolute), s.Top(3), s.Height(22),
 			s.Dynamic(func() s.Attr {
-				p := a.currentGet()
+				p := a.currentPeek()
 				left := float32(0)
 				w := float32(0.02)
 				if p.Duration > 0 {
