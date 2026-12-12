@@ -22,7 +22,7 @@ go vet ./...
 go tool mygo vet .
 ```
 
-麦克风录音需在 `mygo dev` 或打包后的应用里测试：`go run` 生成的裸可执行文件没有 macOS 的麦克风用途说明，系统会拒绝录音。Windows 构建还需为 Rust 原生录音模块准备 `x86_64-pc-windows-gnu` 目标和 `cargo-zigbuild` 链接器。
+麦克风录音由 miniaudio 提供（通过 `github.com/gen2brain/malgo` 调用），WAV 文件由 Go 写入；不再依赖 Rust、Cargo 或 `cargo-zigbuild`。该绑定使用 cgo：macOS 开发需安装 Xcode Command Line Tools；Windows 交叉构建需准备匹配目标架构的 C 编译器/链接器。麦克风录音需在 `mygo dev` 或打包后的应用里测试，裸 `go run` 的 macOS 麦克风权限说明仍需单独确认。
 
 开发时需提供与当前系统匹配的 `audiocpp_server`：
 
