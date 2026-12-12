@@ -122,6 +122,7 @@ func (a *app) timeline() {
 								ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
 									a.rulerRow()
 									a.originalLineLane()
+						a.audioTrackSelector()
 									ui.For(
 										func() []model.Track {
 										current := a.currentPeek()
@@ -347,6 +348,33 @@ func (a *app) originalLineLane() {
 	})
 }
 
+// audioTrackSelector 把版本选择和删除入口固定放在底部时间轴面板，
+// 不再要求用户猜测“点击轨道名称”才能切换声音。选择状态同时驱动 Timeline。
+func (a *app) audioTrackSelector() {
+	ui.Row().Style(s.Height(30), s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		ui.Text("播放音轨").Style(s.Width(timelineLabelW), s.FontSize(fsMicro), s.TextColor(ink2), s.NoWrap(true))
+		selected := func(id string) bool { return a.audioTrackSel.Get() == id }
+		ui.Button("原声").
+			OnClick(func() { a.selectAudioTrack(audioTrackOriginal) }).
+			Style(s.Height(25), s.PaddingX(9), s.Radius(6), s.FontSize(fsMicro),
+				s.Dynamic(func() s.Attr { if selected(audioTrackOriginal) { return s.Background(accentSoft), s.TextColor(accentInk), s.BorderWidth(1), s.BorderColor(okBorder) }; return s.Background(surfaceSubtle), s.TextColor(ink2), s.BorderWidth(1), s.BorderColor(rule) }))
+		ui.For(
+			func() []model.AudioTrack { return a.currentGet().AudioTracks },
+			func(track model.AudioTrack) string { return track.ID },
+			func(track model.AudioTrack) {
+				ui.Row().Style(s.Gap(3), s.Align(s.Center), s.Radius(6), s.PaddingX(3),
+					s.Dynamic(func() s.Attr { if selected(track.ID) { return s.Background(accentSoft), s.BorderWidth(1), s.BorderColor(okBorder) }; return s.Background(surfaceSubtle), s.BorderWidth(1), s.BorderColor(rule) })).
+					Children(func() {
+						ui.Button(track.Name).OnClick(func() { a.selectAudioTrack(track.ID) }).
+							Style(s.Height(23), s.PaddingX(6), s.FontSize(fsMicro), s.Background(s.Transparent), s.BorderWidth(0),
+								s.Dynamic(func() s.Attr { if selected(track.ID) { return s.TextColor(accentInk) }; return s.TextColor(ink2) }))
+						rowActionIcon("删除配音版本 "+track.Name, icoTrash, func() { a.deleteAudioTrack(track.ID) })
+					})
+			},
+		)
+	})
+}
+
 // timelineTrackLane 显示一条真实 Timeline 轨道及其 Clip。
 func (a *app) timelineTrackLane(tr model.Track) {
 	ui.Row().Style(s.Height(28), s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -355,12 +383,10 @@ func (a *app) timelineTrackLane(tr model.Track) {
 		isVersion := versionID != ""
 		selected := func() bool { return isVersion && a.audioTrackSel.Get() == versionID }
 		ui.Row().
-			Style(s.Width(timelineLabelW), s.Gap(5), s.Align(s.Center), s.NoShrink(true), s.PaddingX(4), s.Radius(5), s.Cursor(s.CursorPointer), s.Dynamic(func() s.Attr { if selected() { return s.Background(accentSoft) }; return s.Attr{} })).
-			OnClick(func() { if isVersion { a.toggleAudioTrack(versionID) } }).
+			Style(s.Width(timelineLabelW), s.Gap(5), s.Align(s.Center), s.NoShrink(true), s.PaddingX(4), s.Radius(5), s.Dynamic(func() s.Attr { if selected() { return s.Background(accentSoft) }; return s.Attr{} })).
 			Children(func() {
 				if tr.Enabled { dot(okCol, 6) } else { dot(ink3, 6) }
 				ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true), s.Grow(1))
-				ui.Show(func() bool { return isVersion }, func() { rowActionIcon("删除配音版本", icoTrash, func() { a.deleteAudioTrack(versionID) }) })
 			})
 		var lane ui.Element
 		lane = ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Position(s.Relative), s.Radius(6), s.Background(surfaceSubtle)).Children(func() {
