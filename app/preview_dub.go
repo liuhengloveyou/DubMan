@@ -186,6 +186,7 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 func (a *app) deleteAudioTrack(id string) {
 	var removed model.AudioTrack
 	var removedAssets []model.Asset
+	fileReferenced := false
 	found := false
 	a.update(func(p *project) {
 		for i, t := range p.AudioTracks {
@@ -197,23 +198,32 @@ func (a *app) deleteAudioTrack(id string) {
 			}
 		}
 		if !found { return }
-		trackID := "track_version_" + id
-		for i, tr := range p.Timeline.Tracks {
-			if tr.ID == trackID { p.Timeline.Tracks = append(p.Timeline.Tracks[:i], p.Timeline.Tracks[i+1:]...); p.Timeline.Version++; break }
+		legacyTrackID, versionTrackID := "track_"+id, "track_version_"+id
+		for i := 0; i < len(p.Timeline.Tracks); {
+			tr := p.Timeline.Tracks[i]
+			if tr.ID == legacyTrackID || tr.ID == versionTrackID {
+				p.Timeline.Tracks = append(p.Timeline.Tracks[:i], p.Timeline.Tracks[i+1:]...)
+				p.Timeline.Version++
+				continue
+			}
+			i++
 		}
 		referenced := make(map[string]bool)
 		for _, tr := range p.Timeline.Tracks { for _, cl := range tr.Clips { referenced[cl.AssetID] = true } }
 		kept := p.Assets[:0]
 		for _, asset := range p.Assets {
-			if strings.HasPrefix(asset.ID, "asset_"+id+"_") && !referenced[asset.ID] { removedAssets = append(removedAssets, asset); continue }
+			owned := strings.HasPrefix(asset.ID, "asset_"+id+"_") || asset.ID == "track_asset_"+id
+			if owned && !referenced[asset.ID] { removedAssets = append(removedAssets, asset); continue }
+			if asset.Path == removed.File { fileReferenced = true }
 			kept = append(kept, asset)
 		}
 		p.Assets = kept
 	})
 	if !found { return }
-	_ = os.Remove(removed.File)
-	for _, asset := range removedAssets { _ = os.Remove(asset.Path) }
-	a.persist()
+	paths := make(map[string]bool)
+	if removed.File != "" && !fileReferenced { paths[removed.File] = true }
+	for _, asset := range removedAssets { if asset.Path != "" { paths[asset.Path] = true } }
+	for path := range paths { _ = os.Remove(path) }
 	if a.audioTrackSel.Peek() == id {
 		a.audioTrackSel.Set(audioTrackOriginal)
 		a.syncDubPlayback(a.positionPeek())
