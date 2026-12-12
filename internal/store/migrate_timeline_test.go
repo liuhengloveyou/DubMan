@@ -74,6 +74,9 @@ func TestMigrateProjectCreatesAllTracks(t *testing.T) {
 	if dt.Clips[0].LineID != "1" || dt.Clips[1].LineID != "2" {
 		t.Fatalf("clips are not linked to dialogue lines: %+v", dt.Clips)
 	}
+	if dt.Enabled || !dt.Muted { t.Fatalf("sentence work track should be muted when a legacy full mix exists: %+v", dt) }
+	legacy := p.Timeline.Tracks[2]
+	if !legacy.Enabled || legacy.Muted { t.Fatalf("first legacy full mix should remain the active version: %+v", legacy) }
 	if dt.Clips[0].SourceOutNS != model.SecondsToNS(1.3) {
 		t.Fatalf("clip0 duration = %d, want 1.3s", dt.Clips[0].SourceOutNS)
 	}
