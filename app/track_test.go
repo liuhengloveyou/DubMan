@@ -44,6 +44,7 @@ func setupGenerationTest(t *testing.T) (*app, *ui.Tester, *fakeEngine) {
 	a.userData = dir
 	a.media = media.New()
 	a.timelineMixer = fakeTimelineMixer{}
+	if a.timelineMixer == nil { t.Fatal("timeline mixer fixture was not installed") }
 	fake := &fakeEngine{wav: wav.Bytes(), requests: make(chan engine.Synthesis, 1)}
 	a.engine = fake
 	a.modelPath.Set(modelPath)
