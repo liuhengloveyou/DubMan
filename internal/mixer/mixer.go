@@ -13,6 +13,7 @@ type Input struct {
 	StartNS   int64
 	EndNS     int64 // 时间轴上的结束位置；EndNS-StartNS 为片段时长
 	SourceInNS int64 // 素材内部的入点；0 表示从素材开头开始
+	PlaybackRate float64 // 素材播放速度；0 表示旧配置默认 1.0 倍
 
 	Volume float64
 
