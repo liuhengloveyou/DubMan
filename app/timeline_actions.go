@@ -40,8 +40,8 @@ func audioFormatOf(path string) *model.AudioFormat {
 //   - 生成结果不再只是 Line.TakePath，而是同时成为可独立引用的素材。
 //   - 重新生成时（TakeSig 变化、TakePath 被覆盖）更新同一个 Asset 的
 //     路径/时长/格式，Clip 保持指向它，不会在时间轴上留下孤立片段。
-//   - Line 的 Start 作为 Clip 在时间轴上的位置，保留真实音频时长，
-//     绝不静默截断到 End。
+//   - 首次创建 Clip 时使用 Line.Start；之后保留用户在时间轴上调整的位置。
+//   - 配音保留完整真实时长，绝不静默截断到 Line.End。
 func syncTakesToTimeline(p *project) int {
 	if len(p.Timeline.Tracks) == 0 {
 		p.Timeline = model.Timeline{Version: 1}
@@ -116,6 +116,15 @@ func syncTakesToTimeline(p *project) int {
 			Volume: 1, Enabled: true,
 		}
 		if ci := clipIndex(tr, clip.ID); ci >= 0 {
+			// 同步生成结果时只更新素材范围，不覆盖用户在时间轴上
+			// 手动移动过的 StartNS，也不重置片段的音量/淡入淡出。
+			existing := tr.Clips[ci]
+			clip.StartNS = existing.StartNS
+			clip.SourceInNS = existing.SourceInNS
+			clip.Volume = existing.Volume
+			clip.FadeInNS = existing.FadeInNS
+			clip.FadeOutNS = existing.FadeOutNS
+			clip.Enabled = existing.Enabled
 			tr.Clips[ci] = clip
 		} else {
 			tr.Clips = append(tr.Clips, clip)
@@ -142,4 +151,20 @@ func probeAudioDuration(path string) (int64, error) {
 		return 0, fmt.Errorf("无法读取音频时长")
 	}
 	return model.SamplesToNS(d.Len(), d.SampleRate()), nil
+}
+
+// moveTimelineClip 移动配音片段，不修改关联台词的原始识别时间。
+func moveTimelineClip(p *project, trackID, clipID string, startNS int64) bool {
+	if startNS < 0 { startNS = 0 }
+	for ti := range p.Timeline.Tracks {
+		tr := &p.Timeline.Tracks[ti]
+		if tr.ID != trackID { continue }
+		for ci := range tr.Clips {
+			if tr.Clips[ci].ID != clipID { continue }
+			tr.Clips[ci].StartNS = startNS
+			p.Timeline.Version++
+			return true
+		}
+	}
+	return false
 }
