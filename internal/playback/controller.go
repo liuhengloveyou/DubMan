@@ -172,7 +172,7 @@ func (c *Controller) InSession(key string) bool {
 
 func (c *Controller) start(ctx context.Context, key string, mode Mode, source Source, positionNS int64) error {
 	c.mu.Lock()
-	c.stopLocked()
+	old := c.detachLocked()
 
 	gen := c.generation
 	c.state = StatePreparing
@@ -186,6 +186,7 @@ func (c *Controller) start(ctx context.Context, key string, mode Mode, source So
 	backend := c.factory()
 	c.backend = backend
 	c.mu.Unlock()
+	cleanupSession(old)
 
 	if err := backend.Open(runCtx, source); err != nil {
 		c.fail(gen, err)
@@ -329,9 +330,10 @@ func (c *Controller) SetMuted(muted bool) error {
 // Stop 停止当前会话并回到 Idle。可在任意时刻调用，包括没有会话时。
 func (c *Controller) Stop() {
 	c.mu.Lock()
-	c.stopLocked()
+	resources := c.detachLocked()
 	snap, fn := c.snapshotLocked(), c.onChange
 	c.mu.Unlock()
+	cleanupSession(resources)
 	if fn != nil {
 		fn(snap)
 	}
@@ -371,36 +373,44 @@ func (c *Controller) fail(gen uint64, err error) {
 		c.mu.Unlock()
 		return
 	}
-	// 先做资源清理（会把状态置 Idle、generation++），再标记 Error。
-	c.stopLocked()
+	// 先摘除当前会话并递增 generation，再在锁外释放资源，最后保留 Error 状态。
+	resources := c.detachLocked()
 	c.state = StateError
 	c.err = err
 	snap, fn := c.snapshotLocked(), c.onChange
 	c.mu.Unlock()
+	cleanupSession(resources)
 	if fn != nil {
 		fn(snap)
 	}
 }
 
-// stopLocked 执行完整清理。调用者必须持有 c.mu。
-// 顺序：取消任务 -> 注销结束回调 -> 停止 -> 关闭 -> 清状态 -> 递增 generation。
-func (c *Controller) stopLocked() {
-	if c.cancel != nil {
-		c.cancel()
-		c.cancel = nil
-	}
-	if c.offEnd != nil {
-		c.offEnd()
-		c.offEnd = nil
-	}
-	if c.backend != nil {
-		_ = c.backend.Stop()
-		_ = c.backend.Close()
-		c.backend = nil
-	}
+// sessionResources 是从 Controller 摘除、等待在锁外释放的一组会话资源。
+type sessionResources struct {
+	cancel  context.CancelFunc
+	offEnd  func()
+	backend Backend
+}
+
+// detachLocked 只修改控制器状态并摘除资源，不调用任何后端代码。
+// 调用者必须持有 c.mu；返回值必须在解锁后交给 cleanupSession。
+func (c *Controller) detachLocked() sessionResources {
+	r := sessionResources{cancel: c.cancel, offEnd: c.offEnd, backend: c.backend}
+	c.cancel, c.offEnd, c.backend = nil, nil, nil
 	c.state = StateIdle
 	c.mode = ModeNone
 	c.sessionKey = ""
 	c.err = nil
 	c.generation++
+	return r
+}
+
+// cleanupSession 执行可能触发回调或等待设备线程的资源释放，必须在锁外调用。
+func cleanupSession(r sessionResources) {
+	if r.cancel != nil { r.cancel() }
+	if r.offEnd != nil { r.offEnd() }
+	if r.backend != nil {
+		_ = r.backend.Stop()
+		_ = r.backend.Close()
+	}
 }
