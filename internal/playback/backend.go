@@ -29,7 +29,7 @@ type Backend interface {
 	Play() error
 	Pause() error
 	Stop() error
-	Seek(positionNS int64) error
+	SeekNS(positionNS int64) error
 	PositionNS() int64
 	DurationNS() int64
 	SetVolume(volume float64) error
@@ -100,7 +100,7 @@ func (b *AudioBackend) Stop() error {
 	return nil
 }
 
-func (b *AudioBackend) Seek(positionNS int64) error {
+func (b *AudioBackend) SeekNS(positionNS int64) error {
 	if b.player != nil {
 		b.player.Seek(time.Duration(positionNS))
 	}
