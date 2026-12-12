@@ -303,7 +303,6 @@ func (a *app) rebuildTimelineVersionAudio(trackID string) {
 			uiContext.Post(func() { ui.Current().Toast("替换版本试听 WAV 失败：" + err.Error()) })
 			return
 		}
-		uiContext.Post(func() {})
 	}()
 }
 
