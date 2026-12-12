@@ -170,7 +170,13 @@ func moveTimelineClip(p *project, trackID, clipID string, startNS int64) bool {
 		if tr.ID != trackID { continue }
 		for ci := range tr.Clips {
 			if tr.Clips[ci].ID != clipID { continue }
-			tr.Clips[ci].StartNS = startNS
+			cl := &tr.Clips[ci]
+			if p.Timeline.DurationNS > 0 {
+				maxStart := p.Timeline.DurationNS - cl.DurationNS()
+				if maxStart < 0 { return false }
+				if startNS > maxStart { startNS = maxStart }
+			}
+			cl.StartNS = startNS
 			p.Timeline.Version++
 			return true
 		}
