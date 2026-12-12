@@ -324,7 +324,7 @@ func (a *app) syncDubPlayback(pos float64) {
 
 	// 从暂停恢复：先对齐到视频位置，再恢复播放。
 	if inSession && snap.State == playback.StatePaused {
-		_ = a.playback.Seek(posNS)
+		_ = a.playback.SeekNS(posNS)
 		_ = a.playback.Resume()
 		if p != nil { p.SetRate(1) }
 		return
