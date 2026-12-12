@@ -247,3 +247,19 @@ func TestBuildFilterPlanAppliesFadesAfterPlaybackRate(t *testing.T) {
 		t.Fatalf("fade-out must use the 2s timeline duration: %s", p.filter)
 	}
 }
+
+func TestBuildFilterPlanPreservesPlaybackRatePrecision(t *testing.T) {
+	cfg := cfgWithTracks(3_000_000_000,
+		Track{Enabled: true, Volume: 1, Inputs: []Input{{
+			Path: "/take.wav", StartNS: 0, EndNS: 1_620_001_620,
+			SourceOutNS: 2_000_000_000, PlaybackRate: 1.234567,
+		}}},
+	)
+	p, err := buildFilterPlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.filter, "atempo=1.234567") {
+		t.Fatalf("playback rate precision was rounded: %s", p.filter)
+	}
+}
