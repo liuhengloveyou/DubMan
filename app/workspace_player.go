@@ -334,7 +334,8 @@ func (a *app) originalLineLane() {
 // timelineTrackLane 显示一条真实 Timeline 轨道及其 Clip。
 func (a *app) timelineTrackLane(tr model.Track) {
 	ui.Row().Style(s.Height(28), s.Align(s.Center), s.Gap(8)).Children(func() {
-		versionID := audioVersionTrackID(a.currentPeekPtr(), tr.ID)
+		current := a.currentPeek()
+		versionID := audioVersionTrackID(&current, tr.ID)
 		isVersion := versionID != ""
 		selected := func() bool { return isVersion && a.audioTrackSel.Get() == versionID }
 		ui.Row().
