@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/egoist/mygo/audio"
