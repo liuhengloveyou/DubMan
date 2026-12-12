@@ -233,7 +233,7 @@ func writeWAVHeader(file *os.File, sampleRate, channels uint32, dataBytes uint64
 	if sampleRate == 0 || channels == 0 {
 		return errors.New("WAV 采样率或声道数无效")
 	}
-	if dataBytes > math.MaxUint32-36 {
+	if dataBytes > uint64(^uint32(0))-36 {
 		return errors.New("录音文件超过标准 WAV 格式的 4 GB 限制")
 	}
 	blockAlign := channels * 2
