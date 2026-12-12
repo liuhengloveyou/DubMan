@@ -146,6 +146,7 @@ func (a *app) timelineHeader() {
 		ui.Text(func() string {
 			return fmt.Sprintf("时间线 · %d 句台词", len(a.currentGet().Lines))
 		}).Style(s.FontSize(fsCaption), s.TextColor(ink3))
+		a.timelineClipTimeEditor()
 	})
 }
 
@@ -243,6 +244,39 @@ func (a *app) playheadOverlay() {
 
 // timelineLabelW 是所有轨道行左侧标签列的宽度，刻度与块据此对齐。
 const timelineLabelW = 150
+
+// timelineClipTimeEditor 为当前选中台词对应的配音片段提供精确开始/结束时间输入。
+// 这里只修改 Timeline Clip，不会修改 Line 的原始识别时间。
+func (a *app) timelineClipTimeEditor() {
+	ui.DynamicOn(a.selLine.Get, func(lineID int) {
+		if lineID <= 0 { return }
+		var clip model.Clip
+		found := false
+		for _, tr := range a.currentPeek().Timeline.Tracks {
+			for _, cl := range tr.Clips {
+				if cl.LineID == strconv.Itoa(lineID) { clip, found = cl, true; break }
+			}
+			if found { break }
+		}
+		if !found { return }
+		start := ui.NewSignal(fmt.Sprintf("%.3f", model.NStoSeconds(clip.StartNS)))
+		end := ui.NewSignal(fmt.Sprintf("%.3f", model.NStoSeconds(clip.EndNS())))
+		apply := func() {
+			sv, es := strconv.ParseFloat(strings.TrimSpace(start.Peek()), 64)
+			ev, ee := strconv.ParseFloat(strings.TrimSpace(end.Peek()), 64)
+			if es != nil || ee != nil || sv < 0 || ev <= sv { return }
+			a.update(func(p *project) { setTimelineClipRange(p, lineID, model.SecondsToNS(sv), model.SecondsToNS(ev)) })
+		}
+		ui.Watch(start.Get, func(_, _ string) { apply() })
+		ui.Watch(end.Get, func(_, _ string) { apply() })
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			ui.Text("片段").Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true))
+			ui.TextInput(start).Placeholder("开始秒").Label("配音片段开始时间，秒").Style(s.Width(64), s.Height(24), s.FontSize(fsMicro), s.Padding(2, 4))
+			ui.Text("—").Style(s.FontSize(fsMicro), s.TextColor(ink3))
+			ui.TextInput(end).Placeholder("结束秒").Label("配音片段结束时间，秒").Style(s.Width(64), s.Height(24), s.FontSize(fsMicro), s.Padding(2, 4))
+		})
+	})
+}
 
 // originalLineLane 是原始台词参考轨。台词只在这里按 ASR 时间定位，
 // 该时间不会随配音片段的移动而变化。
