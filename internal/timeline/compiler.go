@@ -43,6 +43,9 @@ var ErrAssetMissing = errors.New("时间轴引用了不存在的素材")
 // ErrNoAudio 表示时间轴没有任何可播放的音频轨。
 var ErrNoAudio = errors.New("时间轴没有启用的音频")
 
+// ErrInvalidClip 表示时间轴片段的素材范围或时间轴位置非法。
+var ErrInvalidClip = errors.New("时间轴片段范围无效")
+
 // Compiler 把 Timeline 编译成一路混音音频。
 type Compiler struct {
 	mixer    mixer.Mixer
@@ -84,7 +87,12 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 			if asset.Type != model.AssetAudio || asset.Path == "" {
 				return fmt.Errorf("%w: %s 不是有效音频素材", ErrAssetMissing, cl.AssetID)
 			}
-			mt.Inputs = append(mt.Inputs, mixer.Input{
+			if cl.StartNS < 0 || cl.SourceInNS < 0 || cl.SourceOutNS <= cl.SourceInNS ||
+				cl.EndNS() > tl.DurationNS ||
+				(asset.DurationNS > 0 && cl.SourceOutNS > asset.DurationNS) {
+				return fmt.Errorf("%w: clip=%s asset=%s", ErrInvalidClip, cl.ID, cl.AssetID)
+			}
+			mt.Inputs = append(mt.Inputs,
 				Path:       asset.Path,
 				StartNS:    cl.StartNS,
 				EndNS:      cl.StartNS + cl.DurationNS(),
