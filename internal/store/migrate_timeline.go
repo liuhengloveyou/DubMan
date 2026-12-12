@@ -108,7 +108,7 @@ func MigrateProject(p *model.Project, resolve func(string) (int64, error)) (bool
 		addAsset(model.Asset{ID: assetID, Type: model.AssetAudio,
 			Name: fmt.Sprintf("台词%d", ln.ID), Path: ln.TakePath, DurationNS: dur})
 		bySpeaker[ln.SpeakerID] = append(bySpeaker[ln.SpeakerID], model.Clip{
-			ID: fmt.Sprintf("clip_take_%d", ln.ID), AssetID: assetID,
+			ID: fmt.Sprintf("clip_take_%d", ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID),
 			StartNS: model.SecondsToNS(ln.Start), SourceInNS: 0, SourceOutNS: dur,
 			Volume: 1, Enabled: true,
 		})
