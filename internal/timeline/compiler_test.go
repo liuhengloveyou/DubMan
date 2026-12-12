@@ -30,7 +30,7 @@ func sampleTimeline() (model.Timeline, []model.Asset) {
 	tl := model.Timeline{DurationNS: 10_000_000_000, Version: 2, Tracks: []model.Track{
 		{ID: "v", Type: model.TrackVideo, Enabled: true, Clips: []model.Clip{{AssetID: "vid", StartNS: 0, SourceOutNS: 10_000_000_000}}},
 		{ID: "d1", Name: "甲", Type: model.TrackAudio, Enabled: true, Volume: 0.8, Clips: []model.Clip{
-			{AssetID: "take1", StartNS: 1_000_000_000, SourceOutNS: 2_000_000_000, Volume: 0.5, Enabled: true},
+			{AssetID: "take1", StartNS: 1_000_000_000, SourceInNS: 500_000_000, SourceOutNS: 2_000_000_000, Volume: 0.5, Enabled: true},
 			{AssetID: "take2", StartNS: 3_000_000_000, SourceOutNS: 4_500_000_000, Volume: 1, Enabled: true},
 		}},
 		{ID: "d2", Name: "乙", Type: model.TrackAudio, Enabled: true, Muted: true, Clips: []model.Clip{
@@ -75,7 +75,7 @@ func TestCompilerSelectsEnabledAudioOnly(t *testing.T) {
 	}
 	// 片段 StartNS 与时长（EndNS-StartNS）换算正确。
 	in0 := tr.Inputs[0]
-	if in0.Path != "/t1.wav" || in0.StartNS != 1_000_000_000 || in0.EndNS != 3_000_000_000 || in0.Volume != 0.5 {
+	if in0.Path != "/t1.wav" || in0.StartNS != 1_000_000_000 || in0.EndNS != 2_500_000_000 || in0.SourceInNS != 500_000_000 || in0.Volume != 0.5 {
 		t.Fatalf("input0 = %+v", in0)
 	}
 	if _, err := os.Stat(out); err != nil {
