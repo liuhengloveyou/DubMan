@@ -9,9 +9,10 @@ import "context"
 
 // Input 是一条素材片段：路径、在时间轴上的起止位置、音量与淡入淡出。
 type Input struct {
-	Path  string
-	StartNS int64
-	EndNS   int64 // 时间轴上的结束位置；EndNS-StartNS 为片段时长
+	Path      string
+	StartNS   int64
+	EndNS     int64 // 时间轴上的结束位置；EndNS-StartNS 为片段时长
+	SourceInNS int64 // 素材内部的入点；0 表示从素材开头开始
 
 	Volume float64
 
