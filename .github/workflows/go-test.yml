@@ -25,7 +25,7 @@ jobs:
           cache: true
       - name: Resolve MyGo module checksum
         run: |
-          go mod download github.com/egoist/mygo@v1.0.0-beta.12
+          go mod download github.com/egoist/mygo
           grep '^github.com/egoist/mygo v1.0.0-beta.12 ' go.sum
           grep '^github.com/egoist/mygo v1.0.0-beta.12/go.mod ' go.sum
       - name: Test
