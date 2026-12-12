@@ -48,6 +48,28 @@ func audioVersionTrackID(p *project, trackID string) string {
 	return ""
 }
 
+// normalizeAudioVersionTracks 修复旧版本已迁移项目中「逐句工作轨 + 旧整轨」同时启用的问题。
+// 保留当前第一个启用的版本；若有整轨版本，则逐句工作轨不再参与最终混音。
+func normalizeAudioVersionTracks(p *project) bool {
+	if len(p.AudioTracks) == 0 { return false }
+	selected := audioTrackOriginal
+	for _, tr := range p.Timeline.Tracks {
+		if !tr.Enabled { continue }
+		if id := audioVersionTrackID(p, tr.ID); id != "" { selected = id; break }
+	}
+	changed := false
+	for i := range p.Timeline.Tracks {
+		tr := &p.Timeline.Tracks[i]
+		if strings.HasPrefix(tr.ID, "track_dub_") && (tr.Enabled || !tr.Muted) { tr.Enabled, tr.Muted = false, true; changed = true }
+	}
+	before := append([]model.Track(nil), p.Timeline.Tracks...)
+	setSelectedAudioVersion(p, selected)
+	for i := range p.Timeline.Tracks {
+		if p.Timeline.Tracks[i].Enabled != before[i].Enabled || p.Timeline.Tracks[i].Muted != before[i].Muted { changed = true }
+	}
+	return changed
+}
+
 func setSelectedAudioVersion(p *project, selected string) {
 	for i := range p.Timeline.Tracks {
 		tr := &p.Timeline.Tracks[i]
