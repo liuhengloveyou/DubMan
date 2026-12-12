@@ -194,7 +194,7 @@ func (c *Controller) start(ctx context.Context, key string, mode Mode, source So
 	}
 
 	// 结束回调捕获本次 generation：只有当前会话才能把自己的结束写回状态。
-	// 注册后必须在锁内保存注销函数，供 stopLocked 完整清理。
+	// 注册后必须在锁内保存注销函数，供会话清理时注销。
 	off := backend.OnEnd(func() { c.onPlaybackEnd(gen) })
 	c.mu.Lock()
 	if gen != c.generation {
