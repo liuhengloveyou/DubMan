@@ -134,31 +134,60 @@ func (a *app) closePlayer() {
 // 它把播放交给统一的 PlaybackController：新试听会先彻底停止旧会话，
 // 结束回调也由控制器统一分发，不再有每处各自的 OnEnd 逻辑。
 func (a *app) playAudio(path, label string) {
-	if a.playback == nil {
-		ui.Current().Toast("音频播放服务未初始化")
+	if a.audition == nil {
+		ui.Current().Toast("音频试听服务未初始化")
 		return
 	}
 	if path == "" {
 		ui.Current().Toast(label + "音频文件不存在")
 		return
 	}
-	if err := a.playback.PlayAudio(context.Background(), path); err != nil {
+
+	// 结束上一次试听；如果它曾暂停视频，这里会先恢复视频，再按当前状态处理。
+	a.closeAudioPlayer()
+	video := a.playback.Snapshot()
+	a.resumeVideoAfterAudition = video.Mode == playback.ModeVideo && video.State == playback.StatePlaying
+	if a.resumeVideoAfterAudition {
+		if err := a.playback.Pause(); err != nil {
+			a.resumeVideoAfterAudition = false
+			ui.Current().Toast("暂停视频失败：" + err.Error())
+			return
+		}
+	}
+
+	ctx := ui.Current()
+	a.audition.SetOnChange(func(s playback.Snapshot) {
+		ctx.Post(func() { a.syncAuditionUI(s) })
+	})
+	if err := a.audition.PlayAudio(context.Background(), path); err != nil {
+		a.finishAudioAudition()
 		ui.Current().Toast("无法播放" + label + "：" + err.Error())
 		return
 	}
-	// 独立试听替换视频会话；Controller 的状态通知会同步清空视频视图。
-	a.player.Set(nil)
-	a.playerPath = ""
-	a.playerSourceIdentity = ""
-	a.audioPlayer.Set(a.playback.ActivePlayer())
+	a.audioPlayer.Set(a.audition.ActivePlayer())
 	a.audioPlayingLabel.Set(label)
 }
 
 func (a *app) closeAudioPlayer() {
-	if a.playback != nil && a.playback.Snapshot().Mode == playback.ModeAudioPreview {
-		a.playback.Stop()
+	if a.audition != nil && a.audition.Snapshot().Mode == playback.ModeAudioPreview {
+		a.audition.Stop()
 	}
+	a.finishAudioAudition()
+}
+
+func (a *app) finishAudioAudition() {
 	a.clearPreviewUI()
+	if !a.resumeVideoAfterAudition {
+		return
+	}
+	a.resumeVideoAfterAudition = false
+	if a.playback == nil {
+		return
+	}
+	s := a.playback.Snapshot()
+	if s.Mode == playback.ModeVideo && s.State == playback.StatePaused {
+		_ = a.playback.Resume()
+	}
 }
 
 func (a *app) clearPreviewUI() {
@@ -169,40 +198,32 @@ func (a *app) clearPreviewUI() {
 	a.clonePreview.Set(false)
 }
 
-// syncPlaybackUI 将 Controller 的单一会话状态镜像到 UI。
+// syncAuditionUI 只同步独立样本试听状态，不触碰视频 Player。
+func (a *app) syncAuditionUI(s playback.Snapshot) {
+	if a.audition != nil && s.Generation != a.audition.Snapshot().Generation {
+		return
+	}
+	switch s.State {
+	case playback.StatePlaying, playback.StatePaused:
+		a.audioPlayer.Set(a.audition.ActivePlayer())
+	case playback.StateIdle, playback.StateError, playback.StateStopping:
+		a.finishAudioAudition()
+	}
+}
+
+// syncPlaybackUI 只同步项目视频会话；原声与配音轨始终由同一个 Player 管理。
 func (a *app) syncPlaybackUI(s playback.Snapshot) {
 	if a.playback != nil && s.Generation != a.playback.Snapshot().Generation {
 		return
 	}
-	switch s.Mode {
-	case playback.ModeVideo:
-		if s.State == playback.StatePlaying || s.State == playback.StatePaused {
-			a.player.Set(a.playback.ActiveMediaPlayer())
-			a.audioPlayer.Set(nil)
-			a.audioPlayingLabel.Set("")
-			return
-		}
+	if s.Mode == playback.ModeVideo && (s.State == playback.StatePlaying || s.State == playback.StatePaused) {
+		a.player.Set(a.playback.ActiveMediaPlayer())
+		return
+	}
+	if s.State == playback.StateIdle || s.State == playback.StateError || s.State == playback.StateStopping {
 		a.player.Set(nil)
 		a.playerPath = ""
 		a.playerSourceIdentity = ""
-		a.clearPreviewUI()
-	case playback.ModeAudioPreview:
-		a.player.Set(nil)
-		a.playerPath = ""
-		a.playerSourceIdentity = ""
-		switch s.State {
-		case playback.StatePlaying, playback.StatePaused:
-			a.audioPlayer.Set(a.playback.ActivePlayer())
-		case playback.StateIdle, playback.StateError, playback.StateStopping:
-			a.clearPreviewUI()
-		}
-	default:
-		if s.State == playback.StateIdle || s.State == playback.StateError || s.State == playback.StateStopping {
-			a.player.Set(nil)
-			a.playerPath = ""
-			a.playerSourceIdentity = ""
-			a.clearPreviewUI()
-		}
 	}
 }
 
@@ -308,6 +329,9 @@ func (a *app) playingNow() bool {
 }
 
 func (a *app) togglePlay() {
+	if a.audition != nil && a.audition.Snapshot().Mode == playback.ModeAudioPreview {
+		a.closeAudioPlayer()
+	}
 	if a.player.Peek() == nil || a.playback == nil {
 		ui.Current().Toast("请先导入可播放的视频文件")
 		return

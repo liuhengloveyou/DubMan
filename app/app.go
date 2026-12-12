@@ -47,7 +47,9 @@ type app struct {
 	engine             engine.Service
 	media              *media.Service
 	timelineMixer      mixer.Mixer
-	playback           *playback.Controller // 唯一的播放控制入口
+	playback           *playback.Controller // 视频、原声与配音轨的唯一播放入口
+	audition            *playback.Controller // 独立样本试听，不替换视频会话
+	resumeVideoAfterAudition bool
 	jobs               *jobs.Queue          // 所有模型任务的唯一入口（方案 §15）
 	history            *history.Stack       // 唯一的撤销/重做入口（方案 §9.5）
 	aligner            *takeAligner         // 逐句配音的自动时长对齐（方案 §7.4）
@@ -246,6 +248,7 @@ func newApp() *app {
 		player:            ui.NewSignal[*mediaPlayer.Player](nil),
 		playbackError:     ui.NewSignal(""),
 		playback:          playback.New(nil),
+		audition:          playback.New(func() playback.Backend { return playback.NewAudioBackend() }),
 		jobs:              jobs.New(nil),
 		audioPlayer:       ui.NewSignal[*audio.Player](nil),
 		audioPlayingLabel: ui.NewSignal(""),
@@ -486,6 +489,9 @@ func (a *app) Close() error {
 	a.closeAudioPlayer()
 	if a.playback != nil {
 		a.playback.Close()
+	}
+	if a.audition != nil {
+		a.audition.Close()
 	}
 	if a.jobs != nil {
 		a.jobs.Close()
