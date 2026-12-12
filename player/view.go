@@ -1,6 +1,9 @@
 package player
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // View embeds the player's video image in the current MyGo scene graph.
 //
@@ -19,19 +22,23 @@ func View(ctx *ui.Context, p *Player) ui.Element {
 			})
 		})
 	}
-	return ui.Image(func() ui.ImageSource {
-		frameVersion.Get()
-		return p.ImageSource()
-	}).Fit(ui.Contain).Draw(func(_ *ui.Painter, r ui.Rect) {
-		if r.W <= 0 || r.H <= 0 {
-			return
-		}
-		w, h := int(r.W), int(r.H)
-		// Round to even dimensions to keep video/GPU scaling clean.
-		w &^= 1
-		h &^= 1
-		if w > 0 && h > 0 {
-			p.SetRenderSize(w, h)
-		}
-	})
+	return ui.Box().
+		Style(style.Width(style.Fill), style.Height(style.Fill)).
+		Children(func() {
+			ui.Image(func() ui.ImageSource {
+				frameVersion.Get()
+				return p.ImageSource()
+			}).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill))
+		}).
+		Draw(func(_ *ui.Painter, r ui.Rect) {
+			if r.W <= 0 || r.H <= 0 {
+				return
+			}
+			w, h := int(r.W), int(r.H)
+			w &^= 1
+			h &^= 1
+			if w > 0 && h > 0 {
+				p.SetRenderSize(w, h)
+			}
+		})
 }

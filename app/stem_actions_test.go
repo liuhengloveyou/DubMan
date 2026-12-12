@@ -7,7 +7,7 @@ import (
 
 	"DubMan/internal/media"
 	"DubMan/internal/model"
-	"DubMan/internal/timeline"
+	"DubMan/internal/playback/timeline"
 )
 
 func writeStemFixture(t *testing.T, dir, name string, seconds float64) string {
