@@ -149,7 +149,7 @@ func (c *Controller) SyncTimeline(ctx context.Context, key string, source Source
 		if absDiff < 0 { absDiff = -absDiff }
 		if absDiff > driftNS {
 			if err := backend.SetRate(1); err != nil { return err }
-			return backend.Seek(positionNS)
+			return backend.SeekNS(positionNS)
 		}
 		// 在阈值内不做硬 Seek，而是在 5 秒窗口内缓慢追齐；
 		// 速度限制在 ±2%，且 AudioBackend 使用保音高 time-stretch。
@@ -214,7 +214,7 @@ func (c *Controller) start(ctx context.Context, key string, mode Mode, source So
 		return err
 	}
 	if positionNS > 0 {
-		if err := backend.Seek(positionNS); err != nil {
+		if err := backend.SeekNS(positionNS); err != nil {
 			c.fail(gen, err)
 			return err
 		}
@@ -294,14 +294,14 @@ func (c *Controller) Resume() error {
 }
 
 // Seek 把当前会话跳到指定位置（纳秒）。
-func (c *Controller) Seek(positionNS int64) error {
+func (c *Controller) SeekNS(positionNS int64) error {
 	c.mu.Lock()
 	backend := c.backend
 	gen := c.generation
 	c.mu.Unlock()
 	if backend == nil { return nil }
 	if err := backend.SetRate(1); err != nil { return err }
-	if err := backend.Seek(positionNS); err != nil {
+	if err := backend.SeekNS(positionNS); err != nil {
 		c.fail(gen, err)
 		return err
 	}
