@@ -1,123 +1,146 @@
-# DubMan 自有视频播放内核移植方案
+# DubMan 自有播放器内核：源码移植与模块边界
 
-> 状态：实施基线文档。目标分支：`refactor/timeline-playback`。
-> 上游来源：`arixbit/mygo-player`。移植策略：源码纳入 DubMan，自主维护；不增加该项目的 Go module 依赖。
+> 状态：实施架构基线。目标分支：`refactor/timeline-playback`。
+> 上游：`arixbit/mygo-player`，源码移植后由 DubMan 自主维护，不引入该 Go module。
+> 上游审查基线：`f57350609f79acbb87c24c970e8c4cba3fcdb196`（移植前必须再次确认目标文件未发生上游更新）。
 
-## 1. 目标与边界
+## 1. 架构决策
 
-将 mygo-player 中经过验证的 libmpv FFI、播放器生命周期、事件状态同步、MyGo scene-graph 渲染及平台渲染实现，择优移植到 DubMan 内部。移植后 DubMan 不再依赖上游 Go 包。
+播放器内核独立放在仓库根目录的 `player/`，作为一个边界清晰、可单独测试、对外提供稳定 API 的 Go package。它不依赖 DubMan 的 app、台词、角色、项目模型或时间轴业务。
 
-播放器内核负责：
-- libmpv 动态库加载、FFI 调用与错误转换；
-- 视频/音频媒体加载、解码、渲染和输出；
-- 播放、暂停、停止、Seek、播放速度、音量和静音；
-- 内嵌音轨与外部音轨的发现、选择、禁用和卸载；
-- 播放状态、播放位置、媒体时长、缓冲、EOF、错误和 A/V sync 统计；
-- 与 MyGo UI scene graph 集成，以及各平台渲染资源的安全释放。
+首期不在 `player/` 内嵌套第二个 `go.mod`：DubMan 仍由根模块统一管理 Go/MyGo 版本，避免本地开发、CI、打包和依赖解析出现双模块复杂度。通过 package 边界、独立测试和禁止反向依赖，保证未来可以低成本拆成独立仓库/模块。
 
-DubMan 业务层负责：
-- 台词、角色、SpeechClip、Timeline、Track 和 Asset；
-- TTS 生成、原片语音区间分析、逐句时间适配与质量门限；
-- 逐句离线 Time Stretch、时间轴编译、离线混音和导出；
-- 音轨选择/删除等业务语义，以及编辑器和 gotimeline UI。
+职责分为三层：
 
-播放器不承担逐句语音时间拉伸和业务时间轴编译。当前逐句配音可继续离线编译为整轨 WAV，再作为外部音轨交给播放器。
+1. **`player/`：通用媒体播放器内核。** libmpv 动态库加载与 FFI、播放器实例生命周期、媒体解码、视频渲染、音频输出、音轨/字幕轨管理、播放状态/时钟、诊断统计。
+2. **`internal/playback/`：DubMan 播放编排。** 将 DubMan 的视频、配音版本、音轨选择、预览会话和 UI 操作映射到通用 Player API；处理会话 generation、业务状态和回退策略。它可以依赖 `player/`，反向依赖禁止。
+3. **`internal/timeline/`、`internal/mixer/` 及配音业务：** SpeechClip、Timeline、Track、Asset、逐句语速适配、离线 Time Stretch、时间轴编译、离线混音和导出。它们不依赖具体播放器实现。
 
-## 2. 建议的内部目录
+播放器只认识“媒体文件”和“媒体轨道”，不认识“配音版本”“角色”“台词句子”等业务概念。DubMan 当前可以把每条已编译配音轨作为外部音频文件交给 Player；未来若要直接播放时间轴片段，再设计通用 playlist/segment API，不能把 DubMan 的 SpeechClip 类型塞进内核。
 
-首轮移植完成后按职责整理，不机械保留上游目录布局：
+## 2. 目标目录结构
 
 ```
-internal/player/
-  player.go                 # 对 DubMan 暴露的播放器门面
-  options.go                # 播放器配置、状态与快照
-  tracks.go                 # 音轨/字幕轨模型和管理
-  commands.go               # 播放命令、属性访问和序列化
-  events.go                 # libmpv 事件循环、状态观察
-  library/                  # libmpv 动态库发现、绑定与平台符号
-  mpv/                      # libmpv 类型、常量、Client 和 FFI
-  render/                   # MyGo 渲染器抽象
-  render_darwin.go          # macOS 原生纹理路径
-  render_software.go        # Windows/Linux Bitmap 路径
-  LICENSE                   # 上游 MIT 许可副本/归属
+player/
+  doc.go                    # package 职责、线程与生命周期约定
+  player.go                 # Player 门面、New、Open、Close
+  options.go                # Options、OpenOptions、Snapshot、State
+  playback.go               # Play、Pause、Stop、Seek、Rate、Volume、Mute
+  tracks.go                 # Track、AudioTracks、Select/Disable/Add/Remove
+  events.go                 # 状态事件、EOF、错误与回调注销
+  stats.go                  # A/V sync、丢帧、编解码信息等诊断数据
+  view.go                   # MyGo scene-graph View/ImageSource 接口
+  power.go                  # 可选的系统防休眠/锁屏策略
+  library/                  # libmpv 动态库解析、加载、符号绑定
+  internal/
+    mpv/                    # libmpv C API 类型、常量、Client、FFI
+    render/                 # 渲染器接口与公共逻辑
+    render_darwin.go        # macOS IOSurface/Metal 路径
+    render_desktop_sw.go    # Windows/Linux software-render -> Bitmap
+    render_worker.go        # 帧更新与 UI 通知 worker
+  LICENSE                   # 上游 MIT 许可与来源归属
   THIRD_PARTY_LICENSES.md   # libmpv LGPL 与再链接说明
+
+internal/
+  playback/
+    backend.go              # 现有 Backend 接口；后续增加 PlayerBackend
+    controller.go           # DubMan 会话编排、generation、状态转换
+    ...
+  timeline/                 # 时间轴模型编译与缓存
+  mixer/                    # 离线多轨混音
 ```
 
-最终目录可根据实际文件依赖调整；不移植示例播放器 UI、演示应用和与 DubMan 无关的交互控件。
+目录是职责边界，不要求机械照搬上游文件名。移植时可在 `player/internal/` 内重组上游实现，但公开 API 应保持精简；libmpv FFI、平台渲染细节不得泄漏给 DubMan app。
 
-## 3. 外部音轨能力
+## 3. Player 公共 API 设计原则
 
-DubMan 需要播放器提供明确的外部音轨接口，不能只依赖上游公开的内嵌轨道选择方法：
+- `New(Options) (*Player, error)` 创建独立实例；每个实例拥有自己的 mpv handle、事件循环和 renderer。
+- `Open(path, OpenOptions) error` 打开一个媒体源，并明确重置上一媒体的轨道、位置、时长、EOF 和错误状态。
+- `Play/Pause/Stop/Seek/SetRate/SetVolume/SetMuted` 提供统一控制。
+- `Snapshot() Snapshot` 返回可并发读取的不可变状态快照；回调不在内部锁持有期间执行。
+- `View(*ui.Context, *Player)` 将视频画面合成到 MyGo scene graph；UI 控件仍由 DubMan 实现。
+- `Tracks()/AudioTracks()` 返回播放器实际观察到的轨道快照。
+- 播放命令允许从任意 goroutine 调用；Close 幂等，并保证 renderer、事件 worker、mpv handle 按依赖顺序释放。
+- 公共 API 使用 Go 标准类型（如 `time.Duration`）和播放器自有类型，不暴露 libmpv 原始指针、C 常量或 FFI 对象。
 
-- `AddAudioFile(path)`：通过 libmpv `audio-add` 命令添加外部音轨，返回可追踪的轨道标识；
-- `SelectAudioTrack(id)`：切换到指定内嵌或外部音轨；
-- `DisableAudioTrack()`：禁用音频输出；
-- `RemoveAudioFile(id)`：卸载对应外部音轨，避免重复切换累积旧轨；
-- `AudioTracks()`：返回统一轨道列表，标识轨道来源、外部文件路径、轨道 ID、标题和语言；
-- `SetAudioDelay()`：仅用于必要的整体偏移校准，不替代时间轴编辑。
+## 4. DubMan 必需的外部音频轨能力
 
-必须验证 `audio-add` 后 track-list 事件/属性的更新时序、轨道 ID 稳定性、重复添加/删除行为，以及 Open 新视频时外部轨道的清理行为。不能假设上游的 track-list 模型天然包含 DubMan 需要的外部轨生命周期语义。
+上游公开 API 目前提供内嵌音轨枚举/切换，但没有完整公开 DubMan 所需的外部音频轨生命周期接口。移植后必须补充并测试：
 
-## 4. DubMan 播放适配层
+- `AddAudioFile(path, mode) (TrackID, error)`：通过 libmpv `audio-add` 添加外部音频，明确 select/auto/cached 行为。
+- `SelectAudioTrack(id) error`：选择指定音轨。
+- `DisableAudioTrack() error`：禁用声音输出。
+- `RemoveAudioFile(id) error`：通过可验证的 mpv 命令/属性移除对应外部音轨。
+- `AudioTracks() []Track`：统一返回内嵌和外部轨道，包含稳定的当前会话 ID、来源、文件路径、标题、语言和 Selected 状态。
 
-保留 `internal/playback.Backend` / `Controller` 作为业务侧稳定门面，新增基于自有播放器的 Backend。新 Backend 应支持视频源与外部音频源，并通过同一个 libmpv 实例提供媒体时钟。
+不能假设 mpv 的 track ID 在重新 Open 后仍稳定。DubMan 侧保存的轨道业务 ID 与播放器当前会话 TrackID 必须分离。外部轨添加/删除后以 `track-list` 的实际事件/属性为准，处理异步更新、重复添加、路径规范化、文件缺失、媒体切换和 Close 竞态。若 mpv 对单轨移除能力存在限制，必须先验证可行命令及其副作用，再确定替代策略，不能伪造 Remove API。
 
-首轮验证期间保留当前 VideoPlayer/预览路径作为回退方案。只有新后端完成编译、自动化测试和实际媒体验收后，才逐步切换默认路径。禁止在验证前删除旧播放器或原有音轨选择/删除 UI。
+## 5. DubMan 播放编排接入
 
-## 5. 渲染与并发约束
+保留 `internal/playback.Controller` 的业务入口，新增 `PlayerBackend` 或更合适的专用编排接口。注意当前 Backend 仅以单一 AudioPath 为中心，无法完整表达“视频 + 内嵌原声 + 多条外部配音轨”；接入时应扩展能力而不是把视频路径硬塞进音频后端。
 
-移植必须保留并验证以下关键约束：
+目标行为：
 
-1. libmpv render context 必须先释放，再销毁 mpv handle。
-2. 渲染上下文在创建它所要求的图形线程/上下文中释放。
-3. Close、事件循环退出、渲染 worker 退出和回调注销必须有确定的先后关系。
-4. 播放命令串行化；状态快照可并发读取；回调不得在内部锁持有期间重入调用方。
-5. 外部音轨变更、媒体切换和 Close 之间要有生命周期保护，不能让旧事件污染新媒体会话。
-6. Darwin 原生纹理和 Windows/Linux 软件渲染分别保留平台实现；不得为了先通过单平台构建而移除其他平台代码。
-7. 不支持的平台应在编译/运行时明确返回 unsupported，而不是静默失败。
+1. 每个 DubMan 视频预览会话使用一个 Player 实例。
+2. 视频画面、内嵌原声和外部配音轨由同一个 libmpv 实例播放，使用同一媒体时钟。
+3. 选择原声时选择内嵌音轨；选择配音版本时选择对应外部音频轨；静音/禁用声音不需要销毁视频会话。
+4. 切换音轨不应重建视频解码器或重开视频；只有媒体源变化才 Open 新媒体。
+5. UI 时间轴、播放头和台词高亮从 Player Snapshot 的媒体位置驱动。
+6. 预览 WAV 仍由 DubMan timeline/mixer 生成；新架构验证通过前保留当前预览路径作为回退。
 
-## 6. 依赖与许可证
+## 6. 渲染、并发与生命周期硬约束
 
-- DubMan 当前基线使用 Go 1.27.4、MyGo v1.0.0-beta.12；移植代码必须以该版本编译，不得引入上游旧版 MyGo 依赖或降级项目版本。
-- 上游 Go 源码、示例和构建脚本采用 MIT 许可证。移植时保留版权与许可声明，并在 DubMan 中记录上游仓库和具体来源版本/commit。
-- libmpv 动态库采用 LGPL 2.1 或更高版本。分发时提供许可证文本、对应源码/获取方式和可替换动态库的再链接安排；Go 源码移植不改变 libmpv 的许可证义务。
-- 不复制上游示例 UI；构建脚本只在确认 DubMan 的分发方式和目标平台后择需移植。
+1. render context 必须先释放，再销毁 mpv handle。
+2. 图形资源必须在 renderer 要求的线程/上下文中释放。
+3. Close、事件循环退出、渲染 worker 退出、回调注销必须有确定顺序；Close 从回调内调用也不能死锁。
+4. 播放命令串行化；Snapshot 可并发读取；回调不得在内部锁持有期间重入调用方。
+5. 媒体切换、外部轨变更和 Close 之间必须有会话生命周期保护，旧事件不得污染新媒体状态。
+6. 保留 macOS 原生纹理路径与 Windows/Linux 软件渲染路径，不以单平台成功为由删除其他平台实现。
+7. 不支持的平台明确返回 `errors.ErrUnsupported`；构建约束不能误引入桌面 FFI/渲染依赖到 WASM/iOS/Android。
+8. 对 native callback、unsafe 指针、purego Syscall、异步事件内存所有权逐项审查；不能只因上游已有测试就跳过 DubMan 环境验证。
 
-## 7. 分阶段实施与验收
+## 7. 版本、依赖与许可证
 
-### 阶段 A：源码盘点
-- 固定上游 commit，记录文件清单、build tags、平台矩阵和依赖。
-- 将核心分为 FFI/Client、Player/事件、View/渲染、平台适配、库发现/构建。
-- 识别上游内部包对 MyGo API 的使用点，确认 beta.12 兼容性。
-- 对上游核心代码进行 license/版权归属记录。
+- DubMan 基线为 Go 1.27.4、MyGo `v1.0.0-beta.12`。移植代码必须适配该版本，禁止引入上游旧版 MyGo module 或降级。
+- 上游 `mygo-player` Go 源码和构建脚本采用 MIT。保留上游 LICENSE，并在文件头/NOTICE 记录原作者、仓库、固定 commit 与本地修改。
+- libmpv 动态库为 LGPL 2.1 或更高版本。分发时提供许可证文本、对应源码/获取方式和可替换动态库的再链接安排；Go 源码移植不改变该义务。
+- 不复制示例播放器 UI。libmpv 二进制、manifest、打包脚本在确认 DubMan 分发方式后单独审查和移植。
 
-### 阶段 B：核心源码移植
-- 先移植 FFI 与 mpv Client，再移植 Player 状态/事件管理。
-- 再移植渲染抽象和 Darwin、Windows、Linux 平台实现。
-- 移除上游 module import，整理为 DubMan 内部包。
-- 为外部音轨命令增加经过测试的 DubMan API。
+## 8. 分阶段实施
 
-### 阶段 C：最小集成验证
-- 播放原视频，确认画面、原声、暂停/恢复、Seek 和 EOF。
-- 添加至少两条外部 WAV，反复切换、静音、移除、重新添加。
-- 验证切轨时没有旧轨残留、声音重叠或状态快照错误。
-- 验证长时间播放、反复 Seek、快速切换音轨和关闭窗口时无崩溃/泄漏。
-- 记录 libmpv A/V sync、丢帧、音频输出状态等诊断数据。
+### A. 源码盘点与兼容性审查
+- 固定上游 commit 和文件清单，记录 build tags、平台矩阵、第三方依赖。
+- 逐文件识别 MyGo API 使用点、unsafe/purego 调用、native callback 和资源释放顺序。
+- 审查 libmpv 动态库加载、manifest、平台符号、renderer、worker 和 Close。
+- 确认 MyGo beta.12 对应 API 与上游 v0.11.1 实现的兼容差异。
 
-### 阶段 D：DubMan 接入
-- 新建 mpv Backend，保持 Controller 的调用入口稳定。
-- 保留旧路径作为回退，先对内部测试项目启用新后端。
-- 验收原声/多条配音轨切换、视频时间轴定位、台词高亮、播放头、暂停恢复和导出。
-- 全部通过后再移除旧的双时钟同步代码；保留必要的兼容迁移逻辑。
+### B. 建立独立 player package
+- 先移植 library/FFI/mpv Client，再移植 Player 状态与事件循环。
+- 移植 renderer 抽象、macOS native texture 和 Windows/Linux Bitmap 实现。
+- 去除上游 module import，整理为仓库内 `player/` package。
+- 保留 MIT 来源声明与 LGPL 第三方说明。
+- 加入无 libmpv 环境下可运行的单元测试/假边界测试；真实播放测试按平台条件执行。
 
-## 8. 首轮不可妥协的回归项
+### C. 外部音轨与统一时钟
+- 实现并验证外部音轨 add/select/disable/remove。
+- 一个 Player 实例内完成视频、原声、配音的切换。
+- 验证反复切换、Seek、暂停/恢复、EOF、重新 Open 和 Close。
+- 检查 track-list 更新顺序、AVSync、丢帧与长时间播放表现。
 
-- MyGo beta.12 编译。
-- Windows/macOS/Linux 目标平台构建检查。
-- 原声播放与静音。
-- 配音轨选择、删除、多版本切换。
-- 视频播放/暂停/Seek/停止/结束回调。
+### D. DubMan 集成
+- 增加 PlayerBackend/播放编排接口，保持现有 UI 行为和 Controller 的必要稳定性。
+- 保留旧预览路径，先在测试项目中验证新后端。
+- 验收原声/多条配音轨切换、播放头、台词高亮、时间轴定位、逐句生成后预览、项目重开和导出。
+- 全部通过后再删除旧双播放器/临时预览路径；不提前删除旧功能。
+
+## 9. 首轮回归清单
+
+- Go 1.27.4 + MyGo beta.12 构建。
+- macOS、Windows、Linux 目标平台构建检查。
+- 原声播放、静音、音量、暂停/恢复、Seek、停止、EOF。
+- 多条外部 WAV 添加、切换、禁用、删除、重新添加。
+- 音轨选择/删除 UI 和多配音版本业务行为。
 - 台词高亮、播放头、时间轴定位。
-- 逐句生成后预览、重建预览和项目重新打开。
-- 旧项目迁移与导出。
-- 关闭窗口后播放器、render context、事件 goroutine 和动态库资源均正确释放。
+- 逐句生成、预览重建、项目重新打开、旧项目迁移和导出。
+- 反复切轨/Seek/Open/Close，无死锁、崩溃、声音重叠或旧会话状态污染。
+- renderer、事件 goroutine、mpv handle 和动态库资源正确释放。
