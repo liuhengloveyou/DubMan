@@ -282,37 +282,18 @@ func (a *app) clearTTSInput() {
 }
 
 // toggleTTSSample 试听/停止所选声音的样本；同一时刻只播一段。
+// 播放与结束状态由统一控制器管理，ttsSampleID 由 clearPreviewUI 在结束时清除。
 func (a *app) toggleTTSSample(v voice) {
 	if a.ttsSampleID.Peek() == v.ID {
 		a.closeAudioPlayer()
-		a.ttsSampleID.Set("")
 		return
 	}
 	if v.SamplePath == "" {
 		ui.Current().Toast("这个声音缺少有效的样本")
 		return
 	}
-	a.closeAudioPlayer()
-	player, err := a.media.Play(v.SamplePath)
-	if err != nil {
-		ui.Current().Toast("无法播放声音样本：" + err.Error())
-		return
-	}
-	a.audioPlayer.Set(player)
+	a.playAudio(v.SamplePath, "声音样本")
 	a.ttsSampleID.Set(v.ID)
-	c := ui.Current()
-	player.OnEnd(func() {
-		player.Close()
-		c.Post(func() {
-			if a.audioPlayer.Peek() == player {
-				a.audioPlayer.Set(nil)
-			}
-			if a.ttsSampleID.Peek() == v.ID {
-				a.ttsSampleID.Set("")
-			}
-		})
-	})
-	player.Play()
 }
 
 // stopTTSSample 离开页面或生成前停掉正在试听的样本。

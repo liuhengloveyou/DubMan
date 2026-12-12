@@ -15,7 +15,10 @@ import (
 	"DubMan/internal/media"
 	"DubMan/internal/model"
 	"DubMan/internal/platform"
+	"DubMan/internal/playback"
+	"DubMan/internal/render"
 	"DubMan/internal/store"
+	"DubMan/internal/timeline"
 	"DubMan/internal/voicerec"
 
 	"github.com/egoist/mygo/audio"
@@ -38,6 +41,7 @@ type app struct {
 	store              *store.Store
 	engine             engine.Service
 	media              *media.Service
+	playback           *playback.Controller // 唯一的播放控制入口
 	downloader         *download.Downloader
 	recorder           voicerec.Recorder
 	userData           string
@@ -81,10 +85,9 @@ type app struct {
 	voices       *ui.Signal[[]voice]
 	scriptPanelW *ui.Signal[float32] // 台词与角色面板宽度，可拖拽调整
 
-	// 音轨试听：视频播放时选中的音轨（原声 / 每次生成的配音版本）与跟随播放的音频。
-	audioTrackSel  *ui.Signal[string]
-	dubPlayer      *audio.Player
-	dubPlayerTrack string
+	// 音轨选择：视频播放时选中的音轨（原声 / 每次生成的配音版本）。
+	// 跟随播放由统一的 playback.Controller 管理，不再单独持有播放器。
+	audioTrackSel *ui.Signal[string]
 	// 模型列表的用途标签页（tts / vc / asr），设置页与模型弹窗共用。
 	modelListTab *ui.Signal[string]
 
@@ -186,6 +189,10 @@ type app struct {
 	dubExportCancel context.CancelFunc
 	dubExportJob    int
 	muxer           export.Muxer
+	// renderer 是按时间轴渲染成片的 Render Engine（与预览共用 Timeline Compiler）。
+	renderer render.Renderer
+	// mixCache 缓存时间轴混音结果，避免每次播放/导出都重新完整混音。
+	mixCache *timeline.Cache
 
 	exportDir *ui.Signal[string]
 	// 配音视频导出：进行中标志 + 进度（0–1）+ 取消。
@@ -217,6 +224,7 @@ func newApp() *app {
 		scriptScroll:      ui.NewScrollState(),
 		playhead:          ui.NewSignal(0.0),
 		player:            ui.NewSignal[*ui.VideoPlayer](nil),
+		playback:          playback.New(nil),
 		audioPlayer:       ui.NewSignal[*audio.Player](nil),
 		audioPlayingLabel: ui.NewSignal(""),
 		generating:        ui.NewSignal(false),
@@ -329,6 +337,11 @@ func New(userData string) (*Application, error) {
 		_ = st.Close()
 		return nil, fmt.Errorf("读取本地数据库失败: %w", err)
 	}
+	// 旧项目没有统一的 Timeline/Assets，打开时按旧字段迁移一次并持久化。
+	// MigrateAll 幂等：已有 Timeline 的项目原样跳过，没有变化就不写库。
+	if changed, err := store.MigrateAll(projects, nil); err == nil && changed > 0 {
+		_ = st.Save(projects, voices)
+	}
 	a.projects.Set(projects)
 	a.voices.Set(voices)
 	if !platform.Supported() {
@@ -387,6 +400,8 @@ func New(userData string) (*Application, error) {
 		a.darkMode.Set(v == "dark")
 	}
 	a.muxer = export.NewFFmpeg("")
+	a.mixCache = timeline.NewCache(filepath.Join(userData, "mixcache"))
+	a.renderer = newRenderer("", a.mixCache)
 	a.dubModelID.Set(defaultDubModel(a.modelAvailableIDs.Peek()))
 	if id := a.dubModelID.Peek(); id != "" {
 		if v, err := st.GetSetting("dub_model_id"); err == nil && v != "" && a.modelIsAvailable(v) {
@@ -425,6 +440,9 @@ func (a *app) Close() error {
 	a.stopDubPlayer()
 	a.closePlayer()
 	a.closeAudioPlayer()
+	if a.playback != nil {
+		a.playback.Close()
+	}
 	if a.downloadCancel != nil {
 		a.downloadCancel()
 	}

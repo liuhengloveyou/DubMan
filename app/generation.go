@@ -340,6 +340,9 @@ func (a *app) postTakeResult(c *ui.Context, projectID string, lineID int, voiceI
 					ln.Status, ln.TakeError = takeFailed, resultErr.Error()
 				} else {
 					ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takeReady, voiceID, path, duration, sig, ""
+					// 生成结果同时成为时间轴素材：创建/更新 Asset 与 Clip，
+					// 记录真实时长，不静默截断到台词结束位置。
+					syncTakesToTimeline(&list[i])
 				}
 				a.projects.Set(list)
 				a.persist()

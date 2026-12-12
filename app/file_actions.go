@@ -12,6 +12,7 @@ import (
 
 	"DubMan/internal/model"
 	"DubMan/internal/platform"
+	"DubMan/internal/render"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -29,12 +30,23 @@ func (a *app) exportProjectVideo() {
 		ui.Current().Toast("当前项目没有可导出的视频")
 		return
 	}
+	// 新导出流程：从项目 Timeline 编译混音，预览与成片共用同一份时间轴数据。
+	// Timeline 为空的历史项目回退到旧的“勾选整轨”封装流程。
+	useTimeline := len(cur.Timeline.Tracks) > 0 && a.renderer != nil
 	trackFile := a.selectedTrackFile()
-	if trackFile == "" {
+	// 导出项目：默认用完整 Timeline；若用户勾选了某条整轨，则只让那条整轨
+	// 进入混音，保证“导出与试听所选一致”。
+	exportProject := cur
+	if useTimeline && trackFile != "" {
+		if p, ok := selectedTrackProject(cur, trackFile); ok {
+			exportProject = p
+		}
+	}
+	if !useTimeline && trackFile == "" {
 		ui.Current().Toast("先在时间线勾选一条配音音轨，再导出视频")
 		return
 	}
-	if a.muxer == nil {
+	if !useTimeline && a.muxer == nil {
 		ui.Current().Toast("封装工具未初始化")
 		return
 	}
@@ -56,9 +68,21 @@ func (a *app) exportProjectVideo() {
 			a.exportRatio.Set(0)
 			a.exportWorking.Set(true)
 		})
-		muxErr := a.muxer.Mux(ctx, cur.VideoPath, trackFile, path, cur.Duration, func(ratio float64) {
-			c.Post(func() { a.exportRatio.Set(ratio) })
-		})
+		var muxErr error
+		if useTimeline {
+			// Render Engine 内部：验证 → Timeline Compiler 混音 → FFmpeg 封装 → 验证 → 原子替换。
+			muxErr = a.renderer.Render(ctx, render.Config{
+				Project:    exportProject,
+				OutputPath: path,
+				DurationNS: exportProject.Timeline.DurationNS,
+			}, func(ratio float64) {
+				c.Post(func() { a.exportRatio.Set(ratio) })
+			})
+		} else {
+			muxErr = a.muxer.Mux(ctx, cur.VideoPath, trackFile, path, cur.Duration, func(ratio float64) {
+				c.Post(func() { a.exportRatio.Set(ratio) })
+			})
+		}
 		cancel()
 		c.Post(func() {
 			a.exportWorking.Set(false)

@@ -2,6 +2,7 @@ package app
 
 import (
 	"DubMan/internal/platform"
+	"DubMan/internal/playback"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -9,6 +10,14 @@ import (
 
 func (a *app) view() {
 	a.registerShortcuts()
+	if a.playback != nil {
+		// 控制器状态变化可能来自音频结束回调（非 UI 线程），
+		// 用视图构建时捕获的 Context.Post 切回 UI 线程更新镜像信号。
+		c := ui.Current()
+		a.playback.SetOnChange(func(s playback.Snapshot) {
+			c.Post(func() { a.syncPlaybackUI(s) })
+		})
+	}
 	// 主题变化后重建整棵树，让引用语义 token 的样式取到新色值。
 	ui.DynamicOn(a.darkMode.Get, func(dark bool) {
 		applyPalette(dark)

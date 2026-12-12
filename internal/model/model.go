@@ -67,7 +67,24 @@ type Project struct {
 	ExportPath string
 	// AudioTracks 是每次生成后合成的配音音轨版本；原声不算在内。
 	// File 是与项目时长相同的混音 WAV 路径，可整条试听或删除。
+	// 迁移兼容字段：新数据模型稳定后可移除，播放/导出改以 Timeline 为准。
 	AudioTracks []AudioTrack
+
+	// Timeline 是媒体播放与混音的唯一数据来源；Lines 继续承担台词业务数据，
+	// 两者通过 ID 关联，而不是互相替代。
+	Timeline Timeline
+	// Assets 是项目引用的全部媒体素材（原视频、逐句配音、整轨、BGM 等）。
+	Assets []Asset
+}
+
+// AssetByID 按 ID 查找素材。
+func (p Project) AssetByID(id string) (Asset, bool) {
+	for _, a := range p.Assets {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return Asset{}, false
 }
 
 // AudioTrack 是一条已合成的配音音轨：一次生成产生一条新版本。

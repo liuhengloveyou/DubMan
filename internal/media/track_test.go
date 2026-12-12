@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/audio"
 )
@@ -235,5 +236,42 @@ func TestAssembleTrackRejectsMixedRates(t *testing.T) {
 	}, nil)
 	if err == nil {
 		t.Fatal("mixed sample rates should fail")
+	}
+}
+
+func TestSegmentConfigNormalize(t *testing.T) {
+	c := SegmentConfig{TargetDuration: 0, MaxDuration: 0, Overlap: -1}.Normalize()
+	if c.TargetDuration != 30*time.Second || c.MaxDuration != 30*time.Second || c.Overlap != 0 {
+		t.Fatalf("defaults wrong: %+v", c)
+	}
+	c = SegmentConfig{TargetDuration: 10 * time.Second, MaxDuration: 5 * time.Second, Overlap: 20 * time.Second}.Normalize()
+	if c.MaxDuration != 10*time.Second {
+		t.Fatalf("max should be >= target: %+v", c)
+	}
+	if c.Overlap != 5*time.Second {
+		t.Fatalf("overlap should be capped at half target: %+v", c)
+	}
+}
+
+func TestSplitTrackRecordsSamplePositions(t *testing.T) {
+	dir := t.TempDir()
+	src := writeSineWAV(t, dir, 24000, 2.5, 0.5)
+	segs, err := New().SplitTrack(src, filepath.Join(dir, "segs"), 1.0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(segs) != 3 {
+		t.Fatalf("segments = %d, want 3", len(segs))
+	}
+	for i, seg := range segs {
+		if seg.Index != i {
+			t.Errorf("seg %d index = %d", i, seg.Index)
+		}
+		if seg.EndSample <= seg.StartSample {
+			t.Errorf("seg %d sample range invalid: %d..%d", i, seg.StartSample, seg.EndSample)
+		}
+		if i > 0 && seg.StartSample != segs[i-1].EndSample {
+			t.Errorf("seg %d start sample %d != prev end %d", i, seg.StartSample, segs[i-1].EndSample)
+		}
 	}
 }

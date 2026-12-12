@@ -576,26 +576,9 @@ func (a *app) previewCloneSample() {
 		ui.Current().Toast("请先上传样本")
 		return
 	}
-	// 直接播放原文件：视频、mp3、m4a 都由解码器边读边播，无需先转成 WAV。
-	player, err := a.media.Play(path)
-	if err != nil {
-		ui.Current().Toast("无法试听样本：" + err.Error())
-		return
-	}
-	a.closeAudioPlayer()
-	a.audioPlayer.Set(player)
+	// 播放/结束状态由统一控制器管理；文件由解码器边读边播，无需先转成 WAV。
+	a.playAudio(path, "样本原音")
 	a.clonePreview.Set(true)
-	c := ui.Current()
-	player.OnEnd(func() {
-		player.Close()
-		c.Post(func() {
-			a.clonePreview.Set(false)
-			if a.audioPlayer.Peek() == player {
-				a.audioPlayer.Set(nil)
-			}
-		})
-	})
-	player.Play()
 }
 
 func (a *app) saveClone() {

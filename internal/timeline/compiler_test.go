@@ -1,0 +1,148 @@
+package timeline
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"DubMan/internal/mixer"
+	"DubMan/internal/model"
+)
+
+type fakeMixer struct {
+	gotConfig mixer.Config
+	called    int
+	err       error
+}
+
+func (f *fakeMixer) Render(ctx context.Context, cfg mixer.Config, output string, progress func(float64)) error {
+	f.called++
+	f.gotConfig = cfg
+	if f.err != nil {
+		return f.err
+	}
+	return os.WriteFile(output, []byte("wav"), 0o600)
+}
+
+func sampleTimeline() (model.Timeline, []model.Asset) {
+	tl := model.Timeline{DurationNS: 10_000_000_000, Version: 2, Tracks: []model.Track{
+		{ID: "v", Type: model.TrackVideo, Enabled: true, Clips: []model.Clip{{AssetID: "vid", StartNS: 0, SourceOutNS: 10_000_000_000}}},
+		{ID: "d1", Name: "甲", Type: model.TrackAudio, Enabled: true, Volume: 0.8, Clips: []model.Clip{
+			{AssetID: "take1", StartNS: 1_000_000_000, SourceOutNS: 2_000_000_000, Volume: 0.5, Enabled: true},
+			{AssetID: "take2", StartNS: 3_000_000_000, SourceOutNS: 4_500_000_000, Volume: 1, Enabled: true},
+		}},
+		{ID: "d2", Name: "乙", Type: model.TrackAudio, Enabled: true, Muted: true, Clips: []model.Clip{
+			{AssetID: "take3", StartNS: 5_000_000_000, SourceOutNS: 6_000_000_000, Enabled: true},
+		}},
+		{ID: "d3", Type: model.TrackAudio, Enabled: false, Clips: []model.Clip{
+			{AssetID: "take4", StartNS: 0, SourceOutNS: 1_000_000_000, Enabled: true},
+		}},
+	}}
+	assets := []model.Asset{
+		{ID: "vid", Type: model.AssetVideo, Path: "/v.mp4"},
+		{ID: "take1", Type: model.AssetAudio, Path: "/t1.wav"},
+		{ID: "take2", Type: model.AssetAudio, Path: "/t2.wav"},
+		{ID: "take3", Type: model.AssetAudio, Path: "/t3.wav"},
+		{ID: "take4", Type: model.AssetAudio, Path: "/t4.wav"},
+	}
+	return tl, assets
+}
+
+func TestCompilerSelectsEnabledAudioOnly(t *testing.T) {
+	tl, assets := sampleTimeline()
+	fm := &fakeMixer{}
+	c := NewCompiler(fm, NewResolver(assets))
+	out := filepath.Join(t.TempDir(), "mix.wav")
+	if err := c.CompileAudio(context.Background(), tl, out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fm.called != 1 {
+		t.Fatalf("mixer called %d times", fm.called)
+	}
+	cfg := fm.gotConfig
+	if cfg.DurationNS != 10_000_000_000 || cfg.SampleRate != 48000 || cfg.Channels != 2 {
+		t.Fatalf("bad config: %+v", cfg)
+	}
+	// 只有甲轨（d1）启用且未静音。
+	if len(cfg.Tracks) != 1 {
+		t.Fatalf("tracks = %d, want 1", len(cfg.Tracks))
+	}
+	tr := cfg.Tracks[0]
+	if tr.Volume != 0.8 || len(tr.Inputs) != 2 {
+		t.Fatalf("track = %+v", tr)
+	}
+	// 片段 StartNS 与时长（EndNS-StartNS）换算正确。
+	in0 := tr.Inputs[0]
+	if in0.Path != "/t1.wav" || in0.StartNS != 1_000_000_000 || in0.EndNS != 3_000_000_000 || in0.Volume != 0.5 {
+		t.Fatalf("input0 = %+v", in0)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("output missing: %v", err)
+	}
+}
+
+func TestCompilerReportsMissingAsset(t *testing.T) {
+	tl, _ := sampleTimeline()
+	// resolver 解析不到任何素材。
+	c := NewCompiler(&fakeMixer{}, NewResolver(nil))
+	err := c.CompileAudio(context.Background(), tl, filepath.Join(t.TempDir(), "x.wav"), nil)
+	if !errors.Is(err, ErrAssetMissing) {
+		t.Fatalf("err = %v, want ErrAssetMissing", err)
+	}
+}
+
+func TestCompilerNoAudio(t *testing.T) {
+	tl := model.Timeline{DurationNS: 5_000_000_000, Tracks: []model.Track{
+		{Type: model.TrackVideo, Enabled: true, Clips: []model.Clip{{AssetID: "v", SourceOutNS: 5_000_000_000}}},
+	}}
+	c := NewCompiler(&fakeMixer{}, NewResolver(nil))
+	err := c.CompileAudio(context.Background(), tl, "x.wav", nil)
+	if !errors.Is(err, ErrNoAudio) {
+		t.Fatalf("err = %v, want ErrNoAudio", err)
+	}
+}
+
+func TestCacheKeyStabilityAndDifference(t *testing.T) {
+	k1 := CacheKey{ProjectID: "p1", TimelineVersion: 1, MixerVersion: MixerVersion}
+	k2 := CacheKey{ProjectID: "p1", TimelineVersion: 1, MixerVersion: MixerVersion}
+	k3 := CacheKey{ProjectID: "p1", TimelineVersion: 2, MixerVersion: MixerVersion}
+	k4 := CacheKey{ProjectID: "p2", TimelineVersion: 1, MixerVersion: MixerVersion}
+	if k1.String() != k2.String() {
+		t.Fatal("same key produced different string")
+	}
+	if k1.String() == k3.String() || k1.String() == k4.String() {
+		t.Fatal("different keys produced same string")
+	}
+}
+
+func TestCachePutGetInvalidate(t *testing.T) {
+	dir := t.TempDir()
+	cache := NewCache(dir)
+	key := CacheKey{ProjectID: "p1", TimelineVersion: 1, MixerVersion: MixerVersion}
+	if _, ok := cache.Get(key); ok {
+		t.Fatal("cache should be empty initially")
+	}
+	src := filepath.Join(t.TempDir(), "src.wav")
+	if err := os.WriteFile(src, []byte("mixdata"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Put(key, src); err != nil {
+		t.Fatal(err)
+	}
+	path, ok := cache.Get(key)
+	if !ok {
+		t.Fatal("cache miss after put")
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != "mixdata" {
+		t.Fatalf("cached data = %q", data)
+	}
+	if err := cache.Invalidate("p1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.Get(key); ok {
+		t.Fatal("cache should be empty after invalidate")
+	}
+}

@@ -542,7 +542,7 @@ func (a *app) retryDubSegment(id int) {
 	a.startDub()
 }
 
-// toggleDubTrack 播放/停止整条换声音轨。
+// toggleDubTrack 播放/停止整条换声音轨。播放与结束状态都由统一控制器管理。
 func (a *app) toggleDubTrack() {
 	dub := a.dub.Peek()
 	if dub == nil {
@@ -550,31 +550,13 @@ func (a *app) toggleDubTrack() {
 	}
 	if a.dubPlaying.Peek() {
 		a.closeAudioPlayer()
-		a.dubPlaying.Set(false)
 		return
 	}
 	if dub.TrackPath == "" {
 		return
 	}
-	a.closeAudioPlayer()
-	player, err := a.media.Play(dub.TrackPath)
-	if err != nil {
-		ui.Current().Toast("无法播放换声音轨：" + err.Error())
-		return
-	}
-	a.audioPlayer.Set(player)
+	a.playAudio(dub.TrackPath, "换声音轨")
 	a.dubPlaying.Set(true)
-	c := ui.Current()
-	player.OnEnd(func() {
-		player.Close()
-		c.Post(func() {
-			if a.audioPlayer.Peek() == player {
-				a.audioPlayer.Set(nil)
-			}
-			a.dubPlaying.Set(false)
-		})
-	})
-	player.Play()
 }
 
 // exportDubVideo 选导出位置并封装成片。

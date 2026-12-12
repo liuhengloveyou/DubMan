@@ -21,6 +21,41 @@ type TrackSegment struct {
 	Start float64 // 秒
 	End   float64
 	Path  string
+
+	// 采样点位置（相对原音轨），避免只靠浮点秒数定位产生边界误差。
+	StartSample int64
+	EndSample   int64
+}
+
+// SegmentConfig 描述换声分段的目标时长、最大时长与上下文重叠。
+// 不同 VC 模型对单次输入长度有不同限制，通过配置而非写死常量适配。
+type SegmentConfig struct {
+	TargetDuration time.Duration
+	MaxDuration    time.Duration
+	Overlap        time.Duration
+}
+
+// DefaultSegmentConfig 返回与旧行为一致的配置（30 秒分段、无重叠）。
+func DefaultSegmentConfig() SegmentConfig {
+	return SegmentConfig{TargetDuration: 30 * time.Second, MaxDuration: 30 * time.Second}
+}
+
+// Normalize 修正配置中的非法值：目标时长必须为正，最大时长不小于目标，
+// 重叠不超过目标时长的一半（避免段间过度重复）。
+func (c SegmentConfig) Normalize() SegmentConfig {
+	if c.TargetDuration <= 0 {
+		c.TargetDuration = 30 * time.Second
+	}
+	if c.MaxDuration < c.TargetDuration {
+		c.MaxDuration = c.TargetDuration
+	}
+	if c.Overlap < 0 {
+		c.Overlap = 0
+	}
+	if c.Overlap > c.TargetDuration/2 {
+		c.Overlap = c.TargetDuration / 2
+	}
+	return c
 }
 
 // TrackPart 是拼回整轨时的一段换声结果：放到它的 Start 位置。
@@ -60,6 +95,7 @@ func (s *Service) SplitTrack(src, dir string, segLen float64, onProgress func(do
 	}
 
 	var segments []TrackSegment
+	var frames int64 // 已解码的总帧数
 	segFrames := int64(segLen * float64(rate))
 	if segFrames < 1 {
 		segFrames = 1
@@ -70,6 +106,8 @@ func (s *Service) SplitTrack(src, dir string, segLen float64, onProgress func(do
 	segDataBytes := uint64(0)
 	var out *os.File
 	var outPath string
+	var segStartFrame int64 // 当前段起始采样点（相对原音轨）
+	var writtenTotal int64  // 累计写入整轨的采样点数
 	openSegment := func() error {
 		outPath = filepath.Join(dir, fmt.Sprintf("seg-%03d.wav", index))
 		f, err := os.Create(outPath + ".partial")
@@ -82,6 +120,7 @@ func (s *Service) SplitTrack(src, dir string, segLen float64, onProgress func(do
 			return err
 		}
 		out, segFramesWritten, segDataBytes = f, 0, 0
+		segStartFrame = writtenTotal
 		return nil
 	}
 	closeSegment := func() error {
@@ -106,7 +145,10 @@ func (s *Service) SplitTrack(src, dir string, segLen float64, onProgress func(do
 		}
 		start := float64(index) * segLen
 		end := start + float64(segFramesWritten)/float64(rate)
-		segments = append(segments, TrackSegment{Index: index, Start: start, End: end, Path: outPath})
+		segments = append(segments, TrackSegment{
+			Index: index, Start: start, End: end, Path: outPath,
+			StartSample: segStartFrame, EndSample: segStartFrame + segFramesWritten,
+		})
 		index++
 		return nil
 	}
@@ -117,7 +159,6 @@ func (s *Service) SplitTrack(src, dir string, segLen float64, onProgress func(do
 		}
 	}()
 
-	var frames int64
 	if err := openSegment(); err != nil {
 		return nil, err
 	}
@@ -156,6 +197,7 @@ func (s *Service) SplitTrack(src, dir string, segLen float64, onProgress func(do
 			}
 			segDataBytes += uint64(size) * 2 // 16-bit 单声道：每帧 2 字节
 			segFramesWritten += int64(size)
+			writtenTotal += int64(size)
 			writtenInChunk += size
 		}
 		if onProgress != nil && total > 0 {

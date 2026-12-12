@@ -1,0 +1,164 @@
+package mixer
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func cfgWithTracks(durationNS int64, tracks ...Track) Config {
+	return Config{SampleRate: 48000, Channels: 2, DurationNS: durationNS, Tracks: tracks}
+}
+
+func TestBuildFilterPlanTwoOverlappingTracks(t *testing.T) {
+	cfg := cfgWithTracks(5_000_000_000,
+		Track{Enabled: true, Volume: 1, Inputs: []Input{{Path: "/a.wav", StartNS: 0, EndNS: 2_000_000_000}}},
+		Track{Enabled: true, Volume: 1, Inputs: []Input{{Path: "/b.wav", StartNS: 1_000_000_000, EndNS: 3_000_000_000}}},
+	)
+	p, err := buildFilterPlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.inputs) != 2 {
+		t.Fatalf("inputs = %d, want 2", len(p.inputs))
+	}
+	// 片段被放到各自 StartNS：adelay 参数单位是毫秒，1 秒 = 1000ms。
+	if !strings.Contains(p.filter, "adelay=1000|1000:all=1") {
+		t.Fatalf("missing adelay for second track: %s", p.filter)
+	}
+	// 真正混音用 amix 而非 amerge。
+	if !strings.Contains(p.filter, "amix=inputs=2:normalize=0") {
+		t.Fatalf("missing amix: %s", p.filter)
+	}
+	if strings.Contains(p.filter, "amerge") {
+		t.Fatalf("must not use amerge: %s", p.filter)
+	}
+	// 输出用 apad + atrim 控制时长。
+	if !strings.Contains(p.filter, "apad") || !strings.Contains(p.filter, "atrim=end=5") {
+		t.Fatalf("missing duration control: %s", p.filter)
+	}
+}
+
+func TestBuildFilterPlanSkipsDisabledAndMuted(t *testing.T) {
+	cfg := cfgWithTracks(3_000_000_000,
+		Track{Enabled: false, Inputs: []Input{{Path: "/off.wav", EndNS: 1_000_000_000}}},
+		Track{Enabled: true, Muted: true, Inputs: []Input{{Path: "/muted.wav", EndNS: 1_000_000_000}}},
+		Track{Enabled: true, Volume: 1, Inputs: []Input{{Path: "/on.wav", EndNS: 1_000_000_000}}},
+	)
+	p, err := buildFilterPlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.inputs) != 1 || p.inputs[0].path != "/on.wav" {
+		t.Fatalf("unexpected inputs: %+v", p.inputs)
+	}
+}
+
+func TestBuildFilterPlanSilenceWhenNoTracks(t *testing.T) {
+	cfg := cfgWithTracks(4_000_000_000)
+	p, err := buildFilterPlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.inputs) != 1 || !p.inputs[0].lavfi {
+		t.Fatalf("expected one lavfi source, got %+v", p.inputs)
+	}
+	if !strings.Contains(p.inputs[0].path, "anullsrc") {
+		t.Fatalf("expected anullsrc: %s", p.inputs[0].path)
+	}
+	if !strings.Contains(p.filter, "atrim=end=4") {
+		t.Fatalf("silence not trimmed to duration: %s", p.filter)
+	}
+}
+
+func TestBuildFilterPlanFadeAndVolume(t *testing.T) {
+	cfg := cfgWithTracks(2_000_000_000,
+		Track{Enabled: true, Volume: 0.5, Inputs: []Input{{
+			Path: "/a.wav", EndNS: 2_000_000_000, Volume: 0.8,
+			FadeInNS: 100_000_000, FadeOutNS: 200_000_000,
+		}}},
+	)
+	p, err := buildFilterPlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 0.5 * 0.8 = 0.4
+	if !strings.Contains(p.filter, "volume=0.4") {
+		t.Fatalf("missing combined volume: %s", p.filter)
+	}
+	if !strings.Contains(p.filter, "afade=t=in:st=0:d=0.1") {
+		t.Fatalf("missing fade in: %s", p.filter)
+	}
+	if !strings.Contains(p.filter, "afade=t=out") {
+		t.Fatalf("missing fade out: %s", p.filter)
+	}
+}
+
+func TestBuildFilterPlanRejectsBadDuration(t *testing.T) {
+	if _, err := buildFilterPlan(cfgWithTracks(0)); err == nil {
+		t.Fatal("expected error for zero duration")
+	}
+}
+
+func TestFFmpegBinaryMissing(t *testing.T) {
+	f := NewFFmpeg(filepath.Join(t.TempDir(), "nowhere"))
+	err := f.Render(context.Background(), cfgWithTracks(1_000_000_000), "out.wav", nil)
+	if !errors.Is(err, ErrMissing) {
+		t.Fatalf("err = %v, want ErrMissing", err)
+	}
+}
+
+// TestFFmpegRunsFakeBinary 用 shell 脚本冒充 ffmpeg：验证输入的素材路径、
+// filter_complex 图与输出路径都传给了二进制，并产出结果文件。
+func TestFFmpegRunsFakeBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell 脚本假二进制只在 unix 上可用")
+	}
+	dir := t.TempDir()
+	audio := filepath.Join(dir, "a.wav")
+	if err := os.WriteFile(audio, []byte("wavdata"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(dir, "args.txt")
+	script := "#!/bin/sh\n" +
+		"echo \"$@\" >> " + strconv.Quote(logFile) + "\n" +
+		"echo frame=1 time=00:00:01.00 >&2\n" +
+		"for a in \"$@\"; do last=$a; done\n" +
+		"touch \"$last\"\n"
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(binDir, "ffmpeg")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(dir, "mix.wav")
+	f := NewFFmpeg(binDir)
+	cfg := cfgWithTracks(2_000_000_000,
+		Track{Enabled: true, Volume: 1, Inputs: []Input{{Path: audio, EndNS: 2_000_000_000}}},
+	)
+	var ratios []float64
+	if err := f.Render(context.Background(), cfg, out, func(r float64) { ratios = append(ratios, r) }); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("output not produced: %v", err)
+	}
+	if len(ratios) != 1 || ratios[0] != 0.5 {
+		t.Fatalf("progress = %v, want [0.5]", ratios)
+	}
+	data, _ := os.ReadFile(logFile)
+	text := string(data)
+	for _, want := range []string{audio, "filter_complex", "amix", "pcm_s16le", out + ".partial.wav"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("ffmpeg args missing %q: %s", want, text)
+		}
+	}
+}

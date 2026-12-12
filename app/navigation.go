@@ -1,9 +1,13 @@
 package app
 
 import (
+	"context"
+	"time"
+
+	"DubMan/internal/playback"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/video"
-	"time"
 )
 
 func (a *app) openProject(id string) {
@@ -131,8 +135,11 @@ func (a *app) closePlayer() {
 	}
 }
 
+// playAudio 是应用内所有独立试听（TTS、VC、样本、整轨、单句配音）的唯一入口。
+// 它把播放交给统一的 PlaybackController：新试听会先彻底停止旧会话，
+// 结束回调也由控制器统一分发，不再有每处各自的 OnEnd 逻辑。
 func (a *app) playAudio(path, label string) {
-	if a.media == nil {
+	if a.playback == nil {
 		ui.Current().Toast("音频播放服务未初始化")
 		return
 	}
@@ -145,33 +152,50 @@ func (a *app) playAudio(path, label string) {
 		p.Pause()
 		a.syncDubPlayback(a.positionPeek())
 	}
-	player, err := a.media.Play(path)
-	if err != nil {
+	if err := a.playback.PlayAudio(context.Background(), path); err != nil {
 		ui.Current().Toast("无法播放" + label + "：" + err.Error())
 		return
 	}
-	a.closeAudioPlayer()
-	a.audioPlayer.Set(player)
+	// audioPlayer 信号是给 UI / 测试读取的镜像：同一时刻只有一路试听。
+	a.audioPlayer.Set(a.playback.ActivePlayer())
 	a.audioPlayingLabel.Set(label)
-	c := ui.Current()
-	player.OnEnd(func() {
-		player.Close()
-		c.Post(func() {
-			if a.audioPlayer.Peek() == player {
-				a.audioPlayer.Set(nil)
-				a.audioPlayingLabel.Set("")
-			}
-		})
-	})
-	player.Play()
 }
 
+// closeAudioPlayer 停止当前试听会话，并清空所有试听相关的 UI 状态。
 func (a *app) closeAudioPlayer() {
-	if player := a.audioPlayer.Peek(); player != nil {
-		player.Close()
-		a.audioPlayer.Set(nil)
+	if a.playback != nil {
+		a.playback.Stop()
 	}
+	a.clearPreviewUI()
+}
+
+// clearPreviewUI 清除所有“正在试听”的 UI 标志。由统一回调在播放结束、
+// 被新会话替换或 Stop 时调用（已在 UI 线程）。
+func (a *app) clearPreviewUI() {
+	a.audioPlayer.Set(nil)
 	a.audioPlayingLabel.Set("")
+	a.dubPlaying.Set(false)
+	a.ttsSampleID.Set("")
+	a.clonePreview.Set(false)
+}
+
+// syncPlaybackUI 把控制器状态镜像回 UI。运行在 UI 线程。
+// 所有“试听结束”的清理都在这里统一完成，避免各入口各自注册 OnEnd。
+func (a *app) syncPlaybackUI(s playback.Snapshot) {
+	// 旧会话的异步通知若晚于新会话到达，直接忽略，防止清掉新会话的状态。
+	if a.playback != nil && s.Generation != a.playback.Snapshot().Generation {
+		return
+	}
+	// 视频跟随（ModeTimeline）不占用试听镜像；试听标志只由独立试听会话驱动。
+	if s.Mode == playback.ModeTimeline {
+		return
+	}
+	switch s.State {
+	case playback.StatePlaying, playback.StatePaused:
+		a.audioPlayer.Set(a.playback.ActivePlayer())
+	case playback.StateIdle, playback.StateError, playback.StateStopping:
+		a.clearPreviewUI()
+	}
 }
 
 func (a *app) loadVideo(path string) {

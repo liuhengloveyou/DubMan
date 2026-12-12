@@ -1,0 +1,145 @@
+package app
+
+import (
+	"fmt"
+	"os"
+
+	"DubMan/internal/model"
+
+	"github.com/egoist/mygo/audio"
+)
+
+// 素材/片段/轨道的 ID 与迁移逻辑（store/migrate_timeline.go）保持一致，
+// 这样新生成的数据与迁移出的旧数据能共用同一套时间轴。
+func takeAssetID(lineID int) string  { return fmt.Sprintf("take_%d", lineID) }
+func takeClipID(lineID int) string   { return fmt.Sprintf("clip_take_%d", lineID) }
+func dubTrackID(speakerID string) string { return "track_dub_" + speakerID }
+
+// audioFormatOf 读取 WAV 的音频参数，用于 Asset.Audio。失败时返回 nil（未知格式），
+// 不阻塞生成；导出前验证会检查采样率异常。
+func audioFormatOf(path string) *model.AudioFormat {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	d, _, err := audio.NewDecoder(f)
+	if err != nil || d.SampleRate() <= 0 {
+		return nil
+	}
+	ch := d.Channels()
+	bits := 16 // 引擎输出为 16-bit PCM
+	return &model.AudioFormat{SampleRate: d.SampleRate(), Channels: ch, BitDepth: bits, Codec: "pcm"}
+}
+
+// syncTakesToTimeline 把所有 ready 台词同步成 Timeline 里的 Asset + Clip。
+// 幂等：按 line ID 定位既有 Asset/Clip，存在就更新，不存在才创建。
+// 返回配音时长超过台词时间范围的句子数（时间重叠提示用）。
+//
+// 设计要点：
+//   - 生成结果不再只是 Line.TakePath，而是同时成为可独立引用的素材。
+//   - 重新生成时（TakeSig 变化、TakePath 被覆盖）更新同一个 Asset 的
+//     路径/时长/格式，Clip 保持指向它，不会在时间轴上留下孤立片段。
+//   - Line 的 Start 作为 Clip 在时间轴上的位置，保留真实音频时长，
+//     绝不静默截断到 End。
+func syncTakesToTimeline(p *project) int {
+	if len(p.Timeline.Tracks) == 0 {
+		p.Timeline = model.Timeline{Version: 1}
+		if p.Duration > 0 {
+			p.Timeline.DurationNS = model.SecondsToNS(p.Duration)
+		}
+	}
+	if p.Timeline.DurationNS <= 0 && p.Duration > 0 {
+		p.Timeline.DurationNS = model.SecondsToNS(p.Duration)
+	}
+
+	assetIndex := make(map[string]int, len(p.Assets))
+	for i, a := range p.Assets {
+		assetIndex[a.ID] = i
+	}
+	trackIndex := map[string]int{}
+	for i, tr := range p.Timeline.Tracks {
+		trackIndex[tr.ID] = i
+	}
+	clipIndex := func(tr *model.Track, clipID string) int {
+		for i, c := range tr.Clips {
+			if c.ID == clipID {
+				return i
+			}
+		}
+		return -1
+	}
+
+	overlaps := 0
+	for _, ln := range p.Lines {
+		if ln.Status != model.TakeReady || ln.TakePath == "" {
+			continue
+		}
+		durNS := model.SecondsToNS(ln.TakeDuration)
+		if durNS <= 0 {
+			if d, err := probeAudioDuration(ln.TakePath); err == nil {
+				durNS = d
+			}
+		}
+		assetID := takeAssetID(ln.ID)
+		asset := model.Asset{
+			ID: assetID, Type: model.AssetAudio,
+			Name: fmt.Sprintf("台词%d", ln.ID), Path: ln.TakePath,
+			DurationNS: durNS, Audio: audioFormatOf(ln.TakePath),
+		}
+		if idx, ok := assetIndex[assetID]; ok {
+			p.Assets[idx] = asset
+		} else {
+			assetIndex[assetID] = len(p.Assets)
+			p.Assets = append(p.Assets, asset)
+		}
+
+		trackID := dubTrackID(ln.SpeakerID)
+		ti, ok := trackIndex[trackID]
+		if !ok {
+			name := ln.SpeakerID
+			if sp, found := p.Speaker(ln.SpeakerID); found {
+				name = sp.Name
+			}
+			ti = len(p.Timeline.Tracks)
+			trackIndex[trackID] = ti
+			p.Timeline.Tracks = append(p.Timeline.Tracks, model.Track{
+				ID: trackID, Name: name + "·配音", Type: model.TrackAudio,
+				Enabled: true, Volume: 1,
+			})
+		}
+		tr := &p.Timeline.Tracks[ti]
+		clip := model.Clip{
+			ID: takeClipID(ln.ID), AssetID: assetID,
+			StartNS: model.SecondsToNS(ln.Start),
+			SourceInNS: 0, SourceOutNS: durNS,
+			Volume: 1, Enabled: true,
+		}
+		if ci := clipIndex(tr, clip.ID); ci >= 0 {
+			tr.Clips[ci] = clip
+		} else {
+			tr.Clips = append(tr.Clips, clip)
+		}
+		// 时间重叠：真实音频超过台词结束位置。不截断，只计数提示。
+		if ln.End > ln.Start && ln.Start > 0 &&
+			model.SecondsToNS(ln.Start)+durNS > model.SecondsToNS(ln.End) {
+			overlaps++
+		}
+	}
+	p.Timeline.Version++
+	return overlaps
+}
+
+// probeAudioDuration 用解码器读音频真实时长。
+func probeAudioDuration(path string) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	d, _, err := audio.NewDecoder(f)
+	if err != nil || d.SampleRate() <= 0 || d.Len() < 0 {
+		return 0, fmt.Errorf("无法读取音频时长")
+	}
+	return model.SamplesToNS(d.Len(), d.SampleRate()), nil
+}

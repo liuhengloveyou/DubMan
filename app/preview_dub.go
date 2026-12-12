@@ -1,8 +1,8 @@
 package app
 
 import (
+	"context"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +10,7 @@ import (
 
 	"DubMan/internal/media"
 	"DubMan/internal/model"
+	"DubMan/internal/playback"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -158,44 +159,58 @@ func (a *app) deleteAudioTrack(id string) {
 	ui.Current().Toast("已删除 " + removed.Name)
 }
 
-// syncDubPlayback 让选中的音轨和视频播放状态保持同步：选了配音音轨时静音原声
-// （暂停时也保持静音，避免恢复播放的瞬间原声冒出来）；播放中音轨跟随视频，
-// 暂停/换轨/切回原声时停掉音轨。
-// pos 是当前视频位置（调用方传入，避免在响应式回调里做未追踪读取）。
+// dubDriftNS 是配音与视频允许的最大偏差（80ms）。超过它才校正，
+// 避免每帧 Seek 造成卡顿；0.3 秒的偏差人耳已能明显听出叠句。
+const dubDriftNS = int64(80 * time.Millisecond)
+
+// syncDubPlayback 让选中的配音轨与视频保持同步，所有音频输出都由统一
+// 的 PlaybackController 承载。视频是主时钟，pos 来自视频当前位置。
+//   - 选中配音轨时静音视频原声（暂停时也保持静音，避免恢复瞬间原声冒出）；
+//   - 播放中只在偏差超过 dubDriftNS 时校正 Seek，不每帧重建播放器；
+//   - 暂停时暂停会话，恢复时先对齐到视频位置再 Resume；
+//   - 换轨（key 变化）由 Controller 重建会话，切回原声则停止会话。
 func (a *app) syncDubPlayback(pos float64) {
+	if a.playback == nil {
+		return
+	}
 	p := a.player.Peek()
 	playing := p != nil && p.Playing()
 	sel := a.audioTrackSel.Peek()
 	file := a.selectedTrackFile()
+
+	// 选中配音轨就静音原声；暂停时也保持，避免恢复播放的瞬间原声冒出来。
 	if p != nil {
 		p.SetMuted(file != "")
 	}
-	useDub := playing && file != ""
-	if !useDub {
+
+	// 原声或音轨文件缺失：停止跟随会话。
+	if file == "" {
 		a.stopDubPlayer()
 		return
 	}
-	if a.dubPlayer == nil || a.dubPlayerTrack != sel {
-		a.stopDubPlayer()
-		player, err := a.media.Play(file)
-		if err != nil {
-			p.SetMuted(false)
-			return
+
+	snap := a.playback.Snapshot()
+	inSession := a.playback.InSession(sel)
+	posNS := int64(pos * float64(time.Second))
+
+	if !playing {
+		// 视频暂停：暂停跟随会话；恢复时由下面的分支先 Seek 对齐再 Resume。
+		if inSession && snap.State == playback.StatePlaying {
+			_ = a.playback.Pause()
 		}
-		player.Seek(time.Duration(pos * float64(time.Second)))
-		player.Play()
-		a.dubPlayer = player
-		a.dubPlayerTrack = sel
 		return
 	}
-	// 漂移校正：音轨和视频差得太多就对齐。阈值不能宽：配音叠到下一句
-	// 头上 0.3 秒人耳就能听出来，这里收紧到 80ms。
-	dubPos := a.dubPlayer.Position().Seconds()
-	if math.Abs(dubPos-pos) > 0.08 {
-		a.dubPlayer.Seek(time.Duration(pos * float64(time.Second)))
+
+	// 从暂停恢复：先对齐到视频位置，再恢复播放。
+	if inSession && snap.State == playback.StatePaused {
+		_ = a.playback.Seek(posNS)
+		_ = a.playback.Resume()
+		return
 	}
-	// 音轨播完（比视频短）就让它安静地停着——绝不能从头重放，
-	// 否则同一时刻视频里是两句不同位置的声音叠在一起。
+
+	// 播放中 / 换轨：以视频为主时钟做漂移校正（同 key 复用会话，换 key 重建）。
+	src := playback.Source{AudioPath: file}
+	_ = a.playback.SyncTimeline(context.Background(), sel, src, posNS, dubDriftNS)
 }
 
 // positionPeek 读取当前播放位置，不做被追踪的信号读取（事件回调里用）。
@@ -216,10 +231,10 @@ func (a *app) tempDir(prefix string) (string, error) {
 	return dir, nil
 }
 
+// stopDubPlayer 停止视频跟随的配音会话。统一由 Controller 管理，
+// 不再单独持有播放器实例。
 func (a *app) stopDubPlayer() {
-	if a.dubPlayer != nil {
-		a.dubPlayer.Close()
-		a.dubPlayer = nil
+	if a.playback != nil && a.playback.Snapshot().Mode == playback.ModeTimeline {
+		a.playback.Stop()
 	}
-	a.dubPlayerTrack = ""
 }
