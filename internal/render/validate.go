@@ -45,7 +45,7 @@ func ValidateProject(p model.Project) error {
 				continue
 			}
 			for _, cl := range tr.Clips {
-				if !cl.Enabled {
+				if !cl.Enabled || cl.Muted {
 					continue
 				}
 				asset, ok := assets[cl.AssetID]
