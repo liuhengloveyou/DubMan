@@ -77,7 +77,7 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 		}
 		mt := mixer.Track{Enabled: true, Volume: tr.Volume}
 		for _, cl := range tr.Clips {
-			if !cl.Enabled {
+			if !cl.Enabled || cl.Muted {
 				continue
 			}
 			asset, ok := c.resolver.Resolve(cl.AssetID)
