@@ -59,3 +59,17 @@ func TestSecondsConversion(t *testing.T) {
 		t.Fatalf("NStoSeconds = %v", got)
 	}
 }
+
+func TestClipDurationUsesPlaybackRate(t *testing.T) {
+	c := Clip{StartNS: 1_000_000_000, SourceInNS: 2_000_000_000, SourceOutNS: 6_000_000_000, PlaybackRate: 2}
+	if got := c.DurationNS(); got != 2_000_000_000 {
+		t.Fatalf("2x clip duration = %d, want 2s", got)
+	}
+	if got := c.EndNS(); got != 3_000_000_000 {
+		t.Fatalf("2x clip end = %d, want 3s", got)
+	}
+	c.PlaybackRate = 0
+	if got := c.DurationNS(); got != 4_000_000_000 {
+		t.Fatalf("legacy zero-rate clip duration = %d, want 4s", got)
+	}
+}
