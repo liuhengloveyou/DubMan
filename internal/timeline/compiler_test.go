@@ -172,3 +172,28 @@ func TestCachePutGetInvalidate(t *testing.T) {
 		t.Fatal("cache should be empty after invalidate")
 	}
 }
+
+func TestCompilerCarriesPlaybackRateAndRejectsUnsupportedRate(t *testing.T) {
+	tl := model.Timeline{DurationNS: 5_000_000_000, Tracks: []model.Track{{
+		Type: model.TrackAudio, Enabled: true, Volume: 1,
+		Clips: []model.Clip{{ID: "fast", AssetID: "a", StartNS: 1_000_000_000,
+			SourceInNS: 0, SourceOutNS: 4_000_000_000, PlaybackRate: 2, Enabled: true}},
+	}}}
+	assets := []model.Asset{{ID: "a", Type: model.AssetAudio, Path: "/a.wav", DurationNS: 4_000_000_000}}
+	fm := &fakeMixer{}
+	cmp := NewCompiler(fm, NewResolver(assets))
+	if err := cmp.CompileAudio(context.Background(), tl, filepath.Join(t.TempDir(), "mix.wav"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(fm.gotConfig.Tracks) != 1 || len(fm.gotConfig.Tracks[0].Inputs) != 1 {
+		t.Fatalf("unexpected compiled tracks: %+v", fm.gotConfig.Tracks)
+	}
+	in := fm.gotConfig.Tracks[0].Inputs[0]
+	if in.PlaybackRate != 2 || in.SourceOutNS != 4_000_000_000 || in.EndNS-in.StartNS != 2_000_000_000 {
+		t.Fatalf("compiled input lost clip timing semantics: %+v", in)
+	}
+	tl.Tracks[0].Clips[0].PlaybackRate = 3
+	if err := cmp.CompileAudio(context.Background(), tl, filepath.Join(t.TempDir(), "bad.wav"), nil); !errors.Is(err, ErrInvalidClip) {
+		t.Fatalf("unsupported playback rate error = %v, want ErrInvalidClip", err)
+	}
+}
