@@ -82,7 +82,12 @@ func (a *app) scriptPanel() {
 							// 单角色视角：头部有改名、声音和该角色的批量生成按钮。
 							a.scriptRoleHeader(sp)
 						}
-						a.scriptRows(role)
+						// 行列表的数据读取器由 UI.For 调用，不应在其中做 Get。
+						// 在外层 DynamicOn 订阅项目台词变化，再用 Peek 构建列表，
+						// 既保持列表响应式，又避免把信号读取放进非响应式回调。
+						ui.DynamicOn(func() string {
+							return fmt.Sprintf("%#v", a.currentGet().Lines)
+						}, func(_ string) { a.scriptRows(role) })
 					})
 				})
 		})
@@ -516,11 +521,11 @@ func (a *app) scriptRows(role string) {
 		Children(func() {
 			ui.Column().Style(s.Padding(0, 12, 14, 12), s.Gap(scriptRowGap)).Children(func() {
 				ui.For(
-					func() []int { return a.scriptLineIDs(role) },
+					func() []int { return a.scriptLineIDsPeek(role) },
 					func(id int) string { return strconv.Itoa(id) },
 					func(id int) { a.scriptRow(id, role) },
 				)
-				ui.Show(func() bool { return len(a.scriptLineIDs(role)) == 0 }, func() {
+				ui.Show(func() bool { return len(a.scriptLineIDsPeek(role)) == 0 }, func() {
 					a.scriptEmpty(role)
 				})
 			})
