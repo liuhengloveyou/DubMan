@@ -74,9 +74,13 @@ func TestMigrateProjectCreatesAllTracks(t *testing.T) {
 	if dt.Clips[0].LineID != "1" || dt.Clips[1].LineID != "2" {
 		t.Fatalf("clips are not linked to dialogue lines: %+v", dt.Clips)
 	}
-	if dt.Enabled || !dt.Muted { t.Fatalf("sentence work track should be muted when a legacy full mix exists: %+v", dt) }
+	if dt.Enabled || !dt.Muted {
+		t.Fatalf("sentence work track should be muted when a legacy full mix exists: %+v", dt)
+	}
 	legacy := p.Timeline.Tracks[2]
-	if !legacy.Enabled || legacy.Muted { t.Fatalf("first legacy full mix should remain the active version: %+v", legacy) }
+	if !legacy.Enabled || legacy.Muted {
+		t.Fatalf("first legacy full mix should remain the active version: %+v", legacy)
+	}
 	if dt.Clips[0].SourceOutNS != model.SecondsToNS(1.3) {
 		t.Fatalf("clip0 duration = %d, want 1.3s", dt.Clips[0].SourceOutNS)
 	}
@@ -141,7 +145,7 @@ func TestMigratedTimelineSurvivesStoreRoundTrip(t *testing.T) {
 	}
 	p := model.Project{
 		ID: "p1", Name: "旧项目", Duration: 8, Video: "v.mp4", VideoPath: "/videos/v.mp4",
-		Lines: []model.Line{{ID: 1, Status: model.TakeReady, TakePath: "/takes/1.wav", TakeDuration: 2, Start: 1}},
+		Lines:       []model.Line{{ID: 1, Status: model.TakeReady, TakePath: "/takes/1.wav", TakeDuration: 2, Start: 1}},
 		AudioTracks: []model.AudioTrack{{ID: "t1", Name: "整轨", File: "/tracks/t1.wav"}},
 	}
 	if _, err := MigrateProject(&p, fakeResolve); err != nil {
@@ -176,5 +180,66 @@ func TestMigratedTimelineSurvivesStoreRoundTrip(t *testing.T) {
 	changed, err := MigrateProject(&got, fakeResolve)
 	if err != nil || changed {
 		t.Fatalf("reopen triggered re-migration: changed=%v err=%v", changed, err)
+	}
+}
+
+// 版本记录存在、时间轴却缺轨道时必须补建：否则该版本在界面上点不动，
+// 预览也会因为没有任何启用音频而重建失败。
+func TestEnsureAudioTrackTracksRepairsMissingTrack(t *testing.T) {
+	p := model.Project{
+		ID: "p1", Duration: 10,
+		AudioTracks: []model.AudioTrack{
+			{ID: "t1", Name: "说话人1-[大气女声]-1", File: "/tracks/short.wav"},
+		},
+		Timeline: model.Timeline{
+			DurationNS: model.SecondsToNS(10), Version: 7,
+			Tracks: []model.Track{
+				{ID: "track_video", Type: model.TrackVideo, Enabled: true},
+				{ID: "track_dub_s1", Type: model.TrackAudio, Enabled: false, Muted: true},
+			},
+		},
+	}
+	if !EnsureAudioTrackTracks(&p) {
+		t.Fatal("缺少版本轨道时应发生补建")
+	}
+	var repaired *model.Track
+	for i := range p.Timeline.Tracks {
+		if p.Timeline.Tracks[i].ID == "track_t1" {
+			repaired = &p.Timeline.Tracks[i]
+		}
+	}
+	if repaired == nil {
+		t.Fatalf("没有补建 track_t1：%+v", p.Timeline.Tracks)
+	}
+	if !repaired.Enabled || repaired.Muted {
+		t.Fatalf("唯一版本应默认启用：%+v", repaired)
+	}
+	if len(repaired.Clips) != 1 || repaired.Clips[0].AssetID != "track_asset_t1" {
+		t.Fatalf("补建轨道片段错误：%+v", repaired.Clips)
+	}
+	if p.Timeline.Version <= 7 {
+		t.Fatalf("补建必须递增时间轴版本，实际 %d", p.Timeline.Version)
+	}
+	// 幂等：已有轨道时不再改动。
+	if EnsureAudioTrackTracks(&p) {
+		t.Fatal("已有轨道时不应再次补建")
+	}
+}
+
+// 新式版本轨（track_version_<id>）已经存在时同样不补建。
+func TestEnsureAudioTrackTracksKeepsExistingVersionTrack(t *testing.T) {
+	p := model.Project{
+		ID: "p1", Duration: 10,
+		AudioTracks: []model.AudioTrack{{ID: "t1", Name: "v1", File: "/tracks/a.wav"}},
+		Timeline: model.Timeline{
+			DurationNS: model.SecondsToNS(10), Version: 3,
+			Tracks: []model.Track{{ID: "track_version_t1", Type: model.TrackAudio, Enabled: true}},
+		},
+	}
+	if EnsureAudioTrackTracks(&p) {
+		t.Fatal("已有 track_version_t1 时不应补建")
+	}
+	if len(p.Timeline.Tracks) != 1 {
+		t.Fatalf("轨道数被改动：%+v", p.Timeline.Tracks)
 	}
 }

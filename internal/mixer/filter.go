@@ -24,7 +24,9 @@ type filterPlan struct {
 // nsToSamples 把纳秒换算成最接近的采样点。先拆整数秒和余数，
 // 避免 ns*sampleRate 在长项目上溢出。
 func nsToSamples(ns int64, sampleRate int) int64 {
-	if ns <= 0 || sampleRate <= 0 { return 0 }
+	if ns <= 0 || sampleRate <= 0 {
+		return 0
+	}
 	whole := ns / 1_000_000_000
 	rem := ns % 1_000_000_000
 	return whole*int64(sampleRate) + (rem*int64(sampleRate)+500_000_000)/1_000_000_000
@@ -47,10 +49,11 @@ func clampVolume(v float64) float64 {
 // buildFilterPlan 根据混音配置生成 FFmpeg 的 -i 列表与 filter_complex 图。
 //
 // 每条启用且未静音、且有有效片段的音轨：
-//   每个 Input 经 atrim（按素材内时长）+ asetpts + volume + afade + adelay
-//   处理后得到一路；同轨多路先用 amix 合为一条轨；
-//   所有轨的音量乘上轨道音量后，最终用一个 amix 混合；
-//   apad + atrim 保证输出恰好等于项目时长。
+//
+//	每个 Input 经 atrim（按素材内时长）+ asetpts + volume + afade + adelay
+//	处理后得到一路；同轨多路先用 amix 合为一条轨；
+//	所有轨的音量乘上轨道音量后，最终用一个 amix 混合；
+//	apad + atrim 保证输出恰好等于项目时长。
 //
 // 注意 amix 会把每路音量按输入数归一化，这里给 amix 显式
 // normalize=0，避免两路语音各自被压到一半音量。
@@ -75,7 +78,9 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 
 	addInput := func(path string) string {
 		p.inputs = append(p.inputs, inputSpec{path: path})
-		label := fmt.Sprintf("[a%d]", inputIndex)
+		// filter_complex 里引用输入流必须用 "[文件序号:流选择符]"，
+		// 例如 [0:a]；写成 [a0] 会被 FFmpeg 判为 "Invalid stream specifier"。
+		label := fmt.Sprintf("[%d:a]", inputIndex)
 		inputIndex++
 		return label
 	}
@@ -139,8 +144,10 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 			f = append(f, fmt.Sprintf("aresample=%d", rate))
 			delaySamples := nsToSamples(in.StartNS, rate)
 			f = append(f, fmt.Sprintf("adelay=%dS:all=1", delaySamples))
-			f = append(f, outLabel)
-			filterParts = append(filterParts, strings.Join(f, ","))
+			// 输出标签必须直接贴在最后一个滤镜后面。把它当成一个滤镜元素
+			// 用逗号连接会生成 "adelay=…,[t0_0]"，FFmpeg 解析到空滤镜名
+			// 会直接报 "No such filter: ''" 并崩溃——整条混音链路全部失败。
+			filterParts = append(filterParts, strings.Join(f, ",")+outLabel)
 			streamLabels = append(streamLabels, outLabel)
 		}
 		if len(streamLabels) == 0 {
@@ -186,7 +193,9 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 
 // nsFloat 把纳秒格式化为 FFmpeg 可接受的小数秒，保留到纳秒位。
 func nsFloat(ns int64) string {
-	if ns <= 0 { return "0" }
+	if ns <= 0 {
+		return "0"
+	}
 	whole, fraction := ns/1_000_000_000, ns%1_000_000_000
 	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%d.%09d", whole, fraction), "0"), ".")
 }

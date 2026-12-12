@@ -161,8 +161,13 @@ func syncTakesToTimeline(p *project, al *takeAligner, svc *media.Service) int {
 		} else {
 			tr.Clips = append(tr.Clips, clip)
 		}
-		// 时间重叠：真实音频超过台词结束位置。不截断，只计数提示。
-		if ln.End > ln.Start && ln.Start > 0 &&
+		// 时间重叠提示：启用对齐时以对齐结论为准——只有真正会压到下一句
+		// （L3）才算重叠；占用句间停顿（L2）是允许的。
+		if al != nil {
+			if placement.OverflowNS > 0 {
+				overlaps++
+			}
+		} else if ln.End > ln.Start && ln.Start > 0 &&
 			model.SecondsToNS(ln.Start)+durNS > model.SecondsToNS(ln.End) {
 			overlaps++
 		}

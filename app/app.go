@@ -381,6 +381,11 @@ func New(userData string) (*Application, error) {
 	changedCount, migrateErr := store.MigrateAll(projects, nil)
 	needsSave := migrateErr == nil && changedCount > 0
 	for i := range projects {
+		// 版本记录存在但时间轴上没有对应轨道时补建整轨轨道，否则该版本
+		// 在界面上点不动、预览也会因为没有启用音频而重建失败。
+		if store.EnsureAudioTrackTracks(&projects[i]) {
+			needsSave = true
+		}
 		if normalizeAudioVersionTracks(&projects[i]) {
 			needsSave = true
 		}

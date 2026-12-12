@@ -56,31 +56,44 @@ type Line struct {
 
 // 对齐级别（方案 §7.4）。空字符串表示未经对齐流程的旧数据。
 const (
-	AlignL0       = "L0" // 精确命中，原速放置
-	AlignL1       = "L1" // 保音高变速适配
-	AlignL2       = "L2" // 静音谷停顿再分配
-	AlignL3       = "L3" // 越界：保留完整音频，Clip 允许越过台词区间
+	AlignL0       = "L0" // 原速放置，句尾留白
+	AlignL1       = "L1" // 逐句跟随原片语速：保音高变速填满原片该句区间
+	AlignL2       = "L2" // 区间内放不下：占用句间停顿（不与下一句重叠）
+	AlignL3       = "L3" // 顶到变速上限仍放不下：保留完整语音并标记越界
 	AlignDisabled = ""   // 对齐未启用，仅判定
 )
+
+// AlignmentSchema 是对齐记录的算法版本。语义变更（分级、裁剪、上下限）
+// 必须递增它：旧记录不能被当作新算法结果复用，必须重算。
+const AlignmentSchema = 2
 
 // AlignmentRecord 是一次配音时长对齐的完整记录（方案 §7.4）。
 // 记录必须可复现（相同输入得到相同结果）且可撤销（回退到原始素材）。
 type AlignmentRecord struct {
-	LineID        int     `json:"lineId"`
-	AssetID       string  `json:"assetId"`
-	TargetStartNS int64   `json:"targetStartNS"`
-	TargetEndNS   int64   `json:"targetEndNS"`
-	Level         string  `json:"level"`
-	Rate          float64 `json:"rate"`
-	// PauseTrimInNS / PauseTrimOutNS 是 L2 从素材头 / 尾裁掉的静音量。
+	LineID        int    `json:"lineId"`
+	AssetID       string `json:"assetId"`
+	TargetStartNS int64  `json:"targetStartNS"`
+	TargetEndNS   int64  `json:"targetEndNS"`
+	// LimitNS 是本句允许占用的最晚结束时间（下一句起点 − 保护间隔，
+	// 且不超过节目末尾）；0 表示没有句间停顿可占用。
+	LimitNS int64   `json:"limitNS"`
+	Level   string  `json:"level"`
+	Rate    float64 `json:"rate"`
+	// Schema 记录生成这条记录的对齐算法版本；0 是旧算法。
+	Schema int `json:"schema"`
+	// PauseTrimInNS / PauseTrimOutNS 是从素材头 / 尾裁掉的纯静音量。
 	PauseTrimInNS  int64 `json:"pauseTrimInNS"`
 	PauseTrimOutNS int64 `json:"pauseTrimOutNS"`
 	// SourceDurationNS 是对齐前的原始音频时长；回退时以它为准。
 	SourceDurationNS int64 `json:"sourceDurationNS"`
+	// SpeechDurationNS 是裁掉首尾静音后的语音时长（素材时间域）。
+	SpeechDurationNS int64 `json:"speechDurationNS"`
 	// ResultStartNS / ResultDurationNS 是对齐后 Clip 的摆放。
 	ResultStartNS    int64 `json:"resultStartNS"`
 	ResultDurationNS int64 `json:"resultDurationNS"`
-	// OverflowNS 是超出台词区间的部分；>0 表示 L3。
+	// SpillNS 是越过原片该句结束时间、占用句间停顿的时长；>0 即 L2。
+	SpillNS int64 `json:"spillNS"`
+	// OverflowNS 是越过可占用区间、会与下一句重叠的部分；>0 即 L3。
 	OverflowNS int64 `json:"overflowNS"`
 }
 

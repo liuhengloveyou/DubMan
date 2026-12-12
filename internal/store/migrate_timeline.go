@@ -170,6 +170,98 @@ func MigrateProject(p *model.Project, resolve func(string) (int64, error)) (bool
 	return true, nil
 }
 
+// EnsureAudioTrackTracks 为每个「有配音版本记录、但时间轴上没有对应轨道」
+// 的 AudioTrack 补建整轨轨道与素材。
+//
+// 这种情况来自历史数据或中途失败的写入：AudioTracks 里有版本，时间轴却只有
+// 视频轨和逐句工作轨。结果是版本在界面上可选，但选择被静默忽略、预览编译
+// 因为没有任何启用音频而失败。补建后版本重新可播、可导出。
+//
+// 与 MigrateProject 的整轨规则保持一致：轨道 ID 为 track_<版本ID>，
+// 素材 ID 为 track_asset_<版本ID>，时长取文件真实时长，探测失败退回时间轴时长。
+// 返回是否发生了补建。
+func EnsureAudioTrackTracks(p *model.Project) bool {
+	if len(p.AudioTracks) == 0 {
+		return false
+	}
+	if len(p.Timeline.Tracks) == 0 {
+		return false // 完全没有时间轴的项目交给 MigrateProject 整体迁移
+	}
+	existing := make(map[string]bool, len(p.Timeline.Tracks))
+	for _, tr := range p.Timeline.Tracks {
+		existing[tr.ID] = true
+	}
+	assets := make(map[string]bool, len(p.Assets))
+	for _, a := range p.Assets {
+		assets[a.ID] = true
+	}
+	changed := false
+	for _, at := range p.AudioTracks {
+		if at.ID == "" {
+			continue
+		}
+		versionID, legacyID := "track_version_"+at.ID, "track_"+at.ID
+		if existing[versionID] || existing[legacyID] {
+			continue
+		}
+		dur, err := resolveDurationNS(at.File)
+		if err != nil || dur <= 0 {
+			// 文件缺失也要补轨道：混音阶段会明确报「音频素材不可用」，
+			// 比让版本在界面上点不动更容易排查。
+			dur = p.Timeline.DurationNS
+		}
+		assetID := "track_asset_" + at.ID
+		if !assets[assetID] {
+			p.Assets = append(p.Assets, model.Asset{
+				ID: assetID, Type: model.AssetAudio, Name: at.Name,
+				Path: at.File, DurationNS: dur,
+			})
+			assets[assetID] = true
+		}
+		p.Timeline.Tracks = append(p.Timeline.Tracks, model.Track{
+			ID: legacyID, Name: at.Name, Type: model.TrackAudio,
+			// 默认全部关闭：由 normalizeAudioVersionTracks 决定当前选中哪条。
+			Enabled: false, Muted: true, Volume: 1,
+			Clips: []model.Clip{{
+				ID: "clip_" + at.ID, AssetID: assetID,
+				StartNS: 0, SourceInNS: 0, SourceOutNS: dur,
+				Volume: 1, Enabled: true,
+			}},
+		})
+		existing[legacyID] = true
+		changed = true
+	}
+	if changed {
+		// 与 MigrateProject「第一条整轨启用」的语义保持一致：如果没有任何
+		// 版本轨道处于启用状态，就让第一条版本可用，避免补建之后打开项目
+		// 只能听原声、用户还以为配音丢了。
+		// 只认「版本轨道」：逐句工作轨（track_dub_*）和分离层轨（track_stem_*）
+		// 不是用户可选的配音版本，不能算作已选。
+		versionTracks := make(map[string]bool, len(p.AudioTracks)*2)
+		for _, at := range p.AudioTracks {
+			versionTracks["track_"+at.ID] = true
+			versionTracks["track_version_"+at.ID] = true
+		}
+		anyEnabled := false
+		for _, tr := range p.Timeline.Tracks {
+			if tr.Enabled && versionTracks[tr.ID] {
+				anyEnabled = true
+				break
+			}
+		}
+		if !anyEnabled && len(p.AudioTracks) > 0 {
+			first := p.AudioTracks[0].ID
+			for i := range p.Timeline.Tracks {
+				if p.Timeline.Tracks[i].ID == "track_"+first || p.Timeline.Tracks[i].ID == "track_version_"+first {
+					p.Timeline.Tracks[i].Enabled, p.Timeline.Tracks[i].Muted = true, false
+				}
+			}
+		}
+		p.Timeline.Version++
+	}
+	return changed
+}
+
 // MigrateAll 对项目列表逐条迁移。返回发生迁移的项目数。
 func MigrateAll(projects []model.Project, resolve func(string) (int64, error)) (int, error) {
 	changed := 0

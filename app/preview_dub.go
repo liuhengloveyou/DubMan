@@ -143,6 +143,8 @@ func setSelectedAudioVersion(p *project, selected string) {
 func (a *app) selectAudioTrack(id string) {
 	cur := a.currentPeek()
 	if id != audioTrackOriginal && selectionTrackID(&cur, id) == "" {
+		// 静默忽略会让用户以为勾选失效。给出可诊断的提示。
+		ui.Current().Toast("这条音轨在时间轴上找不到对应轨道，无法播放")
 		return
 	}
 	a.update(func(p *project) {
@@ -227,42 +229,37 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 			versionDir := filepath.Join(a.userData, "takes", cur.ID, "versions", id)
 			versionAssets := make([]model.Asset, 0, len(versionLines))
 			versionClips := make([]model.Clip, 0, len(versionLines))
-			versionFiles := make([]string, 0, len(versionLines))
 			// 对齐记录可能在此协程内新算（take 未同步过时）；落库到真实项目。
 			alignBase := len(cur.Alignments)
 			if err := os.MkdirAll(versionDir, 0o700); err != nil {
 				c.Post(func() { ui.Current().Toast("创建版本素材目录失败：" + err.Error()) })
 				return
 			}
+			// 失败时连目录一起清掉：只删文件会留下一堆空版本目录，
+			// 下次排查时既看不出失败点，也会持续堆积。
+			cleanup := func() { _ = os.RemoveAll(versionDir) }
 			for _, ln := range versionLines {
 				data, readErr := os.ReadFile(ln.TakePath)
 				if readErr != nil {
-					for _, path := range versionFiles {
-						_ = os.Remove(path)
-					}
+					cleanup()
 					c.Post(func() { ui.Current().Toast("读取配音素材失败：" + readErr.Error()) })
 					return
 				}
 				dst := filepath.Join(versionDir, fmt.Sprintf("%d.wav", ln.ID))
 				if writeErr := os.WriteFile(dst, data, 0o600); writeErr != nil {
-					for _, path := range versionFiles {
-						_ = os.Remove(path)
-					}
+					cleanup()
 					c.Post(func() { ui.Current().Toast("保存版本素材失败：" + writeErr.Error()) })
 					return
 				}
-				versionFiles = append(versionFiles, dst)
 				// 不能信任 TTS/VC 返回的 TakeDuration 作为裁剪依据：它可能是
 				// 估算值或经过四舍五入。以落盘音频解码器报告的真实帧数为准，
 				// 否则 SourceOutNS 偏短会在混音时静默截掉句尾。
 				durNS, durationErr := probeAudioDuration(dst)
 				if durationErr != nil || durNS <= 0 {
-					for _, path := range versionFiles {
-						_ = os.Remove(path)
-					}
 					if durationErr == nil {
 						durationErr = fmt.Errorf("音频时长为 0")
 					}
+					cleanup()
 					c.Post(func() {
 						ui.Current().Toast(fmt.Sprintf("无法读取台词 %d 的真实音频时长：%v", ln.ID, durationErr))
 					})
@@ -293,16 +290,13 @@ func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 			}
 			versionTrack := model.Track{ID: "track_version_" + id, Name: name, Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: versionClips}
 			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-				for _, path := range versionFiles {
-					_ = os.Remove(path)
-				}
+				cleanup()
 				c.Post(func() { ui.Current().Toast("创建配音版本目录失败：" + err.Error()) })
 				return
 			}
 			if err := mixTimelineTrackSnapshot(mix, cur.ID, cur.Duration, versionAssets, cur.Assets, versionTrack, file); err != nil {
-				for _, path := range versionFiles {
-					_ = os.Remove(path)
-				}
+				_ = os.Remove(file)
+				cleanup()
 				c.Post(func() { ui.Current().Toast("配音音轨合成失败：" + err.Error()) })
 				return
 			}
@@ -341,34 +335,39 @@ func (a *app) deleteAudioTrack(id string) {
 		removedAssets := []model.Asset{}
 		fileReferenced := false
 		found := false
-		for i, t := range p.AudioTracks {
-			if t.ID == id {
+		// 项目结构体是浅拷贝进 updateTracked 的，切片与仍在后台运行的
+		// 任务共享底层数组。删除必须写进新切片，不能原地 append/过滤，
+		// 否则正在进行的预览重建会读到半新半旧的素材表。
+		audioTracks := make([]model.AudioTrack, 0, len(p.AudioTracks))
+		for _, t := range p.AudioTracks {
+			if !found && t.ID == id {
 				removed = t
-				p.AudioTracks = append(p.AudioTracks[:i], p.AudioTracks[i+1:]...)
 				found = true
-				break
+				continue
 			}
+			audioTracks = append(audioTracks, t)
 		}
 		if !found {
 			return nil
 		}
+		p.AudioTracks = audioTracks
 		legacyTrackID, versionTrackID := "track_"+id, "track_version_"+id
-		for i := 0; i < len(p.Timeline.Tracks); {
-			tr := p.Timeline.Tracks[i]
+		tracks := make([]model.Track, 0, len(p.Timeline.Tracks))
+		for _, tr := range p.Timeline.Tracks {
 			if tr.ID == legacyTrackID || tr.ID == versionTrackID {
-				p.Timeline.Tracks = append(p.Timeline.Tracks[:i], p.Timeline.Tracks[i+1:]...)
 				p.Timeline.Version++
 				continue
 			}
-			i++
+			tracks = append(tracks, tr)
 		}
+		p.Timeline.Tracks = tracks
 		referenced := make(map[string]bool)
 		for _, tr := range p.Timeline.Tracks {
 			for _, cl := range tr.Clips {
 				referenced[cl.AssetID] = true
 			}
 		}
-		kept := p.Assets[:0]
+		kept := make([]model.Asset, 0, len(p.Assets))
 		for _, asset := range p.Assets {
 			owned := strings.HasPrefix(asset.ID, "asset_"+id+"_") || asset.ID == "track_asset_"+id
 			if owned && !referenced[asset.ID] {
@@ -438,7 +437,15 @@ func (a *app) deleteTimelineTrack(trackID string) {
 		}
 		removed := p.Timeline.Tracks[idx]
 		removedName = removed.Name
-		p.Timeline.Tracks = append(p.Timeline.Tracks[:idx], p.Timeline.Tracks[idx+1:]...)
+		// 与版本删除一样写进新切片：项目是浅拷贝，原地删除会污染后台任务
+		// 仍在读取的同一块底层数组。
+		tracks := make([]model.Track, 0, len(p.Timeline.Tracks))
+		for i, tr := range p.Timeline.Tracks {
+			if i != idx {
+				tracks = append(tracks, tr)
+			}
+		}
+		p.Timeline.Tracks = tracks
 		// 仅清理被删除轨独占的素材；仍被其他 Clip 引用的必须保留。
 		remainingRefs := make(map[string]bool)
 		for _, tr := range p.Timeline.Tracks {
@@ -453,7 +460,7 @@ func (a *app) deleteTimelineTrack(trackID string) {
 			}
 		}
 		tombstones := []string{}
-		kept := p.Assets[:0]
+		kept := make([]model.Asset, 0, len(p.Assets))
 		for _, as := range p.Assets {
 			if owned[as.ID] {
 				if as.Path != "" {

@@ -9,11 +9,11 @@ import "context"
 
 // Input 是一条素材片段：路径、在时间轴上的起止位置、音量与淡入淡出。
 type Input struct {
-	Path      string
-	StartNS   int64
-	EndNS     int64 // 时间轴上的结束位置；EndNS-StartNS 为片段时长
-	SourceInNS int64 // 素材内部的入点；0 表示从素材开头开始
-	SourceOutNS int64 // 素材内部出点；0 表示按时间轴时长与播放速度推算
+	Path         string
+	StartNS      int64
+	EndNS        int64   // 时间轴上的结束位置；EndNS-StartNS 为片段时长
+	SourceInNS   int64   // 素材内部的入点；0 表示从素材开头开始
+	SourceOutNS  int64   // 素材内部出点；0 表示按时间轴时长与播放速度推算
 	PlaybackRate float64 // 素材播放速度；0 表示旧配置默认 1.0 倍
 
 	Volume float64

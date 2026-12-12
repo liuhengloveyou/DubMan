@@ -62,7 +62,8 @@ type Clip struct {
 	// AlignLevel 记录该片段生成时命中的对齐级别（L0–L3，方案 §7.4）；
 	// 空 表示旧数据或未经对齐。
 	AlignLevel string
-	// OverflowNS 是对齐后超出台词原始区间的部分；>0 即 L3，UI 需要明显标识。
+	// OverflowNS 是对齐后仍越过可占用区间、会与下一句重叠的部分；
+	// >0 即 L3，UI 需要明显标识。占用句间停顿（L2）不算越界。
 	OverflowNS int64
 }
 

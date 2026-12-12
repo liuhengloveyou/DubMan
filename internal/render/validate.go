@@ -61,11 +61,15 @@ func ValidateProject(p model.Project) error {
 				if asset.Audio != nil && asset.Audio.SampleRate > 0 && asset.Audio.SampleRate < 8000 {
 					return fmt.Errorf("素材 %s 采样率异常：%d", cl.AssetID, asset.Audio.SampleRate)
 				}
-				if cl.EndNS() > duration {
-					return fmt.Errorf("片段 %s 超出时间轴时长", cl.ID)
-				}
+				// 片段越过时间轴末尾不是阻塞问题：自动对齐的 L3 会保留完整
+				// 音频并标记 overflow（方案 §7.4），最后一句配音几乎必然超时。
+				// Timeline Compiler 会按节目时长截断，成片时长仍然精确。
+				// 只有素材侧的范围错误（出点早于入点）才是数据损坏。
 				if cl.SourceOutNS < cl.SourceInNS {
 					return fmt.Errorf("片段 %s 时间范围无效", cl.ID)
+				}
+				if cl.StartNS >= duration {
+					return fmt.Errorf("片段 %s 的起点已在时间轴之外：%.3fs", cl.ID, model.NStoSeconds(cl.StartNS))
 				}
 				anyEnabledAudio = true
 			}

@@ -73,12 +73,22 @@ func TestValidateProjectChecks(t *testing.T) {
 		}
 	})
 
-	t.Run("clip out of range", func(t *testing.T) {
+	t.Run("clip beyond timeline end is allowed", func(t *testing.T) {
 		p := clone()
 		p.Timeline.Tracks[1].Clips[0].StartNS = model.SecondsToNS(4)
 		p.Timeline.Tracks[1].Clips[0].SourceOutNS = model.SecondsToNS(3) // end = 7s > 5s
-		if err := ValidateProject(p); err == nil || !strings.Contains(err.Error(), "超出") {
-			t.Fatalf("expected out-of-range error, got %v", err)
+		// L3 保留完整音频，越界部分由 Compiler 按节目时长截断，不阻塞导出。
+		if err := ValidateProject(p); err != nil {
+			t.Fatalf("越界片段不应阻塞导出：%v", err)
+		}
+	})
+
+	t.Run("clip starts outside timeline", func(t *testing.T) {
+		p := clone()
+		p.Timeline.Tracks[1].Clips[0].StartNS = model.SecondsToNS(9)
+		p.Timeline.Tracks[1].Clips[0].SourceOutNS = model.SecondsToNS(1)
+		if err := ValidateProject(p); err == nil || !strings.Contains(err.Error(), "起点已在时间轴之外") {
+			t.Fatalf("expected out-of-timeline error, got %v", err)
 		}
 	})
 

@@ -185,22 +185,32 @@ func TestFFmpegRunsFakeBinary(t *testing.T) {
 	}
 }
 
-
 func TestNSFloatKeepsNanosecondPrecision(t *testing.T) {
-	for _, tc := range []struct{ ns int64; want string }{
+	for _, tc := range []struct {
+		ns   int64
+		want string
+	}{
 		{1, "0.000000001"},
 		{123_456_789, "0.123456789"},
 		{1_234_567_890, "1.23456789"},
 		{2_000_000_000, "2"},
 	} {
-		if got := nsFloat(tc.ns); got != tc.want { t.Errorf("nsFloat(%d) = %q, want %q", tc.ns, got, tc.want) }
+		if got := nsFloat(tc.ns); got != tc.want {
+			t.Errorf("nsFloat(%d) = %q, want %q", tc.ns, got, tc.want)
+		}
 	}
 }
 
 func TestNSToSamplesRoundsWithoutMultiplicationOverflow(t *testing.T) {
-	if got := nsToSamples(1_000_000_000, 48_000); got != 48_000 { t.Fatalf("one second = %d samples", got) }
-	if got := nsToSamples(10_416_667, 48_000); got != 500 { t.Fatalf("half-millisecond = %d samples, want 500", got) }
-	if got := nsToSamples(86_400_000_000_000, 48_000); got != 4_147_200_000 { t.Fatalf("one day = %d samples", got) }
+	if got := nsToSamples(1_000_000_000, 48_000); got != 48_000 {
+		t.Fatalf("one second = %d samples", got)
+	}
+	if got := nsToSamples(10_416_667, 48_000); got != 500 {
+		t.Fatalf("half-millisecond = %d samples, want 500", got)
+	}
+	if got := nsToSamples(86_400_000_000_000, 48_000); got != 4_147_200_000 {
+		t.Fatalf("one day = %d samples", got)
+	}
 }
 
 func TestBuildFilterPlanAppliesPitchPreservingPlaybackRate(t *testing.T) {
