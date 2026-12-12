@@ -34,6 +34,7 @@ type Backend interface {
 	DurationNS() int64
 	SetVolume(volume float64) error
 	SetMuted(muted bool) error
+	SetRate(rate float64) error
 	// OnEnd 注册播放到末尾的回调，返回注销函数。
 	OnEnd(fn func()) (off func())
 	Close() error
@@ -129,6 +130,15 @@ func (b *AudioBackend) SetVolume(volume float64) error {
 func (b *AudioBackend) SetMuted(muted bool) error {
 	b.muted = muted
 	b.applyVolume()
+	return nil
+}
+
+// SetRate 以保音高方式微调实时播放速度，用于校正视频/音频时钟的微小漂移。
+func (b *AudioBackend) SetRate(rate float64) error {
+	if b.player == nil { return nil }
+	if rate < 0.98 { rate = 0.98 }
+	if rate > 1.02 { rate = 1.02 }
+	b.player.SetPreservesPitch(true).SetSpeed(rate)
 	return nil
 }
 
