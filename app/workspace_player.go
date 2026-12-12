@@ -479,7 +479,7 @@ func (a *app) lane(sp speaker) {
 			Children(func() {
 				ui.For(
 					func() []line {
-						p := a.currentGet()
+						p := a.currentPeek()
 						out := make([]line, 0, 4)
 						for _, ln := range p.Lines {
 							if ln.SpeakerID == sp.ID {
