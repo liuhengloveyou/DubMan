@@ -139,7 +139,7 @@ func MigrateProject(p *model.Project, resolve func(string) (int64, error)) (bool
 		}
 		tl.Tracks = append(tl.Tracks, model.Track{
 			ID: "track_dub_" + sid, Name: name + "·配音", Type: model.TrackAudio,
-			Enabled: true, Volume: 1, Clips: bySpeaker[sid],
+			Enabled: len(p.AudioTracks) == 0, Muted: len(p.AudioTracks) > 0, Volume: 1, Clips: bySpeaker[sid],
 		})
 	}
 
