@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -221,8 +222,8 @@ func TestTuningPanscanFillsSquareView(t *testing.T) {
 		w, h := p.FrameSize()
 		return p.FramesRendered() > 0 && w > 0 && h > 0
 	})
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, p).Fill().Fit(ui.Cover)
+	tt := ui.NewTester(func() {
+		View(ui.Current(), p).Style(style.Width(style.Fill), style.Height(style.Fill))
 	}, 120, 120)
 	isRed := func(x, y int) bool {
 		c := tt.Image().RGBAAt(x, y)
