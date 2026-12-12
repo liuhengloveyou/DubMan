@@ -51,6 +51,7 @@ type Clip struct {
 	PlaybackRate float64
 
 	Volume   float64
+	Muted    bool
 	FadeInNS  int64
 	FadeOutNS int64
 
