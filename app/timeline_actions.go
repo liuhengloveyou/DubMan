@@ -206,6 +206,9 @@ func trimTimelineClip(p *project, trackID, clipID string, deltaNS int64, left bo
 			} else {
 				newOut := cl.SourceOutNS + deltaNS
 				if newOut <= cl.SourceInNS { return false }
+				for _, asset := range p.Assets {
+					if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS { return false }
+				}
 				cl.SourceOutNS = newOut
 			}
 			p.Timeline.Version++
