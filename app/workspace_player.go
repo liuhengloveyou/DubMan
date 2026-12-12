@@ -341,7 +341,7 @@ func (a *app) originalLineLane() {
 			ui.For(
 				func() []line { return a.currentPeek().Lines },
 				func(ln line) int { return ln.ID },
-				func(ln line) { sp := a.speakerGet(ln.SpeakerID); a.lineBlock(sp, ln) },
+				func(ln line) { a.lineBlock(ln) },
 			)
 		})
 	})
@@ -514,7 +514,7 @@ func (a *app) lane(sp speaker) {
 	})
 }
 
-func (a *app) lineBlock(sp speaker, ln line) {
+func (a *app) lineBlock(ln line) {
 	hover := ui.NewSignal(false)
 	selected := func() bool { return a.selLine.Get() == ln.ID }
 
