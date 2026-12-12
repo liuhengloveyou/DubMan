@@ -65,18 +65,26 @@ func (a *app) refreshPreview(identity string) {
 	}
 	a.playbackError.Set("")
 
+	tracks := audioTrackSources(p)
+	available := make(map[string]bool, len(tracks))
+	for _, track := range tracks { available[track.ID] = true }
+	selected := a.audioTrackSel.Peek()
+	if selected != "" && selected != audioTrackOriginal && !available[selected] {
+		selected = audioTrackOriginal
+		a.audioTrackSel.Set(selected)
+	}
 	sourceIdentity := videoSourceIdentity(p)
 	snap := a.playback.Snapshot()
 	if snap.Mode == playback.ModeVideo && (snap.State == playback.StatePlaying || snap.State == playback.StatePaused) && a.playerPath == p.VideoPath {
 		if a.playerSourceIdentity != sourceIdentity {
-			if err := a.playback.UpdateAudioTracks(audioTrackSources(p)); err != nil {
+			if err := a.playback.UpdateAudioTracks(tracks); err != nil {
 				a.playbackError.Set(err.Error())
 				ui.Current().Toast("更新配音音轨失败：" + err.Error())
 				return
 			}
 			a.playerSourceIdentity = sourceIdentity
 		}
-		if err := a.playback.SelectAudioTrack(a.audioTrackSel.Peek()); err != nil {
+		if err := a.playback.SelectAudioTrack(selected); err != nil {
 			a.playbackError.Set(err.Error())
 			ui.Current().Toast("切换音轨失败：" + err.Error())
 		}
