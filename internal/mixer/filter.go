@@ -121,15 +121,17 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 				f = append(f, fmt.Sprintf("atempo=%s", fmtFloat(playbackRate)))
 			}
 			f = append(f, "asetpts=PTS-STARTPTS")
-			vol := clampVolume(in.Volume) * trackVol
-			if vol != 1 {
-				f = append(f, fmt.Sprintf("volume=%s", fmtFloat(vol)))
-			}
+			// 淡入/淡出属于时间轴上的播放时长，必须在 atempo 之后应用。
+			// 若放在 atempo 前，0.5x/2x 时淡出位置和时长都会错位。
 			if in.FadeInNS > 0 {
 				f = append(f, fmt.Sprintf("afade=t=in:st=0:d=%s", nsFloat(in.FadeInNS)))
 			}
 			if in.FadeOutNS > 0 && in.FadeOutNS < durNS {
 				f = append(f, fmt.Sprintf("afade=t=out:st=%s:d=%s", nsFloat(durNS-in.FadeOutNS), nsFloat(in.FadeOutNS)))
+			}
+			vol := clampVolume(in.Volume) * trackVol
+			if vol != 1 {
+				f = append(f, fmt.Sprintf("volume=%s", fmtFloat(vol)))
 			}
 			// 先重采样到项目采样率，再用 adelay 的 S 后缀按采样点延迟，
 			// 避免毫秒取整让片段起点最多偏移半毫秒。
