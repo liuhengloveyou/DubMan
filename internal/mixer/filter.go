@@ -20,13 +20,13 @@ type filterPlan struct {
 	outputLabel string
 }
 
-// nsToMS 把纳秒换算成毫秒字符串。FFmpeg 的时间参数用毫秒足够精确，
-// 且避免浮点秒在不同 locale 下的小数点歧义。
-func nsToMS(ns int64) int64 {
-	if ns <= 0 {
-		return 0
-	}
-	return (ns + 500_000) / 1_000_000
+// nsToSamples 把纳秒换算成最接近的采样点。先拆整数秒和余数，
+// 避免 ns*sampleRate 在长项目上溢出。
+func nsToSamples(ns int64, sampleRate int) int64 {
+	if ns <= 0 || sampleRate <= 0 { return 0 }
+	whole := ns / 1_000_000_000
+	rem := ns % 1_000_000_000
+	return whole*int64(sampleRate) + (rem*int64(sampleRate)+500_000_000)/1_000_000_000
 }
 
 // clampVolume 把音量限制在合理范围：0 静音，默认 1，最大不放大超过 4 倍。
@@ -105,21 +105,23 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 				sourceInNS = 0
 			}
 			sourceOutNS := sourceInNS + durNS
-			f = append(f, fmt.Sprintf("%satrim=start=%s:end=%s", inLabel, msFloat(sourceInNS), msFloat(sourceOutNS)))
+			f = append(f, fmt.Sprintf("%satrim=start=%s:end=%s", inLabel, nsFloat(sourceInNS), nsFloat(sourceOutNS)))
 			f = append(f, "asetpts=PTS-STARTPTS")
 			vol := clampVolume(in.Volume) * trackVol
 			if vol != 1 {
 				f = append(f, fmt.Sprintf("volume=%s", fmtFloat(vol)))
 			}
 			if in.FadeInNS > 0 {
-				f = append(f, fmt.Sprintf("afade=t=in:st=0:d=%s", msFloat(in.FadeInNS)))
+				f = append(f, fmt.Sprintf("afade=t=in:st=0:d=%s", nsFloat(in.FadeInNS)))
 			}
 			if in.FadeOutNS > 0 && in.FadeOutNS < durNS {
-				f = append(f, fmt.Sprintf("afade=t=out:st=%s:d=%s", msFloat(durNS-in.FadeOutNS), msFloat(in.FadeOutNS)))
+				f = append(f, fmt.Sprintf("afade=t=out:st=%s:d=%s", nsFloat(durNS-in.FadeOutNS), nsFloat(in.FadeOutNS)))
 			}
-			// adelay 参数单位是毫秒（不是秒），把片段放到时间轴 StartNS 处。
-			delayMS := nsToMS(in.StartNS)
-			f = append(f, fmt.Sprintf("adelay=%d|%d:all=1", delayMS, delayMS))
+			// 先重采样到项目采样率，再用 adelay 的 S 后缀按采样点延迟，
+			// 避免毫秒取整让片段起点最多偏移半毫秒。
+			f = append(f, fmt.Sprintf("aresample=%d", rate))
+			delaySamples := nsToSamples(in.StartNS, rate)
+			f = append(f, fmt.Sprintf("adelay=%dS:all=1", delaySamples))
 			f = append(f, outLabel)
 			filterParts = append(filterParts, strings.Join(f, ","))
 			streamLabels = append(streamLabels, outLabel)
@@ -143,7 +145,7 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 		// 没有可播放的音轨：输出一段静音，保证时长正确、不产生异常声音。
 		src := fmt.Sprintf("anullsrc=r=%d:cl=%s", rate, channelLayout(channels))
 		p.inputs = []inputSpec{{path: src, lavfi: true}}
-		p.filter = "atrim=end=" + msFloat(cfg.DurationNS) + ",asetpts=PTS-STARTPTS[out]"
+		p.filter = "atrim=end=" + nsFloat(cfg.DurationNS) + ",asetpts=PTS-STARTPTS[out]"
 		p.outputLabel = "[out]"
 		return p, nil
 	}
@@ -157,7 +159,7 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 	finalMix := fmt.Sprintf("%samix=inputs=%d:normalize=0:duration=longest,"+
 		"apad,atrim=end=%s,asetpts=PTS-STARTPTS,"+
 		"aresample=%d,aformat=channel_layouts=%s[out]",
-		strings.Join(labels, ""), len(labels), msFloat(cfg.DurationNS),
+		strings.Join(labels, ""), len(labels), nsFloat(cfg.DurationNS),
 		rate, channelLayout(channels))
 	filterParts = append(filterParts, finalMix)
 	p.filter = strings.Join(filterParts, ";")
@@ -165,10 +167,10 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 	return p, nil
 }
 
-// msFloat 把纳秒格式化成 FFmpeg 可接受的小数秒（毫秒精度）。
-func msFloat(ns int64) string {
-	ms := nsToMS(ns)
-	return fmtFloat(float64(ms) / 1000)
+// nsFloat 把纳秒格式化为 FFmpeg 可接受的小数秒，保留到纳秒位。
+func nsFloat(ns int64) string {
+	if ns <= 0 { return "0" }
+	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.9f", float64(ns)/1_000_000_000), "0"), ".")
 }
 
 func fmtFloat(v float64) string {
