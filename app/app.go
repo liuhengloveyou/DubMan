@@ -345,9 +345,12 @@ func New(userData string) (*Application, error) {
 	}
 	// 旧项目没有统一的 Timeline/Assets，打开时按旧字段迁移一次并持久化。
 	// MigrateAll 幂等：已有 Timeline 的项目原样跳过，没有变化就不写库。
-	if changed, err := store.MigrateAll(projects, nil); err == nil && changed > 0 {
-		_ = st.Save(projects, voices)
+	changedCount, migrateErr := store.MigrateAll(projects, nil)
+	needsSave := migrateErr == nil && changedCount > 0
+	for i := range projects {
+		if normalizeAudioVersionTracks(&projects[i]) { needsSave = true }
 	}
+	if needsSave { _ = st.Save(projects, voices) }
 	a.projects.Set(projects)
 	a.voices.Set(voices)
 	if !platform.Supported() {
