@@ -86,4 +86,3 @@ go tool mygo build -platform windows/amd64
 ## 设计与实施文档
 
 - [DubMan 完整实现方案（唯一方案文档）](doc/实现方案.md)
-- [界面视觉与交互规范](doc/ui-design.md)
