@@ -103,7 +103,7 @@
 
 - 已通过 GitHub 内容接口提交源码和文档修改。录音模块改用 miniaudio 的代码已提交，但尚未在本地编译验证。
 - 当前执行环境没有在仓库工作树中运行 Go 编译与测试的结果；**不能据此宣称测试已通过**。
-- 仓库当前没有发现 `.github/workflows/` 工作流文件，因此尚无 GitHub Actions CI 结果。
+- 已新增 `.github/workflows/go-test.yml`，在 push、PR 或手动触发时以 `CGO_ENABLED=1` 执行 `go test ./...` 与 `go vet ./...`。截至本次检查，GitHub 尚未返回该分支的 workflow run，因此仍没有 CI 通过结果。
 - 涉及真实音频设备、视频 PTS、Seek 漂移和听感的测试，仍需在 macOS arm64 与 Windows x64 环境完成。
 
 ## 相关文档
