@@ -508,7 +508,7 @@ func (a *app) speakerGenerateButton(sid string) ui.Element {
 	})
 }
 
-// scriptRows 只渲染当前角色标签下的台词；按开始时间排序，时间轴与表格顺序一致。
+// scriptRows 只渲染当前角色标签下的台词；按原始识别开始时间排序。
 func (a *app) scriptRows(role string) {
 	ui.ScrollView().
 		Style(s.Grow(1)).
