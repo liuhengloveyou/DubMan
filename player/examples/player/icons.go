@@ -1,3 +1,5 @@
+//go:build mygo_player_legacy_demo
+
 package main
 
 import "github.com/egoist/mygo/ui"
