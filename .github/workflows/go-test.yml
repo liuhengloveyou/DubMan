@@ -32,11 +32,21 @@ jobs:
         run: |
           go mod tidy -diff
           git diff -- go.mod go.sum
+      - name: Test player and playback packages
+        env:
+          CGO_ENABLED: "1"
+        run: go test ./player ./internal/playback/...
+      - name: Test app playback integration
+        env:
+          CGO_ENABLED: "1"
+        run: go test ./app -run '^(TestWorkspaceUsesOneVideoSessionForExternalAudioTracks|TestSampleAuditionDoesNotReplaceVideoControllerSession)
+
       - name: Test
         env:
           CGO_ENABLED: "1"
         run: go test ./...
       - name: Vet
+        if: always()
         env:
           CGO_ENABLED: "1"
         run: go vet ./...
