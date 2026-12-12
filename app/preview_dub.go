@@ -85,6 +85,7 @@ func setSelectedAudioVersion(p *project, selected string) {
 // selectAudioTrack 明确选择一条播放版本。原声也是一个真实可选项。
 // 选择状态同时写入 Timeline，保证后续预览和导出使用同一份项目状态。
 func (a *app) selectAudioTrack(id string) {
+	if a.audioTrackSel.Peek() == id { return }
 	if id != audioTrackOriginal {
 		found := false
 		for _, track := range a.currentPeek().AudioTracks {
@@ -125,6 +126,7 @@ func (a *app) refreshTimelinePreview() {
 
 	selected := a.audioTrackSel.Peek()
 	if selected == audioTrackOriginal {
+		if a.player.Peek() == nil { return }
 		if a.playerPath == p.VideoPath {
 			if player := a.player.Peek(); player != nil { player.SetMuted(false) }
 			return
@@ -165,7 +167,7 @@ func (a *app) refreshTimelinePreview() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.previewCancel = cancel
 	uiContext := ui.Current()
-	projectSnapshot := p
+	projectSnapshot := cloneProjectSnapshot(p)
 	go func() {
 		err := a.renderer.Render(ctx, render.Config{
 			Project: projectSnapshot, OutputPath: output, DurationNS: projectSnapshot.Timeline.DurationNS,
@@ -190,6 +192,25 @@ func (a *app) refreshTimelinePreview() {
 			}
 		})
 	}()
+}
+
+// cloneProjectSnapshot 为异步预览/混音创建独立快照，避免 UI 更新共享底层切片导致数据竞争。
+func cloneProjectSnapshot(p model.Project) model.Project {
+	p.Speakers = append([]model.Speaker(nil), p.Speakers...)
+	p.Lines = append([]model.Line(nil), p.Lines...)
+	p.AudioTracks = append([]model.AudioTrack(nil), p.AudioTracks...)
+	p.Assets = append([]model.Asset(nil), p.Assets...)
+	for i := range p.Assets {
+		if p.Assets[i].Audio != nil {
+			format := *p.Assets[i].Audio
+			p.Assets[i].Audio = &format
+		}
+	}
+	p.Timeline.Tracks = append([]model.Track(nil), p.Timeline.Tracks...)
+	for i := range p.Timeline.Tracks {
+		p.Timeline.Tracks[i].Clips = append([]model.Clip(nil), p.Timeline.Tracks[i].Clips...)
+	}
+	return p
 }
 
 // switchVideoSource 以原子方式切换系统视频播放器，保留播放位置和播放/暂停状态。
