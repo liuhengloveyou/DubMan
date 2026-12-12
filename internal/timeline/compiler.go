@@ -92,14 +92,14 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 				(asset.DurationNS > 0 && cl.SourceOutNS > asset.DurationNS) {
 				return fmt.Errorf("%w: clip=%s asset=%s", ErrInvalidClip, cl.ID, cl.AssetID)
 			}
-			mt.Inputs = append(mt.Inputs,
+			mt.Inputs = append(mt.Inputs, mixer.Input{
 				Path:       asset.Path,
 				StartNS:    cl.StartNS,
 				EndNS:      cl.StartNS + cl.DurationNS(),
 				SourceInNS: cl.SourceInNS,
-				Volume:    cl.Volume,
-				FadeInNS:  cl.FadeInNS,
-				FadeOutNS: cl.FadeOutNS,
+				Volume:     cl.Volume,
+				FadeInNS:   cl.FadeInNS,
+				FadeOutNS:  cl.FadeOutNS,
 			})
 		}
 		if len(mt.Inputs) == 0 {
