@@ -254,11 +254,17 @@ const timelineLabelW = 150
 // timelineClipTimeEditor 为当前选中台词对应的配音片段提供精确开始/结束时间输入。
 // 这里只修改 Timeline Clip，不会修改 Line 的原始识别时间。
 func (a *app) timelineClipTimeEditor() {
-	ui.DynamicOn(a.selLine.Get, func(lineID int) {
-		if lineID <= 0 { return }
+	ui.DynamicOn(func() string { return fmt.Sprintf("%d|%s", a.selLine.Get(), a.audioTrackSel.Get()) }, func(key string) {
+		parts := strings.SplitN(key, "|", 2)
+		if len(parts) != 2 { return }
+		lineID, err := strconv.Atoi(parts[0])
+		if err != nil || lineID <= 0 { return }
+		selectedTrackID := ""
+		if parts[1] != audioTrackOriginal { selectedTrackID = "track_version_" + parts[1] }
 		var clip model.Clip
 		found := false
 		for _, tr := range a.currentPeek().Timeline.Tracks {
+			if selectedTrackID != "" && tr.ID != selectedTrackID { continue }
 			for _, cl := range tr.Clips {
 				if cl.LineID == strconv.Itoa(lineID) { clip, found = cl, true; break }
 			}
@@ -338,7 +344,10 @@ func (a *app) timelineClipBlock(trackID string, cl model.Clip, lane ui.Element) 
 		Focusable().
 		Label("配音片段，拖动可调整位置").
 		Tooltip(fmt.Sprintf("开始 %.3fs · 结束 %.3fs · 时长 %.3fs", model.NStoSeconds(cl.StartNS), model.NStoSeconds(cl.EndNS()), model.NStoSeconds(cl.DurationNS()))).
-		OnClick(func() { if lineID > 0 { a.selectLine(lineID); a.revealLine(lineID) } }).
+		OnClick(func() {
+			if strings.HasPrefix(trackID, "track_version_") { a.audioTrackSel.Set(strings.TrimPrefix(trackID, "track_version_")) }
+			if lineID > 0 { a.selectLine(lineID); a.revealLine(lineID) }
+		}).
 		OnPointer(func(ev ui.PointerEvent) {
 			switch ev.Kind {
 			case ui.PointerPress:
