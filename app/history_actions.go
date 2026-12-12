@@ -89,7 +89,6 @@ func (a *app) applyHistoryState(label string, st history.State, backups map[stri
 			a.audioTrackSel.Set(audioTrackOriginal)
 		}
 	})
-	a.syncDubPlayback(a.positionPeek())
 	ui.Current().Toast(label)
 }
 

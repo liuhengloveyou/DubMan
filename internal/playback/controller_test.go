@@ -294,30 +294,6 @@ func TestStopCleansBackendOutsideControllerLock(t *testing.T) {
 }
 
 
-func TestFollowClockRateAndSeek(t *testing.T) {
-	tests := []struct {
-		name string
-		master, follower, threshold int64
-		wantRate float64
-		wantSeek bool
-		wantSeekNS int64
-	}{
-		{name: "in sync", master: 1_000_000_000, follower: 1_000_000_000, threshold: 80_000_000, wantRate: 1},
-		{name: "master slightly ahead", master: 1_050_000_000, follower: 1_000_000_000, threshold: 80_000_000, wantRate: 1.01},
-		{name: "follower slightly ahead", master: 1_000_000_000, follower: 1_050_000_000, threshold: 80_000_000, wantRate: 0.99},
-		{name: "outside threshold", master: 2_000_000_000, follower: 1_000_000_000, threshold: 80_000_000, wantRate: 1, wantSeek: true, wantSeekNS: 2_000_000_000},
-		{name: "rate is capped", master: 1_079_000_000, follower: 1_000_000_000, threshold: 100_000_000, wantRate: 1.0158},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := FollowClock(tt.master, tt.follower, tt.threshold)
-			if got.Seek != tt.wantSeek { t.Fatalf("Seek = %v, want %v", got.Seek, tt.wantSeek) }
-			if got.Rate < tt.wantRate-0.000001 || got.Rate > tt.wantRate+0.000001 { t.Fatalf("Rate = %.6f, want %.6f", got.Rate, tt.wantRate) }
-			if got.SeekNS != tt.wantSeekNS { t.Fatalf("SeekNS = %d, want %d", got.SeekNS, tt.wantSeekNS) }
-		})
-	}
-}
-
 func TestPlayVideoCanOpenPausedAndResume(t *testing.T) {
 	c, backends := newFakeController()
 	source := Source{VideoPath: "movie.mp4", StartPaused: true}

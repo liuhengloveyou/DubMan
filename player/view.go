@@ -30,11 +30,12 @@ func View(ctx *ui.Context, p *Player) ui.Element {
 				return p.ImageSource()
 			}).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill))
 		}).
-		Draw(func(_ *ui.Painter, r ui.Rect) {
+		Draw(func(painter *ui.Painter, r ui.Rect) {
 			if r.W <= 0 || r.H <= 0 {
 				return
 			}
-			w, h := int(r.W), int(r.H)
+			scale := painter.Scale()
+			w, h := int(r.W*scale), int(r.H*scale)
 			w &^= 1
 			h &^= 1
 			if w > 0 && h > 0 {
