@@ -62,11 +62,7 @@ func (a *app) workspace() {
 			if id := audioVersionTrackID(&p, tr.ID); id != "" { selected = id; break }
 		}
 		a.audioTrackSel.Set(selected)
-	})
-
-	// 选中音轨与视频保持同步：位置变化时校正漂移，暂停/换轨时跟随。
-	ui.Watch(func() float64 { return a.position() }, func(pos, _ float64) {
-		a.syncDubPlayback(pos)
+		if selected != audioTrackOriginal { a.refreshTimelinePreview() }
 	})
 
 	ui.Column().Style(fill).Children(func() {
