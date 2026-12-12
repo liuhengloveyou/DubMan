@@ -1,3 +1,5 @@
+//go:build mygo_player_legacy_demo
+
 //go:build e2e
 
 // Linked only into end-to-end builds (go build -tags e2e): lets
