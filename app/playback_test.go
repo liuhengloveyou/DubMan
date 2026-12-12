@@ -42,7 +42,7 @@ func (b *previewSessionBackend) SelectAudioTrack(id string) error { b.selected =
 func (b *previewSessionBackend) UpdateAudioTracks(tracks []playback.AudioTrackSource) error { b.source.AudioTracks = append([]playback.AudioTrackSource(nil), tracks...); return nil }
 
 func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
-	a, _, dir, _, _ := dubTestApp(t)
+	a, tt, dir, _, _ := dubTestApp(t)
 	defer a.Close()
 
 	videoPath := filepath.Join(dir, "source.mp4")
@@ -66,9 +66,7 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	p.Timeline = model.Timeline{DurationNS: 2e9, Version: 1}
 	a.projects.Set([]project{p})
 	a.openID.Set(p.ID)
-	a.audioTrackSel.Set("v1")
-
-	a.openVideoSource(videoPath, false)
+	tt.Frame()
 	if len(backends) != 1 {
 		t.Fatalf("video sessions = %d, want 1", len(backends))
 	}
@@ -79,8 +77,15 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	if len(first.source.AudioTracks) != 1 || first.source.AudioTracks[0].ID != "v1" || first.source.AudioTracks[0].Path != wavPath {
 		t.Fatalf("external audio tracks = %+v", first.source.AudioTracks)
 	}
-	if first.source.SelectedAudioTrack != "v1" {
-		t.Fatalf("selected track = %q, want v1", first.source.SelectedAudioTrack)
+	if first.source.SelectedAudioTrack != audioTrackOriginal {
+		t.Fatalf("initial selected track = %q, want original", first.source.SelectedAudioTrack)
+	}
+
+	// Selecting a generated voice version switches the same media session.
+	a.audioTrackSel.Set("v1")
+	a.refreshPreview(a.computePlaybackIdentity())
+	if len(backends) != 1 || first.selected != "v1" {
+		t.Fatalf("selecting a voice version reopened video or failed to select: sessions=%d selected=%q", len(backends), first.selected)
 	}
 	if first.played != 0 || a.playback.Snapshot().State != playback.StatePaused {
 		t.Fatalf("new preview should start paused: backend=%+v state=%+v", first, a.playback.Snapshot())
