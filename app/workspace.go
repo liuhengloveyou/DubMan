@@ -111,12 +111,20 @@ func (a *app) workspaceTop() {
 			ghostIconButton("返回项目", icoBack, a.closeProject)
 
 			ui.Column().Style(s.Gap(1), s.MaxWidth(280)).Children(func() {
-				ui.Text(func() string { return a.currentGet().Name }).
-					Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink), s.MaxLines(1), s.Ellipsis("…"))
-				ui.Text(func() string {
+				ui.DynamicOn(func() string { return a.currentGet().Name }, func(name string) {
+					ui.Text(name).Style(s.FontSize(fsCard), s.FontWeight(s.Semibold), s.TextColor(ink), s.MaxLines(1), s.Ellipsis("…"))
+				})
+				ui.DynamicOn(func() string {
 					p := a.currentGet()
-					return fmt.Sprintf("%s · %d 位说话人 · %s", p.Video, len(p.Speakers), model.FmtDuration(p.Duration))
-				}).Style(s.FontSize(fsCaption), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
+					return fmt.Sprintf("%s|%d|%.6f", p.Video, len(p.Speakers), p.Duration)
+				}, func(key string) {
+					parts := strings.Split(key, "|")
+					if len(parts) != 3 { return }
+					count, _ := strconv.Atoi(parts[1])
+					duration, _ := strconv.ParseFloat(parts[2], 64)
+					ui.Text(fmt.Sprintf("%s · %d 位说话人 · %s", parts[0], count, model.FmtDuration(duration))).
+						Style(s.FontSize(fsCaption), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
+				})
 			})
 
 			ui.Box().Style(s.Grow(1))
