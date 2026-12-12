@@ -37,6 +37,15 @@
 7. README 更新了开发说明、数据目录说明和重构文档入口。
 8. 原 Rust 麦克风录音插件已替换为 miniaudio（malgo/cgo）：Go 负责录音生命周期、峰值电平和 WAV 写入；录音回调只复制 PCM 到有界队列，后台 goroutine 写文件；新增 WAV Header 与峰值计算单元测试。已删除 Rust crate、Cargo 配置及 MyGo 生成的 Rust 原生模块。
 
+### 台词编辑器与时间轴 UI（本轮新增）
+
+- 右侧台词行已移除原始开始/结束时间输入，只保留台词文字、说话人和业务操作；显示的时长改为生成配音的真实 `TakeDuration`。
+- 底部增加独立的「原始台词」参考轨，仍按 `Line.Start/End` 定位。
+- 底部配音轨道开始直接读取 `Timeline.Track.Clips`，按 `Clip.StartNS` 和 `Clip.DurationNS()` 绘制，不再把 `Line.Start/End` 当作配音片段位置。
+- 配音片段已加入拖动定位、左右边缘裁剪和精确开始/结束时间输入；这些操作只修改 Clip，不修改 Line 的原始识别时间。
+- `syncTakesToTimeline` 在重新生成时保留用户手动调整的 Clip 起点、素材入点、音量、淡入淡出和启用状态；新增对应单元测试。
+- **尚未完成**：历史 `AudioTracks` 的每个版本尚未完整迁移为独立的逐句 Clip 轨道；当前自动同步仍按说话人建立逐句轨道。时间轴缩放/水平滚动、剪辑交互的真实窗口测试、完整预览播放统一也尚未完成。不要将本阶段视为完整重构结束。
+
 ### 麦克风录音依赖替换（本轮新增）
 
 - `internal/voicerec` 不再是 MyGo Rust 原生模块，改为普通 Go 包，通过 `github.com/gen2brain/malgo v0.11.24` 使用 miniaudio。
