@@ -167,7 +167,7 @@ func (a *app) workspaceTop() {
 
 func (a *app) stepBar() {
 	stepOn := func(i int) bool {
-		p := a.currentGet()
+		p := a.currentPeek()
 		switch i {
 		case 0:
 			return len(p.Speakers) > 0 && len(p.Lines) > 0
@@ -189,7 +189,7 @@ func (a *app) stepBar() {
 		}
 	}
 	current := func() int {
-		p := a.currentGet()
+		p := a.currentPeek()
 		switch {
 		case len(p.Speakers) == 0 || len(p.Lines) == 0:
 			return 0
