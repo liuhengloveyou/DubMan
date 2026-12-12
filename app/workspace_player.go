@@ -273,6 +273,9 @@ func (a *app) playheadOverlay() {
 					s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Width(11),
 					s.Cursor(s.CursorPointer),
 					s.Dynamic(func() s.Attr {
+						// Subscribe to the media-clock signal so the playhead is
+						// repositioned on every throttled Player time-pos update.
+						_ = a.playhead.Get()
 						p := a.currentPeek()
 						if p.Duration <= 0 {
 							return s.Of(s.Background(s.Transparent))
