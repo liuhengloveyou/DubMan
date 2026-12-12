@@ -216,3 +216,41 @@ func TestNormalizeAudioVersionTracksRepairsExistingMigrationState(t *testing.T) 
 	if p.Timeline.Tracks[2].Enabled || !p.Timeline.Tracks[2].Muted || p.Timeline.Tracks[3].Enabled || !p.Timeline.Tracks[3].Muted { t.Fatalf("other versions should be disabled: %+v", p.Timeline.Tracks) }
 	if normalizeAudioVersionTracks(&p) { t.Fatal("normalization should be idempotent") }
 }
+
+func TestClipRangeAndTrimRespectPlaybackRate(t *testing.T) {
+	p := project{
+		Assets: []model.Asset{{ID: "asset", DurationNS: 8_000_000_000}},
+		Timeline: model.Timeline{DurationNS: 10_000_000_000, Tracks: []model.Track{{
+			ID: "track", Clips: []model.Clip{{
+				ID: "clip", LineID: "7", AssetID: "asset",
+				StartNS: 1_000_000_000, SourceInNS: 500_000_000,
+				SourceOutNS: 4_500_000_000, PlaybackRate: 2,
+			}},
+		}}},
+	}
+	if !setTimelineClipRange(&p, "track", 7, 2_000_000_000, 4_000_000_000) {
+		t.Fatal("expected 2x clip range edit")
+	}
+	cl := p.Timeline.Tracks[0].Clips[0]
+	if cl.SourceOutNS != 4_500_000_000 || cl.DurationNS() != 2_000_000_000 || cl.EndNS() != 4_000_000_000 {
+		t.Fatalf("2x range edit used timeline duration as source duration: %+v", cl)
+	}
+
+	// 左侧向右裁 250ms：时间轴起点推进 250ms，素材入点推进 500ms。
+	if !trimTimelineClip(&p, "track", "clip", 250_000_000, true) {
+		t.Fatal("expected 2x left trim")
+	}
+	cl = p.Timeline.Tracks[0].Clips[0]
+	if cl.StartNS != 2_250_000_000 || cl.SourceInNS != 1_000_000_000 || cl.EndNS() != 4_000_000_000 {
+		t.Fatalf("unexpected 2x left trim: %+v", cl)
+	}
+
+	// 右侧延长 250ms：素材出点推进 500ms。
+	if !trimTimelineClip(&p, "track", "clip", 250_000_000, false) {
+		t.Fatal("expected 2x right trim")
+	}
+	cl = p.Timeline.Tracks[0].Clips[0]
+	if cl.SourceOutNS != 5_000_000_000 || cl.EndNS() != 4_250_000_000 {
+		t.Fatalf("unexpected 2x right trim: %+v", cl)
+	}
+}
