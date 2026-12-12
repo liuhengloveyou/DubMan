@@ -76,6 +76,25 @@ func TestBuildFilterPlanSilenceWhenNoTracks(t *testing.T) {
 	}
 }
 
+func TestBuildFilterPlanUsesSourceIn(t *testing.T) {
+	cfg := cfgWithTracks(3_000_000_000,
+		Track{Enabled: true, Volume: 1, Inputs: []Input{{
+			Path: "/a.wav", StartNS: 1_000_000_000, EndNS: 2_500_000_000,
+			SourceInNS: 750_000_000, Volume: 1,
+		}}},
+	)
+	p, err := buildFilterPlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.filter, "atrim=start=0.75:end=2.25") {
+		t.Fatalf("source in-point was not applied: %s", p.filter)
+	}
+	if !strings.Contains(p.filter, "adelay=1000|1000:all=1") {
+		t.Fatalf("timeline start was not preserved: %s", p.filter)
+	}
+}
+
 func TestBuildFilterPlanFadeAndVolume(t *testing.T) {
 	cfg := cfgWithTracks(2_000_000_000,
 		Track{Enabled: true, Volume: 0.5, Inputs: []Input{{
