@@ -100,6 +100,8 @@ type app struct {
 	scriptRole        *ui.Signal[string] // 台词面板当前查看的角色：all 或说话人 ID
 	nowLine           *ui.Signal[int]    // 播放头所在的台词，用于高亮
 	scriptScroll      *ui.ScrollState    // 右侧台词表的滚动位置
+	timelineScroll    *ui.ScrollState    // 底部时间轴的横向/纵向滚动位置
+	timelineZoom      *ui.Signal[float64] // 时间轴缩放倍数
 	playhead          *ui.Signal[float64]
 	player            *ui.Signal[*ui.VideoPlayer]
 	audioPlayer       *ui.Signal[*audio.Player]
@@ -222,6 +224,8 @@ func newApp() *app {
 		scriptRole:        ui.NewSignal("all"),
 		nowLine:           ui.NewSignal(0),
 		scriptScroll:      ui.NewScrollState(),
+		timelineScroll:    ui.NewScrollState(),
+		timelineZoom:      ui.NewSignal(1.0),
 		playhead:          ui.NewSignal(0.0),
 		player:            ui.NewSignal[*ui.VideoPlayer](nil),
 		playback:          playback.New(nil),
