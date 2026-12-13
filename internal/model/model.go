@@ -130,6 +130,15 @@ type AlignmentRecord struct {
 	OverflowNS int64 `json:"overflowNS"`
 }
 
+// ProjectSettings 定义时间轴与导出的项目级默认规格，不改变源素材自身的流参数。
+type ProjectSettings struct {
+	Width           int   `json:"width,omitempty"`
+	Height          int   `json:"height,omitempty"`
+	FrameRateNum    int64 `json:"frameRateNum,omitempty"`
+	FrameRateDen    int64 `json:"frameRateDen,omitempty"`
+	AudioSampleRate int   `json:"audioSampleRate,omitempty"`
+}
+
 type Project struct {
 	ID         string
 	Name       string
@@ -137,6 +146,7 @@ type Project struct {
 	VideoPath  string
 	Duration   float64
 	Updated    string
+	Settings   ProjectSettings
 	Speakers   []Speaker
 	Lines      []Line
 	DubVersions []DubVersion
