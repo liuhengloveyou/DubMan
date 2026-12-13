@@ -92,7 +92,7 @@ func TestProjectsAndWorkspaceRender(t *testing.T) {
 	if !tt.HasText("台词内容") {
 		t.Fatalf("script row lacks dialogue text editor: %q", tt.Texts())
 	}
-	if !tt.HasText("开始时间") || !tt.HasText("结束时间") {
+	if !tt.HasText("开始") || !tt.HasText("结束") {
 		t.Fatalf("dialogue panel lacks vertically stacked editable target time fields: %q", tt.Texts())
 	}
 	if !tt.HasText("原始台词") {
