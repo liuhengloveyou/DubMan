@@ -131,11 +131,17 @@ func (a *app) scriptTargetTimeCell(id int) ui.Element {
 	})
 
 	return ui.Column().Style(style.Width(156), style.Gap(3), style.NoShrink(true)).Children(func() {
-		ui.TextInput(start).
-			Placeholder("开始时间").
-			Style(style.Width(156), style.Height(22), style.FontSize(fsMicro), style.Padding(1, 5), style.Radius(4))
-		ui.TextInput(end).
-			Placeholder("结束时间").
-			Style(style.Width(156), style.Height(22), style.FontSize(fsMicro), style.Padding(1, 5), style.Radius(4))
+		ui.Row().Style(style.Width(156), style.Gap(5), style.Align(style.Center)).Children(func() {
+			ui.Text("开始").Style(style.Width(26), style.FontSize(fsMicro), style.TextColor(ink3))
+			ui.TextInput(start).
+				Placeholder("00:00:00.000").
+				Style(style.Width(125), style.Height(22), style.FontSize(fsMicro), style.Padding(1, 5), style.Radius(4))
+		})
+		ui.Row().Style(style.Width(156), style.Gap(5), style.Align(style.Center)).Children(func() {
+			ui.Text("结束").Style(style.Width(26), style.FontSize(fsMicro), style.TextColor(ink3))
+			ui.TextInput(end).
+				Placeholder("00:00:00.000").
+				Style(style.Width(125), style.Height(22), style.FontSize(fsMicro), style.Padding(1, 5), style.Radius(4))
+		})
 	})
 }
