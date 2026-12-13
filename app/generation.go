@@ -342,8 +342,14 @@ func (a *app) postTakeResult(c *ui.Context, projectID string, lineID int, voiceI
 				if ln.ID != lineID {
 					continue
 				}
-				takeID := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-				if takeID == "" { takeID = fmt.Sprintf("take_%d_%d", lineID, time.Now().UnixNano()) }
+				takeID := ""
+				if path != "" {
+					base := filepath.Base(path)
+					takeID = strings.TrimSuffix(base, filepath.Ext(base))
+				}
+				if takeID == "" || takeID == "." || takeID == ".." {
+					takeID = fmt.Sprintf("take_%d_%d", lineID, time.Now().UnixNano())
+				}
 				take := model.Take{ID: takeID, VoiceID: voiceID, ModelID: modelID, Path: path, Duration: duration, Signature: sig, Text: ln.Text, CreatedAt: time.Now().Format(time.RFC3339Nano)}
 				if resultErr != nil {
 					take.Status, take.Error = takeFailed, resultErr.Error()
