@@ -130,12 +130,12 @@ func (a *app) scriptTargetTimeCell(id int) ui.Element {
 		a.applyScriptTargetRange(id, oldStart, newEnd)
 	})
 
-	return ui.Row().Style(style.Width(156), style.Gap(2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+	return ui.Column().Style(style.Width(156), style.Gap(3), style.NoShrink(true)).Children(func() {
 		ui.TextInput(start).
-			Placeholder("开始").
-			Style(style.Width(77), style.Height(23), style.FontSize(fsMicro), style.Padding(1, 3), style.Radius(4))
+			Placeholder("开始时间").
+			Style(style.Width(156), style.Height(22), style.FontSize(fsMicro), style.Padding(1, 5), style.Radius(4))
 		ui.TextInput(end).
-			Placeholder("结束").
-			Style(style.Width(77), style.Height(23), style.FontSize(fsMicro), style.Padding(1, 3), style.Radius(4))
+			Placeholder("结束时间").
+			Style(style.Width(156), style.Height(22), style.FontSize(fsMicro), style.Padding(1, 5), style.Radius(4))
 	})
 }
