@@ -9,6 +9,7 @@ import (
 
 	"DubMan/internal/engine"
 	"DubMan/internal/media"
+	"DubMan/internal/playback"
 
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
@@ -80,8 +81,8 @@ func TestCloneWizardGeneratesARealPreviewFromReference(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		tt.Frame()
 		if path := a.cloneResultPath.Peek(); path != "" {
-			if a.audioPlayer.Peek() == nil {
-				t.Fatal("clone preview did not auto-play")
+			if snap := a.audition.Snapshot(); snap.Mode != playback.ModeAudioPreview || snap.State != playback.StatePlaying || a.audioPlayingLabel.Peek() != "克隆试听" {
+				t.Fatalf("clone preview did not auto-play: snapshot=%#v label=%q", snap, a.audioPlayingLabel.Peek())
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {
