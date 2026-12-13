@@ -163,6 +163,8 @@ type Project struct {
 	Timeline Timeline
 	// Assets 是项目引用的全部媒体素材（原视频、每条原始音轨、配音等）。
 	Assets []Asset
+	// Container 保存原始文件的容器级探测结果。
+	Container MediaContainer
 	// Timebase 将项目纳秒时间映射到每条源媒体流的 PTS。
 	Timebase MediaTimebase
 	// MediaProbeStatus 为 probing / ready / failed；旧项目为空。
