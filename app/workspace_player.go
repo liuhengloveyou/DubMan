@@ -20,7 +20,7 @@ func (a *app) screen() {
 	size := ui.Current().Size()
 	// 预览高度 = 窗口高度减去页面头部与底部时间线面板的占用，并设一个
 	// 较小的下限：下限太高会在小窗口里撑出滚动条，得不偿失。
-	maxH := func() float32 { return max(240, size.Get().Height-420) }
+	maxH := func() float32 { return max(420, size.Get().Height-280) }
 	ui.Box().
 		Style(
 			// 盒子的宽高比跟着视频走（元数据未知时按 16:9），高度吃满舞台
