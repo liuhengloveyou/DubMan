@@ -45,6 +45,13 @@ var targets = map[string]target{
 				out:    "ffmpeg",
 			},
 			{
+				// 与 ffmpeg 同版本的探测工具；使用官方 release asset 的 SHA-256 校验。
+				url:    "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-darwin-arm64",
+				digest: "bb2db6f5d8cef919da12fbf592119a987202a8c060a886f3cab091f9cab90b64",
+				size:   45528808,
+				out:    "ffprobe",
+			},
+			{
 				url:    "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/darwin-arm64.LICENSE",
 				digest: "cb48bf09a11f5fb576cddb0431c8f5ed0a60157a9ec942adffc13907cbe083f2",
 				size:   4376,
@@ -60,6 +67,13 @@ var targets = map[string]target{
 				digest: "04e1307997530f9cf2fe35cba2ca7e8875ca91da02f89d6c7243df819c94ad00",
 				size:   82797568,
 				out:    "ffmpeg.exe",
+			},
+			{
+				// 与 ffmpeg 同版本的 Windows 探测工具。
+				url:    "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-win32-x64",
+				digest: "3a7e2dc003dc2cd1472827e4c7c4f056ae1ae0ae7c5bbc580c99b49827351ba4",
+				size:   82668032,
+				out:    "ffprobe.exe",
 			},
 			{
 				url:    "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/win32-x64.LICENSE",
