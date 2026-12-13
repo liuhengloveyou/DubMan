@@ -144,3 +144,47 @@ func (s StreamInfo) ProjectTimeToPTS(projectNS, originNS int64) (int64, bool) {
 	}
 	return q.Int64(), true
 }
+ 
+// ProjectTimeToSample 将项目时间换算为该音频流内的采样帧位置。
+// 采样位置相对于流起点，而不是相对于容器起点；流开始前返回 false。
+func (s StreamInfo) ProjectTimeToSample(projectNS, originNS int64) (int64, bool) {
+	if s.CodecType != "audio" || s.SampleRate <= 0 {
+		return 0, false
+	}
+	sourceNS := new(big.Int).Add(big.NewInt(projectNS), big.NewInt(originNS))
+	sourceNS.Sub(sourceNS, big.NewInt(s.StartTimeNS))
+	if sourceNS.Sign() < 0 {
+		return 0, false
+	}
+	sourceNS.Mul(sourceNS, big.NewInt(int64(s.SampleRate)))
+	den := big.NewInt(1_000_000_000)
+	q, rem := new(big.Int), new(big.Int)
+	q.QuoRem(sourceNS, den, rem)
+	if rem.Lsh(rem, 1).Cmp(den) >= 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	if !q.IsInt64() {
+		return 0, false
+	}
+	return q.Int64(), true
+}
+
+// SampleToProjectTimeNS 将音频流内的采样帧位置换算为项目纳秒时间。
+func (s StreamInfo) SampleToProjectTimeNS(sample, originNS int64) (int64, bool) {
+	if s.CodecType != "audio" || s.SampleRate <= 0 || sample < 0 {
+		return 0, false
+	}
+	n := new(big.Int).Mul(big.NewInt(sample), big.NewInt(1_000_000_000))
+	d := big.NewInt(int64(s.SampleRate))
+	q, rem := new(big.Int), new(big.Int)
+	q.QuoRem(n, d, rem)
+	if rem.Lsh(rem, 1).Cmp(d) >= 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	q.Add(q, big.NewInt(s.StartTimeNS))
+	q.Sub(q, big.NewInt(originNS))
+	if !q.IsInt64() {
+		return 0, false
+	}
+	return q.Int64(), true
+}
