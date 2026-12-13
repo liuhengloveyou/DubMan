@@ -131,7 +131,7 @@ func (a *app) closePlayer() {
 }
 
 // playAudio 是应用内所有独立样本试听（TTS、VC、样本、整轨、单句配音）的唯一入口。
-// 它使用独立 AudioBackend；视频 Player 保持打开，试听期间暂停并在结束后按原状态恢复。
+// 它使用独立的 libmpv Player 会话；视频 Player 保持打开，试听期间暂停并在结束后按原状态恢复。
 func (a *app) playAudio(path, label string) {
 	if a.audition == nil {
 		ui.Current().Toast("音频试听服务未初始化")
@@ -168,7 +168,7 @@ func (a *app) playAudio(path, label string) {
 		ui.Current().Toast("无法播放" + label + "：" + err.Error())
 		return
 	}
-	a.audioPlayer.Set(a.audition.ActivePlayer())
+	a.audioPlayer.Set(a.audition.ActiveMediaPlayer())
 	a.audioPlayingLabel.Set(label)
 }
 
