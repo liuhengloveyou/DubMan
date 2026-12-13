@@ -29,6 +29,7 @@ func TestCloneWizardGeneratesARealPreviewFromReference(t *testing.T) {
 	}
 	a := newApp()
 	defer a.Close()
+	configureHeadlessAudition(a)
 	a.userData = dir
 	a.media = media.New()
 	a.engine = &fakeEngine{wav: wav.Bytes(), requests: make(chan engine.Synthesis, 1)}
