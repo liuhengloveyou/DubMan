@@ -61,62 +61,81 @@ func lineTargetRange(ln line) (int64, int64) {
 	return start, end
 }
 
-// scriptTargetTimeCell 是右侧台词行的目标时间编辑器。
-// 它只更新 Line 目标时间及其关联 Clip 的项目位置，不改变源对白时间，也不改 Timeline UI。
+// applyScriptTargetRange 立即保存右侧台词时间，并同步当前工作时间轴。
+// 这里不创建配音版本：文本输入过程中的每次有效变化都应即时生效，
+// 但不能因为用户逐位输入时间而产生一串版本快照。
+func (a *app) applyScriptTargetRange(id int, startNS, endNS int64) {
+	if startNS < 0 || endNS <= startNS {
+		return
+	}
+	a.update(func(p *project) {
+		for i := range p.Lines {
+			if p.Lines[i].ID == id {
+				p.Lines[i].TargetStartNS = startNS
+				p.Lines[i].TargetEndNS = endNS
+				break
+			}
+		}
+		lineID := strconv.Itoa(id)
+		for ti := range p.Timeline.Tracks {
+			track := &p.Timeline.Tracks[ti]
+			if !strings.HasPrefix(track.ID, "track_dub_") {
+				continue
+			}
+			for ci := range track.Clips {
+				clip := &track.Clips[ci]
+				if clip.LineID == lineID {
+					clip.StartNS = startNS
+				}
+			}
+		}
+		a.syncTakesToTimeline(p)
+	})
+}
+
+// scriptTargetTimeCell 是右侧台词行内的时间编辑器。
+// 输入合法值后立即保存，不需要额外的「应用」操作。
 func (a *app) scriptTargetTimeCell(id int) ui.Element {
 	ln, _ := a.currentPeek().LineByID(id)
 	startNS, endNS := lineTargetRange(ln)
 	start := ui.NewSignal(formatScriptClock(startNS))
 	end := ui.NewSignal(formatScriptClock(endNS))
-	return ui.Column().Style(style.Width(166), style.Gap(3), style.NoShrink(true)).Children(func() {
-		ui.Row().Style(style.Gap(3), style.Align(style.Center)).Children(func() {
-			ui.TextInput(start).Placeholder("开始").Label("配音目标开始时间，HH:MM:SS.mmm").Style(style.Width(75), style.Height(25), style.FontSize(fsMicro), style.Padding(2, 4))
-			ui.TextInput(end).Placeholder("结束").Label("配音目标结束时间，HH:MM:SS.mmm").Style(style.Width(75), style.Height(25), style.FontSize(fsMicro), style.Padding(2, 4))
-		})
-		ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
-			ui.Text("目标时间").Style(style.FontSize(fsMicro), style.TextColor(ink3), style.Grow(1), style.NoWrap(true))
-			ui.Button("应用").OnClick(func() {
-				newStart, startErr := parseScriptClock(start.Peek())
-				newEnd, endErr := parseScriptClock(end.Peek())
-				oldStart, oldEnd := lineTargetRange(a.lineGet(id))
-				startChanged := start.Peek() != formatScriptClock(oldStart)
-				endChanged := end.Peek() != formatScriptClock(oldEnd)
-				if startChanged && !endChanged {
-					newEnd = newStart + (oldEnd - oldStart)
-				}
-				if endChanged && !startChanged {
-					newStart = oldStart
-				}
-				if startErr != nil || endErr != nil || newEnd <= newStart {
-					ui.Current().Toast("时间无效：请使用 HH:MM:SS.mmm，且结束时间必须晚于开始时间")
-					return
-				}
-				a.update(func(p *project) {
-					for i := range p.Lines {
-						if p.Lines[i].ID == id {
-							p.Lines[i].TargetStartNS = newStart
-							p.Lines[i].TargetEndNS = newEnd
-							break
-						}
-					}
-					lineID := strconv.Itoa(id)
-					for ti := range p.Timeline.Tracks {
-						track := &p.Timeline.Tracks[ti]
-						if !strings.HasPrefix(track.ID, "track_dub_") { continue }
-						for ci := range track.Clips {
-							clip := &track.Clips[ci]
-							if clip.LineID == lineID { clip.StartNS = newStart }
-						}
-					}
-					a.syncTakesToTimeline(p)
-				})
-				hasActiveTake := false
-				for _, currentLine := range a.currentPeek().Lines {
-					if _, ok := currentLine.ActiveTake(); ok { hasActiveTake = true; break }
-				}
-				if hasActiveTake { a.buildTrackFromTakes(a.openID.Peek(), "") }
-				ui.Current().Toast("台词目标时间已保存")
-			}).Style(style.Height(24), style.PaddingX(8), style.FontSize(fsMicro))
-		})
+
+	ui.Watch(start.Get, func(value, _ string) {
+		newStart, err := parseScriptClock(value)
+		if err != nil {
+			return // 输入尚未完整时暂不提交
+		}
+		oldStart, oldEnd := lineTargetRange(a.lineGet(id))
+		if newStart == oldStart {
+			return
+		}
+		newEnd := oldEnd + (newStart - oldStart)
+		if newEnd <= newStart {
+			return
+		}
+		a.applyScriptTargetRange(id, newStart, newEnd)
+		end.Set(formatScriptClock(newEnd))
+	})
+
+	ui.Watch(end.Get, func(value, _ string) {
+		newEnd, err := parseScriptClock(value)
+		if err != nil {
+			return
+		}
+		oldStart, oldEnd := lineTargetRange(a.lineGet(id))
+		if newEnd == oldEnd || newEnd <= oldStart {
+			return
+		}
+		a.applyScriptTargetRange(id, oldStart, newEnd)
+	})
+
+	return ui.Row().Style(style.Width(156), style.Gap(2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.TextInput(start).
+			Placeholder("开始").
+			Style(style.Width(77), style.Height(23), style.FontSize(fsMicro), style.Padding(1, 3), style.Radius(4))
+		ui.TextInput(end).
+			Placeholder("结束").
+			Style(style.Width(77), style.Height(23), style.FontSize(fsMicro), style.Padding(1, 3), style.Radius(4))
 	})
 }

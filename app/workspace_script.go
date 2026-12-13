@@ -18,8 +18,8 @@ const (
 	scriptPanelDefaultRatio = 0.5 // 默认宽度：窗口宽的一半，手动调过之前一直跟随窗口
 	scriptPanelMinW         = 320 // 再窄的话台词行和操作按钮放不下
 	scriptPanelMaxRatio     = 0.6 // 最宽不超过窗口宽的 60%，给左侧舞台留位置
-	scriptRowH              = 84  // 每行高度固定，滚动定位时按这个值算位置
-	scriptRowGap            = 8
+	scriptRowH              = 72  // 每行高度固定，滚动定位时按这个值算位置
+	scriptRowGap            = 5
 )
 
 // clampScriptPanelW 把期望宽度钳制在 [最小宽, limit]；limit 比最小宽还小
@@ -601,7 +601,7 @@ func (a *app) scriptRow(id int, role string) {
 
 	ui.Row().
 		Style(
-			s.Height(scriptRowH), s.Padding(8), s.Gap(7), s.Radius(10),
+			s.Height(scriptRowH), s.Padding(5), s.Gap(4), s.Radius(6),
 			s.BorderWidth(1), s.Cursor(s.CursorPointer), s.Overflow(s.Clip),
 			s.Dynamic(func() s.Attr {
 				switch {
