@@ -102,7 +102,9 @@ func (a *app) workspace() {
 		a.refreshPreview(id)
 	})
 
-	ui.Column().Style(fill).Children(func() {
+	ui.Column().Style(fill).
+		OnFileDrop(func(paths []string) { a.importDroppedFiles(paths) }).
+		Children(func() {
 		a.workspaceTop()
 		a.engineBanner()
 		ui.Row().Style(s.Grow(1), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
