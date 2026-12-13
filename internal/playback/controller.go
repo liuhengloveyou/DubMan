@@ -90,8 +90,7 @@ func (c *Controller) Snapshot() Snapshot {
 	return c.snapshotLocked()
 }
 
-// ActivePlayer 返回当前会话的底层音频播放器，供 UI 作为镜像读取。
-// 若当前后端不是 AudioBackend 或没有会话，返回 nil。
+// ActiveMediaPlayer 返回当前会话的底层 libmpv Player，供 UI 读取画面或镜像状态。
 // 注意：不要直接控制返回的播放器，所有播放行为必须经由 Controller。
 func (c *Controller) ActiveMediaPlayer() *player.Player {
 	c.mu.Lock()
