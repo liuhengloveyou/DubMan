@@ -208,7 +208,7 @@ func (a *app) startRecognition() {
 		defer os.RemoveAll(tempDir)
 		wav := filepath.Join(tempDir, "audio.wav")
 		if hasAudioAsset {
-			if _, err := media.ExtractAudioStream(ctx, resolveFFmpegPath(), videoPath, audioStreamIndex, wav, 16000); err != nil {
+			if _, err := media.ExtractAudioStream(ctx, media.ResolveFFmpegPath(), videoPath, audioStreamIndex, wav, 16000); err != nil {
 				a.postRecognitionError(c, job, fmt.Errorf("提取指定原声音轨失败：%w", err))
 				return
 			}
