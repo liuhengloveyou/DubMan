@@ -182,6 +182,10 @@ func (a *app) scriptHeader() {
 			ui.Show(func() bool { return a.audioAnalysisWorking.Get() }, func() {
 				ui.Text(a.audioAnalysisStage.Get()).Style(s.FontSize(fsMicro), s.TextColor(ink3))
 			})
+			ui.Show(func() bool { return audioAnalysisStatus(a.currentGet()) != "" }, func() {
+				ui.Text(func() string { return audioAnalysisStatus(a.currentGet()) }).
+					Style(s.FontSize(fsMicro), s.TextColor(ink3))
+			})
 			a.recognizeHeaderButton()
 		})
 }
