@@ -143,3 +143,17 @@ func modelAudioAnalysis(report media.AudioAnalysis, analyzedAt int64) *model.Aud
 	}
 	return out
 }
+
+
+func audioAnalysisStatus(p project) string {
+	total := len(p.Timebase.AudioAssetIDs)
+	if total == 0 { return "" }
+	analyzed := 0
+	for _, id := range p.Timebase.AudioAssetIDs {
+		if asset, ok := p.AssetByID(id); ok && asset.Analysis != nil {
+			analyzed++
+		}
+	}
+	if analyzed == 0 { return "" }
+	return fmt.Sprintf("已分析 %d/%d 条音轨", analyzed, total)
+}
