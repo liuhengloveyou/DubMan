@@ -10,7 +10,9 @@ import (
 )
 
 func (a *app) projectsPage() {
-	ui.Column().Style(fill).Children(func() {
+	ui.Column().Style(fill).
+		OnFileDrop(func(paths []string) { a.importDroppedFiles(paths) }).
+		Children(func() {
 		// 顶栏
 		a.pageHeaderEl(func() {
 			ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
