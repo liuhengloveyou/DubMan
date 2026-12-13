@@ -763,79 +763,42 @@ func (a *app) scriptRowIndex(id int) ui.Element {
 
 // scriptTakeDurationCell 只显示生成配音的实际时长，不再显示或编辑原始台词时间。
 func (a *app) scriptTakeDurationCell(id int) ui.Element {
-	return ui.Column().
-		Style(s.Width(38), s.Gap(3), s.Align(s.Center), s.NoShrink(true)).
-		Children(func() {
-			ui.Show(func() bool { return a.lineGet(id).Status == takeFailed }, func() {
-				hover := ui.NewSignal(false)
-				ui.Button("").
-					Label("重试生成").
-					Tooltip(func() string { return a.lineGet(id).LatestTakeError() }).
-					Disabled(func() bool { return a.generating.Get() }).
-					OnClick(func() { a.generateLine(id) }).
-					OnHover(func(in bool) { hover.Set(in) }).
-					Style(
-						s.PaddingX(5), s.PaddingY(2), s.Radius(999), s.NoShrink(true),
-						s.FontSize(fsMicro), s.FontWeight(s.Semibold), s.NoWrap(true),
-						s.Background(s.Transparent), s.BorderWidth(1),
-						s.Dynamic(func() s.Attr {
-							if hover.Get() {
-								return s.BorderColor(badCol)
-							}
-							return s.BorderColor(ruleStrong)
-						}),
-					).
-					Children(func() {
-						ui.Text("重试").Style(s.FontSize(fsMicro), s.FontWeight(s.Semibold),
-							s.TextColor(badCol), s.NoWrap(true))
-					})
-			}, func() {
-				ready := func() bool {
-					ln := a.lineGet(id)
-					_, ok := ln.ActiveTake()
-					return ln.Status == takeReady && ok
+	// 台词时长由目标时间窗口决定，始终显示；Take 时长只是生成结果的实际长度，
+	// 不能在尚未生成或切换 Take 时替代台词时长。
+	return ui.Button("").
+		Label("台词时长").
+		Tooltip(func() string {
+			ln := a.lineGet(id)
+			startNS, endNS := lineTargetRange(ln)
+			target := time.Duration(endNS - startNS)
+			take, ok := ln.ActiveTake()
+			if !ok {
+				return fmt.Sprintf("目标时长 %.2fs；尚无可用配音", target.Seconds())
+			}
+			return fmt.Sprintf("目标时长 %.2fs；当前配音实际时长 %.2fs", target.Seconds(), take.Duration)
+		}).
+		OnClick(func() {
+			if take, ok := a.lineGet(id).ActiveTake(); ok {
+				a.playAudio(take.Path, "配音")
+			}
+		}).
+		Style(
+			s.Width(42), s.PaddingX(2), s.PaddingY(2), s.Radius(6), s.NoShrink(true),
+			s.FontSize(fsMicro), s.NoWrap(true), s.Background(s.Transparent), s.BorderWidth(0),
+			s.Dynamic(func() s.Attr {
+				ln := a.lineGet(id)
+				if _, ok := ln.ActiveTake(); ok {
+					return s.TextColor(okInk)
 				}
-				ui.Button("").
-					Label("试听这一句").
-					Tooltip(func() string {
-						if ready() {
-							return "点按试听这一句的配音"
-						}
-						return "这句台词的时长"
-					}).
-					OnClick(func() {
-						if ready() {
-							if take, ok := a.lineGet(id).ActiveTake(); ok { a.playAudio(take.Path, "配音") }
-						}
-					}).
-					Style(
-						s.PaddingX(5), s.PaddingY(2), s.Radius(999), s.NoShrink(true),
-						s.FontSize(fsMicro), s.FontWeight(s.Medium), s.NoWrap(true),
-						s.Background(s.Transparent), s.BorderWidth(0),
-						s.Dynamic(func() s.Attr {
-							if ready() {
-								return s.TextColor(okInk)
-							}
-							return s.TextColor(ink3)
-						}),
-					).
-					Children(func() {
-						ui.Text(func() string {
-							ln := a.lineGet(id)
-							take, ok := ln.ActiveTake()
-							if !ok { return "—" }
-							return fmt.Sprintf("%.1fs", max(take.Duration, 0))
-						}).Style(
-							s.FontSize(fsMicro), s.NoWrap(true),
-							s.Dynamic(func() s.Attr {
-								if ready() {
-									return s.TextColor(okInk)
-								}
-								return s.TextColor(ink3)
-							}),
-						)
-					})
-			})
+				return s.TextColor(ink2)
+			}),
+		).
+		Children(func() {
+			ui.Text(func() string {
+				ln := a.lineGet(id)
+				startNS, endNS := lineTargetRange(ln)
+				return fmt.Sprintf("%.1fs", float64(endNS-startNS)/1e9)
+			}).Style(s.FontSize(fsMicro), s.NoWrap(true))
 		})
 }
 
