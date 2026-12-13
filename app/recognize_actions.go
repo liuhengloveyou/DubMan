@@ -10,6 +10,7 @@ import (
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
 	"DubMan/internal/jobs"
+	"DubMan/internal/media"
 	"DubMan/internal/model"
 	"DubMan/internal/transcribe"
 
