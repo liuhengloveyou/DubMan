@@ -775,7 +775,7 @@ func (a *app) scriptTakeDurationCell(id int) ui.Element {
 			if !ok {
 				return fmt.Sprintf("目标时长 %.2fs；尚无可用配音", target)
 			}
-			return fmt.Sprintf("目标时长 %.2fs；当前配音实际时长 %.2fs", target.Seconds(), take.Duration)
+			return fmt.Sprintf("目标时长 %.2fs；当前配音实际时长 %.2fs", target, take.Duration)
 		}).
 		OnClick(func() {
 			if take, ok := a.lineGet(id).ActiveTake(); ok {
