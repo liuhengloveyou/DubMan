@@ -48,6 +48,15 @@ type StreamInfo struct {
 	Default        bool   `json:"default,omitempty"`
 }
 
+// MediaContainer 保存原始容器级信息；与各 StreamInfo 分开，避免把容器时长
+// 误当成每条媒体流的时长。
+type MediaContainer struct {
+	FormatName  string `json:"formatName,omitempty"`
+	StartTimeNS int64  `json:"startTimeNs,omitempty"`
+	DurationNS  int64  `json:"durationNs,omitempty"`
+	FileSize    int64  `json:"fileSize,omitempty"`
+}
+
 // MediaTimebase 定义项目时间零点及其与源媒体时间的映射。
 // 项目统一使用纳秒；每条流仍保留自己的 PTS 和 TimeBase。
 type MediaTimebase struct {
