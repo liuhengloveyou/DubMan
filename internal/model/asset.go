@@ -98,8 +98,14 @@ func (s StreamInfo) SourceTimeNS(pts int64) (int64, bool) {
 	d := big.NewInt(s.TimeBaseDen)
 	q, r := new(big.Int), new(big.Int)
 	q.QuoRem(n, d, r)
-	if new(big.Int).Abs(r).Cmp(new(big.Int).Rsh(new(big.Int).Set(d), 1)) >= 0 {
-		if n.Sign() >= 0 { q.Add(q, big.NewInt(1)) } else { q.Sub(q, big.NewInt(1)) }
+	absRem := new(big.Int).Abs(new(big.Int).Set(r))
+	absRem.Lsh(absRem, 1)
+	if absRem.Cmp(d) >= 0 {
+		if n.Sign() >= 0 {
+			q.Add(q, big.NewInt(1))
+		} else {
+			q.Sub(q, big.NewInt(1))
+		}
 	}
 	if !q.IsInt64() { return 0, false }
 	return q.Int64(), true
