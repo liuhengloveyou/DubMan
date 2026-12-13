@@ -153,12 +153,54 @@ func (a *app) importVideo() {
 		if len(paths) == 0 {
 			return
 		}
-		c.Post(func() { a.addImportedProject(paths[0]) })
+		c.Post(func() { a.importDroppedFiles(paths) })
 	}()
 }
 
 func (a *app) addImportedProject(path string) {
-	// 先建立项目与原始文件引用，再异步探测媒体流；探测不会阻塞界面。
+	id := a.createImportedProject(path)
+	a.openProject(id)
+	a.probeImportedProject(id, path)
+	ui.Current().Toast("视频已导入，正在分析媒体流信息。")
+}
+
+// importDroppedFiles 支持把一个或多个视频直接拖入项目页或工作区。
+func (a *app) importDroppedFiles(paths []string) {
+	valid := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if isSupportedVideoPath(path) {
+			valid = append(valid, path)
+		}
+	}
+	if len(valid) == 0 {
+		ui.Current().Toast("没有找到支持的视频文件")
+		return
+	}
+	// 倒序插入，项目列表仍按用户拖入的顺序排列。
+	var firstID string
+	for i := len(valid) - 1; i >= 0; i-- {
+		id := a.createImportedProject(valid[i])
+		a.probeImportedProject(id, valid[i])
+		if i == 0 {
+			firstID = id
+		}
+	}
+	if firstID != "" {
+		a.openProject(firstID)
+	}
+	ui.Current().Toast(fmt.Sprintf("已导入 %d 个视频，正在分析媒体流信息。", len(valid)))
+}
+
+func isSupportedVideoPath(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".flv", ".ts", ".mpg", ".mpeg", ".wmv", ".3gp", ".mxf":
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *app) createImportedProject(path string) string {
 	id := fmt.Sprintf("p%d", time.Now().UnixNano())
 	p := model.ImportedProject(path, id)
 	p.MediaProbeStatus = "probing"
@@ -166,7 +208,10 @@ func (a *app) addImportedProject(path string) {
 	list = append([]project{p}, list...)
 	a.projects.Set(list)
 	a.persist()
-	a.openProject(id)
+	return id
+}
+
+func (a *app) probeImportedProject(id, path string) {
 	ctx := ui.Current()
 	go func() {
 		result, err := media.Probe(context.Background(), path, resolveFFprobePath())
