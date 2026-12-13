@@ -9,6 +9,7 @@ import (
 
 	"DubMan/internal/engine"
 	"DubMan/internal/media"
+	"DubMan/internal/model"
 	"DubMan/internal/transcribe"
 
 	"github.com/egoist/mygo/audio"
@@ -197,5 +198,37 @@ func TestStartRecognitionFillsProjectFromEngine(t *testing.T) {
 	}
 	if got.Lines[0].SpeakerID != got.Speakers[0].ID || got.Lines[1].SpeakerID != got.Speakers[1].ID {
 		t.Fatalf("speaker assignment = %#v / %#v", got.Lines, got.Speakers)
+	}
+}
+
+
+func TestRecognitionAudioSourcePrefersDefaultAndMapsStreamStart(t *testing.T) {
+	p := project{
+		Timebase: model.MediaTimebase{
+			OriginNS: 500_000_000,
+			AudioAssetIDs: []string{"audio-1", "audio-2"},
+		},
+		Assets: []model.Asset{
+			{ID: "audio-1", Type: model.AssetAudio, Stream: model.StreamInfo{Index: 1, StartTimeNS: 0}},
+			{ID: "audio-2", Type: model.AssetAudio, Stream: model.StreamInfo{Index: 4, StartTimeNS: 1_250_000_000, Default: true}},
+		},
+	}
+	index, offset, ok := recognitionAudioSource(p)
+	if !ok || index != 4 || offset != 750_000_000 {
+		t.Fatalf("selected stream = %d, offset = %d, ok = %v", index, offset, ok)
+	}
+}
+
+func TestRecognitionAudioSourceFallsBackToFirstImportedStream(t *testing.T) {
+	p := project{
+		Timebase: model.MediaTimebase{OriginNS: 200_000_000, AudioAssetIDs: []string{"audio-1", "audio-2"}},
+		Assets: []model.Asset{
+			{ID: "audio-1", Type: model.AssetAudio, Stream: model.StreamInfo{Index: 2, StartTimeNS: 500_000_000}},
+			{ID: "audio-2", Type: model.AssetAudio, Stream: model.StreamInfo{Index: 5, StartTimeNS: 0}},
+		},
+	}
+	index, offset, ok := recognitionAudioSource(p)
+	if !ok || index != 2 || offset != 300_000_000 {
+		t.Fatalf("selected stream = %d, offset = %d, ok = %v", index, offset, ok)
 	}
 }
