@@ -13,13 +13,14 @@ func invalidateLineTakes(ln *line) {
 
 // selectLineTake 切换一句台词当前使用的候选 Take，并刷新工作素材轨。
 func (a *app) selectLineTake(lineID int, takeID string) {
-	selected := false
+	selected, changed := false, false
 	a.update(func(p *project) {
 		for i := range p.Lines {
 			ln := &p.Lines[i]
 			if ln.ID != lineID {
 				continue
 			}
+			changed = ln.ActiveTakeID != takeID
 			if !ln.SelectTake(takeID) {
 				return
 			}
@@ -28,11 +29,12 @@ func (a *app) selectLineTake(lineID int, takeID string) {
 				return
 			}
 			selected = true
-			a.syncTakesToTimeline(p)
+			if changed { a.syncTakesToTimeline(p) }
 			return
 		}
 	})
 	if selected {
 		ui.Current().Toast("已切换当前 Take")
+		if changed { a.buildTrackFromTakes(a.openID.Peek(), "") }
 	}
 }

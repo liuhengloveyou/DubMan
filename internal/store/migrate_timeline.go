@@ -59,6 +59,7 @@ func MigrateProject(p *model.Project, resolve func(string) (int64, error)) (bool
 	if resolve == nil {
 		resolve = resolveDurationNS
 	}
+	for i := range p.Lines { p.Lines[i].EnsureTargetRange() }
 
 	tl := model.Timeline{DurationNS: model.SecondsToNS(p.Duration), Version: 1}
 	assets := append([]model.Asset(nil), p.Assets...)

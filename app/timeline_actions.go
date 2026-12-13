@@ -47,7 +47,7 @@ func audioFormatOf(path string) *model.AudioFormat {
 // 返回配音时长超过台词时间范围的句子数（时间重叠提示用）。
 //
 // 设计要点：
-//   - 生成结果不再只是 Line.TakePath，而是同时成为可独立引用的素材。
+//   - 生成结果以独立 Take 素材保存，并登记为可独立引用的 Asset。
 //   - 重新生成时（TakeSig 变化、TakePath 被覆盖）更新同一个 Asset 的
 //     路径/时长/格式，Clip 保持指向它，不会在时间轴上留下孤立片段。
 //   - 首次创建 Clip 时使用 Line.Start；之后保留用户在时间轴上调整的位置。
@@ -64,6 +64,7 @@ func syncTakesToTimeline(p *project, al *takeAligner, svc *media.Service) int {
 	if p.Timeline.DurationNS <= 0 && p.Duration > 0 {
 		p.Timeline.DurationNS = model.SecondsToNS(p.Duration)
 	}
+	for i := range p.Lines { p.Lines[i].EnsureTargetRange() }
 
 	assetIndex := make(map[string]int, len(p.Assets))
 	for i, a := range p.Assets {
@@ -133,7 +134,7 @@ func syncTakesToTimeline(p *project, al *takeAligner, svc *media.Service) int {
 			})
 		}
 		tr := &p.Timeline.Tracks[ti]
-		// 当前 Line.TakePath 是生成工作区，不是历史版本；不参与最终混音。
+		// 当前 Line 的活动 Take 是生成工作区，不是历史版本；不参与最终混音。
 		// 真正可播放/导出的版本由 buildTrackFromTakes 创建独立快照轨道。
 		tr.Enabled = false
 		clip := model.Clip{
