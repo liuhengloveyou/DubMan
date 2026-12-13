@@ -68,16 +68,6 @@ func (a *app) scriptTargetTimeCell(id int) ui.Element {
 	startNS, endNS := lineTargetRange(ln)
 	start := ui.NewSignal(formatScriptClock(startNS))
 	end := ui.NewSignal(formatScriptClock(endNS))
-	ui.Watch(func() string {
-		current := a.lineGet(id)
-		sv, ev := lineTargetRange(current)
-		return formatScriptClock(sv) + "|" + formatScriptClock(ev)
-	}, func(value, _ string) {
-		parts := strings.SplitN(value, "|", 2)
-		if len(parts) != 2 { return }
-		if start.Peek() != parts[0] { start.Set(parts[0]) }
-		if end.Peek() != parts[1] { end.Set(parts[1]) }
-	})
 	return ui.Column().Style(style.Width(166), style.Gap(3), style.NoShrink(true)).Children(func() {
 		ui.Row().Style(style.Gap(3), style.Align(style.Center)).Children(func() {
 			ui.TextInput(start).Placeholder("开始").Label("配音目标开始时间，HH:MM:SS.mmm").Style(style.Width(75), style.Height(25), style.FontSize(fsMicro), style.Padding(2, 4))
