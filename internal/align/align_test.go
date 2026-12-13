@@ -263,3 +263,32 @@ func TestDetectValleysEmpty(t *testing.T) {
 		t.Fatalf("空输入应返回 nil，got %+v", v)
 	}
 }
+
+
+func TestAlignBoundsSilenceTrimmingToProtectSpeechTail(t *testing.T) {
+	// 尾部低能量区可能包含气声、轻辅音或收音，能量检测不能据此裁掉整段。
+	// 即使检测到 900ms 尾部静音，最多只允许裁 150ms，并保留最后 750ms。
+	got := Align(5*1e9, target5s(), []Valley{
+		{InNS: 0, OutNS: 900 * ns},
+		{InNS: 4 * 1e9, OutNS: 5 * 1e9},
+	}, opts(true))
+	if got.TrimOutNS > 150*ns {
+		t.Fatalf("tail trim = %d, exceeds 150ms safety cap", got.TrimOutNS)
+	}
+	if got.SourceDurationNS-got.TrimOutNS < 4_850*ns {
+		t.Fatalf("too much source tail was removed: %+v", got)
+	}
+}
+
+func TestAlignBoundsCombinedSilenceTrimming(t *testing.T) {
+	got := Align(10*1e9, Target{StartNS: 0, EndNS: 10 * 1e9}, []Valley{
+		{InNS: 0, OutNS: 900 * ns},
+		{InNS: 9 * 1e9, OutNS: 10 * 1e9},
+	}, opts(true))
+	if got.TrimInNS > 150*ns || got.TrimOutNS > 150*ns {
+		t.Fatalf("per-edge trim exceeded safety cap: %+v", got)
+	}
+	if got.TrimInNS+got.TrimOutNS > 2_000*ns {
+		t.Fatalf("combined trim exceeded 20%% of source: %+v", got)
+	}
+}
