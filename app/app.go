@@ -120,6 +120,7 @@ type app struct {
 	timelineZoom         *ui.Signal[float64] // 时间轴缩放倍数
 	playhead             *ui.Signal[float64]
 	playheadTrack        *playhead.Tracker // 播放头显示插值，不是同步时钟（§11.3）
+	videoPlaying         *ui.Signal[bool]  // 视频会话是否正在播放；播放按钮、播放头共用这一份状态
 	player               *ui.Signal[*mediaPlayer.Player]
 	playerPath           string // 当前 Player 打开的原始视频源
 	playerSourceIdentity string // 视频与外部音轨集合签名；切换选择不改变它
@@ -255,6 +256,7 @@ func newApp() *app {
 		timelineZoom:      ui.NewSignal(1.0),
 		playhead:          ui.NewSignal(0.0),
 		playheadTrack:     playhead.New(0), // 默认 250ms 采样周期
+		videoPlaying:      ui.NewSignal(false),
 		player:            ui.NewSignal[*mediaPlayer.Player](nil),
 		playbackError:     ui.NewSignal(""),
 		playback:          playback.New(func() playback.Backend { return playback.NewPlayerBackend() }),

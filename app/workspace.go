@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"DubMan/internal/model"
 	"DubMan/internal/playback"
@@ -79,17 +78,8 @@ func (a *app) workspace() {
 		a.audioTrackSel.Set(selected)
 	})
 
-	// 播放头显示：位置信号（约 250ms 一次）只作为锚点，帧循环按单调时钟外推。
-	// 该 watcher 不做任何 Seek / 同步纠偏，播放头永远不是音频时钟。
-	ui.Watch(func() time.Duration {
-		player := a.player.Get()
-		if player == nil {
-			return 0
-		}
-		return player.Snapshot().Position
-	}, func(pos, _ time.Duration) {
-		a.anchorPlayhead(pos)
-	})
+	// 播放头显示：位置采样由 playback.Controller 的 onChange 送入 syncPlaybackUI，
+	// 帧循环按单调时钟外推。这里不做 Seek / 同步纠偏，播放头不是音频时钟。
 	ui.OnFrame(func(f ui.Frame) bool {
 		a.framePlayhead(f.Now)
 		return true
@@ -104,15 +94,15 @@ func (a *app) workspace() {
 	ui.Column().Style(fill).
 		OnFileDrop(func(paths []string) { a.importDroppedFiles(paths) }).
 		Children(func() {
-		a.workspaceTop()
-		a.engineBanner()
-		ui.Row().Style(s.Grow(1), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
-			a.stage()
-			a.scriptPanel()
+			a.workspaceTop()
+			a.engineBanner()
+			ui.Row().Style(s.Grow(1), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
+				a.stage()
+				a.scriptPanel()
+			})
+			// 剪辑式时间线固定在窗口最底部，横贯全宽。
+			a.timeline()
 		})
-		// 剪辑式时间线固定在窗口最底部，横贯全宽。
-		a.timeline()
-	})
 
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		a.selLine.Set(0)

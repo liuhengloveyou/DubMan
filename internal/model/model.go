@@ -95,16 +95,17 @@ type DubVersionLine struct {
 
 // 对齐级别（方案 §7.4）。空字符串表示未经对齐流程的旧数据。
 const (
-	AlignL0       = "L0" // 原速放置，句尾留白
-	AlignL1       = "L1" // 逐句跟随原片语速：保音高变速填满原片该句区间
-	AlignL2       = "L2" // 区间内放不下：占用句间停顿（不与下一句重叠）
-	AlignL3       = "L3" // 顶到变速上限仍放不下：保留完整语音并标记越界
-	AlignDisabled = ""   // 对齐未启用，仅判定
+	AlignL0       = "L0"  // 原速放置，句尾留白
+	AlignL1       = "L1"  // 逐句跟随原片语速：保音高变速填满原片该句区间
+	AlignL2       = "L2"  // 区间内放不下：钳到变速带上限 + 裁首尾静音，收进区间
+	AlignL2F      = "L2F" // 仍放不下：用硬上限内的保音高变速压进台词区间
+	AlignL3       = "L3"  // 顶到变速上限仍放不下：保留完整语音并标记越界
+	AlignDisabled = ""    // 对齐未启用，仅判定
 )
 
 // AlignmentSchema 是对齐记录的算法版本。语义变更（分级、裁剪、上下限）
 // 必须递增它：旧记录不能被当作新算法结果复用，必须重算。
-const AlignmentSchema = 3
+const AlignmentSchema = 4
 
 // AlignmentRecord 是一次配音时长对齐的完整记录（方案 §7.4）。
 // 记录必须可复现（相同输入得到相同结果）且可撤销（回退到原始素材）。
@@ -113,8 +114,9 @@ type AlignmentRecord struct {
 	AssetID       string `json:"assetId"`
 	TargetStartNS int64  `json:"targetStartNS"`
 	TargetEndNS   int64  `json:"targetEndNS"`
-	// LimitNS 是本句允许占用的最晚结束时间（下一句起点 − 保护间隔，
-	// 且不超过节目末尾）；0 表示没有句间停顿可占用。
+	// LimitNS 是旧算法记录的「可占用上限」（下一句起点 − 保护间隔，
+	// 且不超过节目末尾）；新算法不再占用句间停顿，该字段仅保留用于
+	// 历史记录与冲突提示。
 	LimitNS int64   `json:"limitNS"`
 	Level   string  `json:"level"`
 	Rate    float64 `json:"rate"`
@@ -130,9 +132,10 @@ type AlignmentRecord struct {
 	// ResultStartNS / ResultDurationNS 是对齐后 Clip 的摆放。
 	ResultStartNS    int64 `json:"resultStartNS"`
 	ResultDurationNS int64 `json:"resultDurationNS"`
-	// SpillNS 是越过原片该句结束时间、占用句间停顿的时长；>0 即 L2。
+	// SpillNS 是越过台词区间结束时间的部分；只有 L0 容差内的极小溢出
+	// 会非零，L2F 起都严格收在台词区间内。
 	SpillNS int64 `json:"spillNS"`
-	// OverflowNS 是越过可占用区间、会与下一句重叠的部分；>0 即 L3。
+	// OverflowNS 是越过台词区间、会与后一句重叠的部分；>0 即 L3。
 	OverflowNS int64 `json:"overflowNS"`
 }
 

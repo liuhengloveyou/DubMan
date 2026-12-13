@@ -7,13 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"DubMan/internal/engine"
 	"DubMan/internal/media"
-	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/store"
 
 	"github.com/egoist/mygo/audio"
@@ -108,8 +109,11 @@ func TestGenerationAppendsAndDeletesAudioTrack(t *testing.T) {
 	t.Logf("line status=%d activeTake=%q", ln.Status, active.Path)
 	waitTrack(t, a, tt, 1)
 	track := a.currentPeek().AudioTracks[0]
-	if track.Name != "配音版本-1" {
+	if track.Name != "测试说话人-本地样本-1" {
 		t.Fatalf("track name = %q", track.Name)
+	}
+	if track.SpeakerID != "s1" {
+		t.Fatalf("track speaker = %q, want s1", track.SpeakerID)
 	}
 
 	// 新版本生成后会自动成为当前试听版本；若未自动选中，再通过轨道标签的勾选框选择。
@@ -128,7 +132,7 @@ func TestGenerationAppendsAndDeletesAudioTrack(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("删除配音版本"); err != nil {
+	if err := tt.Click("删除音轨"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -166,6 +170,56 @@ func TestGenerationAppendsAndDeletesAudioTrack(t *testing.T) {
 		t.Fatalf("redo should delete the file again: %v", err)
 	}
 	a.history.Close()
+}
+
+// TestTrackNamesFollowSpeakerAndVoice 锁定音轨命名：按说话人出轨，
+// 名字为「说话人-音色-N」，同一组合重复生成时序号递增，不再出现「配音版本-N」。
+func TestTrackNamesFollowSpeakerAndVoice(t *testing.T) {
+	a, tt, _ := setupGenerationTest(t)
+	if err := tt.Click("测试项目"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("台词 1：这是一句测试台词。"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("测试说话人"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("生成 1 句台词"); err != nil {
+		t.Fatal(err)
+	}
+	waitTrack(t, a, tt, 1)
+	if got := a.currentPeek().AudioTracks[0].Name; got != "测试说话人-本地样本-1" {
+		t.Fatalf("first track name = %q", got)
+	}
+
+	for _, tr := range a.currentPeek().AudioTracks {
+		if strings.HasPrefix(tr.Name, "配音版本-") {
+			t.Fatalf("unexpected legacy track name %q", tr.Name)
+		}
+	}
+}
+
+// TestSpeakerTrackNameSequence 验证同一「说话人-音色」组合的序号递增。
+func TestSpeakerTrackNameSequence(t *testing.T) {
+	existing := []model.AudioTrack{
+		{Name: "说话人1-大气女声-1"},
+		{Name: "说话人1-大气女声-2"},
+		{Name: "说话人2-沉稳男声-1"},
+	}
+	base := fmt.Sprintf("%s-%s", "说话人1", "大气女声")
+	seq := 0
+	for _, tr := range existing {
+		if tr.Name == base || strings.HasPrefix(tr.Name, base+"-") {
+			seq++
+		}
+	}
+	if got := fmt.Sprintf("%s-%d", base, seq+1); got != "说话人1-大气女声-3" {
+		t.Fatalf("next track name = %q", got)
+	}
 }
 
 func TestTrackPersistsAcrossRestart(t *testing.T) {

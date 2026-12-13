@@ -181,10 +181,12 @@ func (a *app) selectedTrackFile() string {
 	return ""
 }
 
-// buildTrackFromTakes 把已生成的配音按角色合成音轨，追加到项目。
-// 每次生成都产生新版本；onlySpeaker 非空时只为该角色出音轨。
-// 音轨命名为「说话人x-[声音名]」，声音名是生成时该角色绑定的声音。
-func (a *app) buildTrackFromTakes(projectID, _ string) {
+// buildTrackFromTakes 把已生成的配音按说话人分别合成音轨，追加到项目。
+// 每次生成都为涉及的说话人各出一条音轨；onlySpeaker 非空时只为该说话人出音轨。
+// 音轨命名为「说话人x-音色名-N」：音色名是生成时该说话人绑定的声音，N 是
+// 同一「说话人-音色」组合下已有音轨数 +1（说话人1-大气女声-1、-2 …）。
+// 每次出轨就是一次独立编排，各自保存一份逐句素材快照，后续重新生成不改旧轨。
+func (a *app) buildTrackFromTakes(projectID, onlySpeaker string) {
 	cur, ok := findProject(a.projects.Peek(), projectID)
 	if !ok {
 		return
@@ -194,110 +196,138 @@ func (a *app) buildTrackFromTakes(projectID, _ string) {
 		ui.Current().Toast("时间轴混音器未初始化")
 		return
 	}
+	c := ui.Current()
+	build := func(sp speaker) {
+		voiceName := "未命名声音"
+		if v, ok := findVoiceIn(a.voices.Peek(), sp.VoiceID); ok {
+			voiceName = v.Name
+		}
+		base := fmt.Sprintf("%s-%s", sp.Name, voiceName)
+		seq := 0
+		for _, t := range cur.AudioTracks {
+			if t.Name == base || strings.HasPrefix(t.Name, base+"-") {
+				seq++
+			}
+		}
+		name := fmt.Sprintf("%s-%d", base, seq+1)
 
-	// 一个版本是整个项目的一次完整编排，收集所有 Speaker 当前选中的 Take。
-	versionLines := make([]line, 0, len(cur.Lines))
-	selections := make([]model.DubVersionLine, 0, len(cur.Lines))
-	for _, source := range cur.Lines {
-		take, ok := source.ActiveTake()
-		if !ok || !fileExists(take.Path) {
+		// 只收集这个说话人当前选中的 Take。
+		versionLines := make([]line, 0, len(cur.Lines))
+		selections := make([]model.DubVersionLine, 0, len(cur.Lines))
+		for _, source := range cur.Lines {
+			if source.SpeakerID != sp.ID {
+				continue
+			}
+			take, ok := source.ActiveTake()
+			if !ok || !fileExists(take.Path) {
+				continue
+			}
+			versionLines = append(versionLines, source)
+			selections = append(selections, model.DubVersionLine{
+				LineID: source.ID, SpeakerID: source.SpeakerID, Text: source.Text,
+				TargetStartNS: source.TargetStartNS, TargetEndNS: source.TargetEndNS, TakeID: take.ID,
+			})
+		}
+		if len(versionLines) == 0 {
+			return
+		}
+
+		id := fmt.Sprintf("v%d", time.Now().UnixNano())
+		file := filepath.Join(a.userData, "tracks", cur.ID, id+".wav")
+		go func() {
+			versionDir := filepath.Join(a.userData, "takes", cur.ID, "versions", id)
+			versionAssets := make([]model.Asset, 0, len(versionLines))
+			versionClips := make([]model.Clip, 0, len(versionLines))
+			newAligns := make([]model.AlignmentRecord, 0, len(versionLines))
+			if err := os.MkdirAll(versionDir, 0o700); err != nil {
+				c.Post(func() { ui.Current().Toast("创建版本素材目录失败：" + err.Error()) })
+				return
+			}
+			cleanup := func() { _ = os.RemoveAll(versionDir) }
+			for _, ln := range versionLines {
+				take, ok := ln.ActiveTake()
+				if !ok {
+					cleanup()
+					return
+				}
+				data, readErr := os.ReadFile(take.Path)
+				if readErr != nil {
+					cleanup()
+					c.Post(func() { ui.Current().Toast("读取配音素材失败：" + readErr.Error()) })
+					return
+				}
+				dst := filepath.Join(versionDir, fmt.Sprintf("%d-%s.wav", ln.ID, take.ID))
+				if writeErr := os.WriteFile(dst, data, 0o600); writeErr != nil {
+					cleanup()
+					c.Post(func() { ui.Current().Toast("保存版本素材失败：" + writeErr.Error()) })
+					return
+				}
+				durNS, durationErr := probeAudioDuration(dst)
+				if durationErr != nil || durNS <= 0 {
+					if durationErr == nil {
+						durationErr = fmt.Errorf("音频时长为 0")
+					}
+					cleanup()
+					c.Post(func() {
+						ui.Current().Toast(fmt.Sprintf("无法读取台词 %d 的真实音频时长：%v", ln.ID, durationErr))
+					})
+					return
+				}
+				assetID := fmt.Sprintf("asset_%s_%d", id, ln.ID)
+				versionAssets = append(versionAssets, model.Asset{
+					ID: assetID, Type: model.AssetAudio, Name: fmt.Sprintf("%s·台词%d", name, ln.ID),
+					Path: dst, DurationNS: durNS, Audio: audioFormatOf(dst),
+					DerivedFrom: &model.Derivation{SourceAssetID: takeAssetID(ln.ID), Model: take.ModelID, Params: take.Signature},
+				})
+				placement := a.aligner.applyTake(&cur, &ln, durNS, false, a.media)
+				if record, ok := cur.AlignmentFor(ln.ID); ok {
+					newAligns = append(newAligns, record)
+				}
+				versionClips = append(versionClips, model.Clip{
+					ID: fmt.Sprintf("clip_%s_%d", id, ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID),
+					StartNS: placement.StartNS, SourceInNS: placement.SourceInNS, SourceOutNS: placement.SourceOutNS,
+					PlaybackRate: placement.Rate, Volume: 1, Enabled: true,
+					AlignLevel: placement.Level, OverflowNS: placement.OverflowNS,
+				})
+			}
+			versionTrack := model.Track{ID: "track_version_" + id, Name: name, Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: versionClips}
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				cleanup()
+				c.Post(func() { ui.Current().Toast("创建配音版本目录失败：" + err.Error()) })
+				return
+			}
+			if err := mixTimelineTrackSnapshot(mix, cur.ID, cur.Duration, versionAssets, cur.Assets, versionTrack, file); err != nil {
+				_ = os.Remove(file)
+				cleanup()
+				c.Post(func() { ui.Current().Toast("配音音轨合成失败：" + err.Error()) })
+				return
+			}
+			versionTimeline := model.Timeline{DurationNS: cur.Timeline.DurationNS, Tracks: []model.Track{versionTrack}, Version: 1}
+			version := model.DubVersion{ID: id, Name: name, CreatedAt: time.Now().Format(time.RFC3339Nano), Lines: selections, Timeline: versionTimeline}
+			c.Post(func() {
+				a.update(func(p *project) {
+					p.DubVersions = append(p.DubVersions, version)
+					p.ActiveDubVersionID = id
+					p.AudioTracks = append(p.AudioTracks, model.AudioTrack{ID: id, Name: name, File: file, Created: time.Now().Format("15:04"), SpeakerID: sp.ID})
+					p.Assets = append(p.Assets, versionAssets...)
+					p.Timeline.Tracks = append(p.Timeline.Tracks, versionTrack)
+					for _, record := range newAligns {
+						p.SetAlignment(record)
+					}
+					setSelectedAudioVersion(p, id)
+					p.Timeline.Version++
+				})
+				a.audioTrackSel.Set(id)
+			})
+		}()
+	}
+
+	for _, sp := range cur.Speakers {
+		if onlySpeaker != "" && sp.ID != onlySpeaker {
 			continue
 		}
-		ln := source
-		versionLines = append(versionLines, ln)
-		selections = append(selections, model.DubVersionLine{
-			LineID: ln.ID, SpeakerID: ln.SpeakerID, Text: ln.Text,
-			TargetStartNS: ln.TargetStartNS, TargetEndNS: ln.TargetEndNS, TakeID: take.ID,
-		})
+		build(sp)
 	}
-	if len(versionLines) == 0 {
-		ui.Current().Toast("没有已选用的配音 Take，无法创建项目版本")
-		return
-	}
-
-	seq := len(cur.DubVersions) + 1
-	name := fmt.Sprintf("配音版本-%d", seq)
-	id := fmt.Sprintf("v%d", time.Now().UnixNano())
-	file := filepath.Join(a.userData, "tracks", cur.ID, id+".wav")
-	c := ui.Current()
-	go func() {
-		versionDir := filepath.Join(a.userData, "takes", cur.ID, "versions", id)
-		versionAssets := make([]model.Asset, 0, len(versionLines))
-		versionClips := make([]model.Clip, 0, len(versionLines))
-		newAligns := make([]model.AlignmentRecord, 0, len(versionLines))
-		if err := os.MkdirAll(versionDir, 0o700); err != nil {
-			c.Post(func() { ui.Current().Toast("创建版本素材目录失败：" + err.Error()) })
-			return
-		}
-		cleanup := func() { _ = os.RemoveAll(versionDir) }
-		for _, ln := range versionLines {
-			take, ok := ln.ActiveTake()
-			if !ok {
-				cleanup()
-				return
-			}
-			data, readErr := os.ReadFile(take.Path)
-			if readErr != nil {
-				cleanup()
-				c.Post(func() { ui.Current().Toast("读取配音素材失败：" + readErr.Error()) })
-				return
-			}
-			dst := filepath.Join(versionDir, fmt.Sprintf("%d-%s.wav", ln.ID, take.ID))
-			if writeErr := os.WriteFile(dst, data, 0o600); writeErr != nil {
-				cleanup()
-				c.Post(func() { ui.Current().Toast("保存版本素材失败：" + writeErr.Error()) })
-				return
-			}
-			durNS, durationErr := probeAudioDuration(dst)
-			if durationErr != nil || durNS <= 0 {
-				if durationErr == nil { durationErr = fmt.Errorf("音频时长为 0") }
-				cleanup()
-				c.Post(func() { ui.Current().Toast(fmt.Sprintf("无法读取台词 %d 的真实音频时长：%v", ln.ID, durationErr)) })
-				return
-			}
-			assetID := fmt.Sprintf("asset_%s_%d", id, ln.ID)
-			versionAssets = append(versionAssets, model.Asset{
-				ID: assetID, Type: model.AssetAudio, Name: fmt.Sprintf("%s·台词%d", name, ln.ID),
-				Path: dst, DurationNS: durNS, Audio: audioFormatOf(dst),
-				DerivedFrom: &model.Derivation{SourceAssetID: takeAssetID(ln.ID), Model: take.ModelID, Params: take.Signature},
-			})
-			placement := a.aligner.applyTake(&cur, &ln, durNS, false, a.media)
-			if record, ok := cur.AlignmentFor(ln.ID); ok { newAligns = append(newAligns, record) }
-			versionClips = append(versionClips, model.Clip{
-				ID: fmt.Sprintf("clip_%s_%d", id, ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID),
-				StartNS: placement.StartNS, SourceInNS: placement.SourceInNS, SourceOutNS: placement.SourceOutNS,
-				PlaybackRate: placement.Rate, Volume: 1, Enabled: true,
-				AlignLevel: placement.Level, OverflowNS: placement.OverflowNS,
-			})
-		}
-		versionTrack := model.Track{ID: "track_version_" + id, Name: name, Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: versionClips}
-		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-			cleanup()
-			c.Post(func() { ui.Current().Toast("创建配音版本目录失败：" + err.Error()) })
-			return
-		}
-		if err := mixTimelineTrackSnapshot(mix, cur.ID, cur.Duration, versionAssets, cur.Assets, versionTrack, file); err != nil {
-			_ = os.Remove(file)
-			cleanup()
-			c.Post(func() { ui.Current().Toast("配音音轨合成失败：" + err.Error()) })
-			return
-		}
-		versionTimeline := model.Timeline{DurationNS: cur.Timeline.DurationNS, Tracks: []model.Track{versionTrack}, Version: 1}
-		version := model.DubVersion{ID: id, Name: name, CreatedAt: time.Now().Format(time.RFC3339Nano), Lines: selections, Timeline: versionTimeline}
-		c.Post(func() {
-			a.update(func(p *project) {
-				p.DubVersions = append(p.DubVersions, version)
-				p.ActiveDubVersionID = id
-				p.AudioTracks = append(p.AudioTracks, model.AudioTrack{ID: id, Name: name, File: file, Created: time.Now().Format("15:04")})
-				p.Assets = append(p.Assets, versionAssets...)
-				p.Timeline.Tracks = append(p.Timeline.Tracks, versionTrack)
-				for _, record := range newAligns { p.SetAlignment(record) }
-				setSelectedAudioVersion(p, id)
-				p.Timeline.Version++
-			})
-			a.audioTrackSel.Set(id)
-		})
-	}()
 }
 
 // deleteAudioTrack 删除一条配音音轨（方案 §9.5：墓碑式删除）。
@@ -329,10 +359,14 @@ func (a *app) deleteAudioTrack(id string) {
 		p.AudioTracks = audioTracks
 		versions := make([]model.DubVersion, 0, len(p.DubVersions))
 		for _, version := range p.DubVersions {
-			if version.ID != id { versions = append(versions, version) }
+			if version.ID != id {
+				versions = append(versions, version)
+			}
 		}
 		p.DubVersions = versions
-		if p.ActiveDubVersionID == id { p.ActiveDubVersionID = "" }
+		if p.ActiveDubVersionID == id {
+			p.ActiveDubVersionID = ""
+		}
 		legacyTrackID, versionTrackID := "track_"+id, "track_version_"+id
 		tracks := make([]model.Track, 0, len(p.Timeline.Tracks))
 		for _, tr := range p.Timeline.Tracks {
@@ -487,4 +521,3 @@ func (a *app) tempDir(prefix string) (string, error) {
 	}
 	return dir, nil
 }
-

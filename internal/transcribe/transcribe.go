@@ -192,7 +192,7 @@ func normalizeSegments(segments []Segment) []Segment {
 		if text == "" {
 			continue
 		}
-		out = append(out, Segment{Start: start, End: end, Text: text})
+		out = append(out, Segment{Start: start, End: end, Text: text, Confidence: s.Confidence})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Start != out[j].Start {
@@ -320,7 +320,10 @@ func finalize(raw []rawLine, duration float64) ([]Line, []string) {
 			index[ln.key] = idx
 			speakers = append(speakers, ln.key)
 		}
-		lines = append(lines, Line{Speaker: idx, Text: ln.text, Start: start, End: end})
+		lines = append(lines, Line{
+			Speaker: idx, Text: ln.text, Start: start, End: end,
+			Confidence: ln.confidence, Overlapped: ln.overlapped,
+		})
 	}
 	return lines, speakers
 }

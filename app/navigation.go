@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"DubMan/internal/playback"
-	mediaPlayer "DubMan/player"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -22,7 +21,7 @@ func (a *app) openProject(id string) {
 	a.selLine.Set(0)
 	a.scriptRole.Set("all")
 	a.nowLine.Set(0)
-	a.playhead.Set(0)
+	a.setPlayhead(0)
 	a.scriptScroll.ScrollTo(0, 0)
 	if p, ok := findProject(a.projects.Peek(), id); ok && p.VideoPath != "" {
 		a.loadVideo(p.VideoPath)
@@ -53,6 +52,7 @@ func (a *app) closeProject() {
 	a.selLine.Set(0)
 	a.scriptRole.Set("all")
 	a.nowLine.Set(0)
+	a.setPlayhead(0)
 }
 
 // 页面标识：数值保持不变（测试与旧持久化数据仍用数字），但代码只引用常量。
@@ -136,7 +136,8 @@ func (a *app) cancelGeneration() {
 func (a *app) closePlayer() {
 	a.closeAudioPlayer()
 	a.closePlayerForSwitch()
-	a.resetPlayhead()
+	a.videoPlaying.Set(false)
+	a.setPlayhead(0)
 }
 
 // playAudio 是应用内所有独立样本试听（TTS、VC、样本、整轨、单句配音）的唯一入口。
@@ -166,6 +167,9 @@ func (a *app) playAudio(path, label string) {
 			ui.Current().Toast("暂停视频失败：" + err.Error())
 			return
 		}
+		// onChange 是异步 post 的；先落本地状态，播放按钮不等下一帧。
+		a.videoPlaying.Set(false)
+		a.setPlayhead(float64(video.PositionNS) / float64(time.Second))
 	}
 
 	ctx := ui.Current()
@@ -201,7 +205,10 @@ func (a *app) finishAudioAudition(clearUI bool) {
 	}
 	s := a.playback.Snapshot()
 	if s.Mode == playback.ModeVideo && s.State == playback.StatePaused {
-		_ = a.playback.Resume()
+		if err := a.playback.Resume(); err == nil {
+			a.videoPlaying.Set(true)
+			a.anchorPlayhead(time.Duration(s.PositionNS))
+		}
 	}
 }
 
@@ -231,13 +238,18 @@ func (a *app) syncPlaybackUI(s playback.Snapshot) {
 	if a.playback != nil && s.Generation != a.playback.Snapshot().Generation {
 		return
 	}
+	// 播放状态只认 Controller：它是所有播放/暂停动作的唯一入口。
+	// 播放按钮和播放头都从这里取状态，避免按钮读 libmpv 原始状态、时间轴
+	// 读 Controller 状态而两边不一致。
+	playing := s.Mode == playback.ModeVideo && s.State == playback.StatePlaying
+	a.videoPlaying.Set(playing)
 	if s.Mode == playback.ModeVideo && (s.State == playback.StatePlaying || s.State == playback.StatePaused) {
 		if a.player.Peek() == nil {
 			a.player.Set(a.playback.ActiveMediaPlayer())
 		}
 		position := time.Duration(s.PositionNS)
 		a.playhead.Set(position.Seconds())
-		if s.State == playback.StatePlaying {
+		if playing {
 			a.anchorPlayhead(position)
 		}
 		return
@@ -246,10 +258,7 @@ func (a *app) syncPlaybackUI(s playback.Snapshot) {
 		a.player.Set(nil)
 		a.playerPath = ""
 		a.playerSourceIdentity = ""
-		a.playhead.Set(0)
-		if a.playheadTrack != nil {
-			a.playheadTrack.Reset(0, time.Now())
-		}
+		a.setPlayhead(0)
 	}
 }
 
@@ -308,7 +317,11 @@ func (a *app) position() float64 {
 }
 
 func (a *app) displayPosition() float64 {
-	if p := a.player.Peek(); p != nil && p.Snapshot().State == mediaPlayer.StatePlaying && a.playheadTrack != nil {
+	// 播放头信号在每帧由 framePlayhead 更新。这里显式读一次，让时间码文本、
+	// 台词高亮等观察者跟着播放进度重算——播放器的 Snapshot 不是响应式信号，
+	// 只读它会导致界面停在打开项目时的那一帧。
+	_ = a.playhead.Get()
+	if a.videoPlaying.Peek() && a.playheadTrack != nil {
 		if pos, ok := a.playheadTrack.At(time.Now()); ok {
 			return float64(pos) / float64(time.Second)
 		}
@@ -327,19 +340,24 @@ func (a *app) anchorPlayhead(pos time.Duration) {
 	a.playheadTrack.Observe(int64(pos), rate, time.Now())
 }
 
-func (a *app) resetPlayhead() {
-	if a.playheadTrack == nil {
-		return
+// setPlayhead 立即把显示位置（和插值锚点）放到 seconds，用于 Seek、
+// 暂停和会话结束：此时不能等下一次播放器采样，否则播放头会先停在旧位置。
+func (a *app) setPlayhead(seconds float64) {
+	if seconds < 0 {
+		seconds = 0
 	}
-	a.playheadTrack.Reset(int64(a.positionPeek()*float64(time.Second)), time.Now())
+	a.playhead.Set(seconds)
+	if a.playheadTrack != nil {
+		a.playheadTrack.Reset(int64(seconds*float64(time.Second)), time.Now())
+	}
+}
+
+func (a *app) resetPlayhead() {
+	a.setPlayhead(a.positionPeek())
 }
 
 func (a *app) framePlayhead(now time.Time) {
-	if a.playheadTrack == nil {
-		return
-	}
-	p := a.player.Peek()
-	if p == nil || p.Snapshot().State != mediaPlayer.StatePlaying {
+	if a.playheadTrack == nil || !a.videoPlaying.Peek() {
 		return
 	}
 	if pos, ok := a.playheadTrack.At(now); ok {
@@ -348,10 +366,7 @@ func (a *app) framePlayhead(now time.Time) {
 }
 
 func (a *app) playingNow() bool {
-	if p := a.player.Get(); p != nil {
-		return p.Snapshot().State == mediaPlayer.StatePlaying
-	}
-	return false
+	return a.videoPlaying.Get()
 }
 
 func (a *app) togglePlay() {
@@ -372,7 +387,9 @@ func (a *app) togglePlay() {
 			ui.Current().Toast("暂停失败：" + err.Error())
 			return
 		}
-		a.resetPlayhead()
+		// 回调是异步 post 的；先本地落状态，按钮和播放头不等下一帧。
+		a.videoPlaying.Set(false)
+		a.setPlayhead(float64(snap.PositionNS) / float64(time.Second))
 		return
 	}
 	if snap.State == playback.StatePaused {
@@ -380,6 +397,7 @@ func (a *app) togglePlay() {
 			ui.Current().Toast("播放失败：" + err.Error())
 			return
 		}
+		a.videoPlaying.Set(true)
 		a.anchorPlayhead(time.Duration(snap.PositionNS))
 	}
 }
@@ -397,13 +415,12 @@ func (a *app) seek(t float64) {
 			ui.Current().Toast("定位失败：" + err.Error())
 			return
 		}
-		a.resetPlayhead()
+		// Seek 在 libmpv 里是异步的：先显示目标位置，等新的 time-pos 采样
+		// 到达后再由 syncPlaybackUI 校正，避免播放头先弹回旧位置。
+		a.setPlayhead(t)
 		return
 	}
-	a.playhead.Set(t)
-	if a.playheadTrack != nil {
-		a.playheadTrack.Reset(int64(t*float64(time.Second)), time.Now())
-	}
+	a.setPlayhead(t)
 }
 
 // ---------- 生成与导出 ----------

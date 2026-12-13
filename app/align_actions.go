@@ -15,11 +15,14 @@ import (
 //
 //	L0 原速留白  与台词区间相差 ≤ max(区间×3%, 80ms) 或明显偏短 → 原速播放
 //	L1 带内变速  语速差在 ±12% 保音高变速带内 → 恰好适配台词区间
-//	L2 钳界修剪  超出变速带 → 钳到带上限，再裁掉首尾有界纯静音补差
+//	L2 钳界修剪  超出变速带 → 钳到带上限，再裁掉首尾有界静音补差
+//	L2F 强制适配  仍放不下 → 用更宽但仍有硬上限的保音高变速压进台词区间，
+//	             绝不占用句间停顿（句间留白原样保留）
 //	L3 完整保留  仍放不下 → 原速保留完整语音并标记 overflow 冲突
 //
 // 不修改 Line.Start/End；AlignmentRecord 保留原始时长，可回退。
-// 下一句起点与视频末尾（LimitNS）只是冲突参考，不参与拟合、不是裁剪边界。
+// 下一句起点与视频末尾（LimitNS）只是冲突参考，不参与拟合、不是裁剪边界，
+// 也不允许用来放长配音。
 
 // alignGuardNS 是两句配音之间保留的最小间隔：片段最多顶到下一句起点前 80ms，
 // 避免两条人声首尾相接听起来像同一口气。
@@ -90,7 +93,7 @@ type alignedPlacement struct {
 // 下一句：不同说话人在原片里本来就可以同时说话，不能互相挤占。
 // 下一句不看是否已生成——它迟早会被生成，现在就要给本句留出位置。
 // 注意：参考边界只用于冲突记录与 UI 展示（方案 §5.8），不是拟合目标，
-// 更不是裁剪边界——算法与混音层都不会按它截断语音。
+// 更不是裁剪边界——对齐会严格把配音压在台词区间内，不占用这段停顿。
 func alignTargetFor(p *project, ln *line) align.Target {
 	start, end := ln.TargetStartNS, ln.TargetEndNS
 	if end <= start {
@@ -112,7 +115,9 @@ func alignTargetFor(p *project, ln *line) align.Target {
 			continue
 		}
 		s := other.TargetStartNS
-		if s <= 0 { s = model.SecondsToNS(other.Start) }
+		if s <= 0 {
+			s = model.SecondsToNS(other.Start)
+		}
 		if s > start && (next == 0 || s < next) {
 			next = s
 		}
@@ -154,7 +159,9 @@ func (al *takeAligner) applyTake(p *project, ln *line, durNS int64, reuse bool, 
 	// 头部/尾部空白），所以只要启用对齐就检测静音谷。
 	var valleys []align.Valley
 	if al.options().Enabled {
-		if take, ok := ln.ActiveTake(); ok { valleys = al.valleys(svc, take.Path) }
+		if take, ok := ln.ActiveTake(); ok {
+			valleys = al.valleys(svc, take.Path)
+		}
 	}
 	res := align.Align(durNS, target, valleys, al.options())
 	p.SetAlignment(model.AlignmentRecord{
@@ -181,7 +188,7 @@ func (al *takeAligner) applyTake(p *project, ln *line, durNS int64, reuse bool, 
 // placementFromResult 把对齐结果换算成 Clip 摆放：
 //   - 语音起点对齐台词起点（StartNS = Line.Start）；
 //   - 首尾静音裁剪落在素材内部区间（SourceIn/SourceOut），Clip.StartNS 不动；
-//   - L2 允许片段越过台词结束时间、占用句间停顿，但不会碰到下一句。
+//   - 生成音频收在台词区间内：超出时保音高变速适配，绝不占用下一句之前的留白。
 func placementFromResult(res align.Result, startNS int64) alignedPlacement {
 	p := alignedPlacement{
 		StartNS:          startNS,

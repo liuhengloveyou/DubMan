@@ -380,11 +380,10 @@ func TestSyncTakesAppliesL1Rate(t *testing.T) {
 	}
 }
 
-// 强制适配（L2F）：2.5s 音频 / 1s 台词槽 = 2.5x 超过硬上限 2.0 → L3。
+// 强制适配（L2F）：3s 音频 / 1s 台词槽 = 3x 超过硬上限 2.0 → L3。
 func TestSyncTakesAppliesL3Overflow(t *testing.T) {
 	dir := t.TempDir()
 	wav := testWAV(t, dir, "take.wav", 3.0) // 台词槽只有 1s：3x 超过硬上限
-	// Duration=2s 限制句间停顿：usable 只有 1s，3s 语音连 2x 都放不下。
 	p := project{Duration: 2, Lines: []line{{
 		ID: 1, SpeakerID: "s1", Status: takeReady,
 		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 3.0, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 1.0, End: 2.0,
@@ -406,8 +405,8 @@ func TestSyncTakesAppliesL3Overflow(t *testing.T) {
 	}
 }
 
-// 强制适配（L2F）：2.5s 音频 / 1s 台词槽，速率 2.5x… 超上限的上一级：
-// 优先占用句间停顿原速播放（比 2x 变速更自然），不溢出、不重叠。
+// 强制适配（L2F）：2s 音频 / 1s 台词槽，2x 在硬上限内。
+// 靠保音高变速收进台词区间，不借用句间停顿把片段放长。
 func TestSyncTakesAppliesL2ForcedFit(t *testing.T) {
 	dir := t.TempDir()
 	wav := testWAV(t, dir, "take.wav", 2.0)
@@ -420,16 +419,22 @@ func TestSyncTakesAppliesL2ForcedFit(t *testing.T) {
 	if clip.AlignLevel != "L2F" {
 		t.Fatalf("level = %q, want L2F", clip.AlignLevel)
 	}
-	// 语音 2s 完整保留：原速占停顿，播放到 3.0s，仍远在 Limit 之内。
-	if clip.PlaybackRate != 1 {
-		t.Fatalf("rate = %v, want 1（占停顿优先于变速）", clip.PlaybackRate)
+	// 全静音 WAV 会裁掉首尾各 150ms 静音，剩余 1.7s 语音以 1.7x 压进 1s。
+	if clip.PlaybackRate < 1.699 || clip.PlaybackRate > 1.701 {
+		t.Fatalf("rate = %v, want ≈1.7", clip.PlaybackRate)
+	}
+	if clip.StartNS != model.SecondsToNS(1.0) {
+		t.Fatalf("start = %d, want 台词起点 1s", clip.StartNS)
+	}
+	if got, want := clip.EndNS(), model.SecondsToNS(2.0); got < want-1_000_000 || got > want+1_000_000 {
+		t.Fatalf("clip end = %d, want 台词区间结束 %d（句间停顿不被占用）", got, want)
 	}
 	if clip.OverflowNS != 0 {
 		t.Fatalf("overflow = %d, want 0", clip.OverflowNS)
 	}
-	// 全静音 WAV 会裁掉 150ms 头部静音（150ms 安全上限），语音完整。
-	if clip.SourceOutNS != model.SecondsToNS(1.85) {
-		t.Fatalf("素材出点 = %d, want 1.85s（只裁头部静音）", clip.SourceOutNS)
+	// 全静音 WAV 会裁掉首尾各 150ms 静音（安全上限），语音完整。
+	if clip.SourceInNS != model.SecondsToNS(0.15) || clip.SourceOutNS != model.SecondsToNS(1.85) {
+		t.Fatalf("素材范围 = [%d, %d], want [0.15s, 1.85s]", clip.SourceInNS, clip.SourceOutNS)
 	}
 }
 
@@ -440,7 +445,7 @@ func TestHealStaleVersionClipsRealignsL3Snapshots(t *testing.T) {
 	wav := testWAV(t, dir, "take.wav", 2.0)
 	al := newTakeAligner()
 	al.bind(func() bool { return true }, func() string { return "test-model" })
-	// 一句 2s 配音放在 1s 台词槽：当前算法会占停顿原速播放（usable 封顶 2s）。
+	// 一句 2s 配音放在 1s 台词槽：当前算法会以 1.7x 压进台词区间。
 	p := project{
 		ID: "p1", Duration: 30,
 		Assets: []model.Asset{{ID: "asset_v1_1", Type: model.AssetAudio, Path: wav, DurationNS: model.SecondsToNS(2.0)}},
@@ -480,6 +485,55 @@ func TestHealStaleVersionClipsRealignsL3Snapshots(t *testing.T) {
 	}
 	if p.Timeline.Tracks[0].Clips[1] != before {
 		t.Fatal("正常片段被修改")
+	}
+}
+
+// 只要项目里还留有旧算法的对齐记录，版本轨就要整体按当前算法重排一次，
+// 即使片段外观已经收在台词区间内——混音结果可能仍来自旧算法。
+func TestHealMigratesVersionClipsWhenRecordsAreLegacy(t *testing.T) {
+	dir := t.TempDir()
+	wav := testWAV(t, dir, "take.wav", 2.0)
+	al := newTakeAligner()
+	al.bind(func() bool { return true }, func() string { return "test-model" })
+	p := project{
+		ID: "p1", Duration: 30,
+		Assets: []model.Asset{{ID: "asset_v1_1", Type: model.AssetAudio, Path: wav, DurationNS: model.SecondsToNS(2.0)}},
+		Timeline: model.Timeline{DurationNS: model.SecondsToNS(30), Version: 1, Tracks: []model.Track{
+			{ID: "track_version_v1", Name: "配音版本-1", Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: []model.Clip{
+				// 外观上已收在台词区间 [1s, 2s] 内，但记录来自旧算法（Schema 3）。
+				{ID: "clip_v1_1", AssetID: "asset_v1_1", LineID: "1", StartNS: model.SecondsToNS(1),
+					SourceInNS: 0, SourceOutNS: model.SecondsToNS(2.0), PlaybackRate: 2, Volume: 1, Enabled: true,
+					AlignLevel: model.AlignL2F},
+			}},
+		}},
+		Lines: []line{{ID: 1, SpeakerID: "s1", Status: takeReady, Start: 1.0, End: 2.0,
+			Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 2.0, Status: model.TakeReady}}, ActiveTakeID: "take-1"}},
+		Alignments: []model.AlignmentRecord{{
+			LineID: 1, AssetID: "asset_v1_1", Schema: model.AlignmentSchema - 1,
+			TargetStartNS: model.SecondsToNS(1), TargetEndNS: model.SecondsToNS(2),
+			SourceDurationNS: model.SecondsToNS(2.0), ResultStartNS: model.SecondsToNS(1),
+			ResultDurationNS: model.SecondsToNS(1.0), Level: model.AlignL2F, Rate: 2,
+		}},
+	}
+	healed := healStaleVersionClips(&p, al, nil)
+	if len(healed) != 1 || healed[0] != "track_version_v1" {
+		t.Fatalf("healed = %v, want [track_version_v1]", healed)
+	}
+	clip := p.Timeline.Tracks[0].Clips[0]
+	// 没有提供解码服务时不做静音裁剪：2s 素材以 2x 收进 1s 台词区间。
+	if clip.PlaybackRate != 2 {
+		t.Fatalf("rate = %v, want 2（按当前算法重排）", clip.PlaybackRate)
+	}
+	if got, want := clip.EndNS(), model.SecondsToNS(2); got < want-1_000_000 || got > want+1_000_000 {
+		t.Fatalf("clip end = %d, want %d", got, want)
+	}
+	record, ok := p.AlignmentFor(1)
+	if !ok || record.Schema != model.AlignmentSchema {
+		t.Fatalf("对齐记录未升级：%+v ok=%v", record, ok)
+	}
+	// 迁移完成后再次打开项目不应重复重建。
+	if healed := healStaleVersionClips(&p, al, nil); len(healed) != 0 {
+		t.Fatalf("迁移完成后不应再次重建：%v", healed)
 	}
 }
 

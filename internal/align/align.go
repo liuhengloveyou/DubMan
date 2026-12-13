@@ -11,9 +11,9 @@
 //	L1 带内变速  语速差在 ±12% 保音高变速带内 → 恰好适配台词区间
 //	L2 钳界修剪  超出变速带 → 钳到带上限，再裁掉首尾有界纯静音补差
 //	            （单边 ≤150ms、合计 ≤20% 素材、保留 30ms 安全边距）
-//	L2F 强制适配  仍放不下 → 允许占用句间停顿（LimitNS 之内），并用更宽
-//	            但仍有硬上限（HardMaxRate，默认 1.5x）的保音高变速，把
-//	            完整语音放进可用区间。这是「不重叠也不截断」的兜底级。
+//	L2F 强制适配  仍放不下 → 用更宽但仍有硬上限（HardMaxRate，默认 2.0x）
+//	            的保音高变速，把完整语音压进台词区间。绝不占用句间停顿：
+//	            每句的起点与时长始终由台词时间决定。
 //	L3 完整保留  连强制适配都放不下 → 回到原速、保留完整语音并报告
 //	            overflow；绝不变速截断，由用户决定重写文案或重新生成
 //
@@ -21,8 +21,9 @@
 //   - L3 绝不变速、绝不裁剪：完整语音是最高优先级；
 //   - 裁剪只发生在素材首尾的纯静音上，且受多重上限约束，宁可留静音也不丢语音；
 //   - 变速一律由混音层的 atempo（保音高）完成，不用线性重采样冒充；
-//   - 下一句起点与视频末尾是冲突参考（Target.LimitNS），不是拟合目标，
-//     更不是裁剪边界（方案 §5.8）。
+//   - 每句配音都落在自己的台词区间内：生成音频不得比原声长，句间留白原样
+//     保留。Target.LimitNS 只用于冲突记录与 UI 展示，算法不使用它放长片段
+//     （方案 §5.8）。
 //
 // 本包保持纯粹：不做文件 I/O、不依赖 UI。静音谷检测接受 PCM 样本，
 // 由调用方负责解码。
@@ -92,7 +93,7 @@ func (o Options) withDefaults() Options {
 
 // Result 是一次对齐的结论；Result 同时可持久化为 model.AlignmentRecord。
 type Result struct {
-	Level            string  // L0 / L1 / L2 / L3
+	Level            string  // L0 / L1 / L2 / L2F / L3
 	Rate             float64 // 实际播放速度；L0/L3 恒为 1
 	TrimInNS         int64   // 从素材头部裁掉的静音（推进 SourceIn）；仅 L2 非零
 	TrimOutNS        int64   // 从素材尾部裁掉的静音（收缩 SourceOut）；仅 L2 非零
@@ -108,8 +109,9 @@ type Target struct {
 	StartNS int64
 	EndNS   int64 // EndNS <= StartNS 视为无效目标（无可靠台词时间）
 	// LimitNS 是冲突参考边界（下一句起点 − 保护间隔，或视频末尾），
-	// 仅作为记录与 UI 展示（方案 §5.8：布局建议，不是拟合目标，
-	// 也不是裁剪边界）。对齐算法不使用它收敛结果。
+	// 仅用于记录与 UI 展示（方案 §5.8：布局建议，不是拟合目标，
+	// 也不是裁剪边界）。对齐算法不使用它放长片段：每句配音必须落在
+	// [StartNS, EndNS] 内，句间停顿不被占用。
 	LimitNS int64
 }
 
@@ -126,8 +128,8 @@ func (v Valley) Duration() int64 { return v.OutNS - v.InNS }
 //
 // 返回的 Result 描述了如何摆放 Clip：
 //   - Rate 写入 Clip.PlaybackRate；
-//   - TrimInNS / TrimOutNS 仅在 L2 非零，分别推进 Clip.SourceInNS、收缩
-//     Clip.SourceOutNS，Clip.StartNS 保持语音起点对齐台词起点；
+//   - TrimInNS / TrimOutNS 在 L2 / L2F 可能非零，分别推进
+//     Clip.SourceInNS、收缩 Clip.SourceOutNS，Clip.StartNS 保持语音起点对齐台词起点；
 //   - L3 时 Rate 恒为 1、无裁剪，完整语音的越界部分记录在 OverflowNS。
 //
 // 目标区间无效（无台词时间）时返回 L0 原样放置。
@@ -224,30 +226,20 @@ func Align(sourceDurNS int64, target Target, valleys []Valley, opts Options) Res
 		return res
 	}
 
-	// L2F：钳界+修剪仍放不下时，允许使用更宽但仍有硬上限的保音高变速，
-	// 并可占用句间停顿（LimitNS 之内，已扣除 80ms 保护间隔），
-	// 把完整语音放进可用区间。这是「不重叠也不截断」的兜底级。
-	// 可用区间以语音时长封顶：绝不为了填窗口而拖慢音频。
-	usable := window
-	if pause := target.LimitNS - target.StartNS; pause > usable {
-		usable = pause
-	}
+	// L2F：钳界+修剪仍放不下时，使用更宽但仍有硬上限的保音高变速，
+	// 把完整语音压进台词区间。绝不占用句间停顿：每句的起点和时长都由
+	// 台词时间决定，原片的句间留白必须原样保留（否则会越播越赶）。
 	trimHead := min64(availHead, trimmable(head, opts.TrimGuardNS))
 	trimTail := min64(availTail, trimmable(tail, opts.TrimGuardNS))
 	speech := sourceDurNS - trimHead - trimTail
-	if usable > speech {
-		usable = speech
-	}
-	forceRate := float64(speech) / float64(usable)
+	// 走到这里时 speech 必然大于 window（否则 L2 已命中），forceRate ≥ MaxRate。
+	forceRate := float64(speech) / float64(window)
 	if window >= minForcedWindowNS && forceRate <= opts.HardMaxRate {
 		res.Level = "L2F"
 		res.Rate = forceRate
 		res.TrimInNS, res.TrimOutNS = trimHead, trimTail
 		res.SpeechDurationNS = speech
-		res.ResultDurationNS = usable
-		if usable > window {
-			res.SpillNS = usable - window
-		}
+		res.ResultDurationNS = window
 		return res
 	}
 

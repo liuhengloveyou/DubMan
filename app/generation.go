@@ -354,7 +354,11 @@ func (a *app) postTakeResult(c *ui.Context, projectID string, lineID int, voiceI
 				if resultErr != nil {
 					take.Status, take.Error = takeFailed, resultErr.Error()
 					ln.Takes = append(ln.Takes, take)
-					if _, ok := ln.ActiveTake(); ok { ln.Status = takeReady } else { ln.Status = takeFailed }
+					if _, ok := ln.ActiveTake(); ok {
+						ln.Status = takeReady
+					} else {
+						ln.Status = takeFailed
+					}
 				} else {
 					take.Status = takeReady
 					ln.Takes = append(ln.Takes, take)
@@ -400,7 +404,7 @@ func (a *app) resetRunning(projectID string, onlyLine int, onlySpeaker string) {
 	a.persist()
 }
 
-// finishGeneration 在整轮结束后收尾：有新合成的句子才追加一条音轨版本
+// finishGeneration 在整轮结束后收尾：有新合成的句子才按说话人追加配音音轨
 // （全部复用时音轨内容也不会变，不新增）；失败时报告第一个错误。
 func (a *app) finishGeneration(projectID string, onlyLine int, onlySpeaker string, synthesized int, runErr error) {
 	if a.generationCancel != nil {
@@ -438,5 +442,5 @@ func (a *app) finishGeneration(projectID string, onlyLine int, onlySpeaker strin
 		ui.Current().Toast("台词和声音都没变，沿用现有配音")
 		return
 	}
-	ui.Current().Toast(fmt.Sprintf("配音完成（合成 %d 句），时间线上多了一条配音音轨", synthesized))
+	ui.Current().Toast(fmt.Sprintf("配音完成（合成 %d 句），时间线上多了按说话人命名的配音音轨", synthesized))
 }

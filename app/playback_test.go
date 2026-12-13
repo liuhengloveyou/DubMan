@@ -11,15 +11,15 @@ import (
 )
 
 type previewSessionBackend struct {
-	source playback.Source
-	opened int
-	played int
-	paused int
-	stopped int
-	closed int
+	source   playback.Source
+	opened   int
+	played   int
+	paused   int
+	stopped  int
+	closed   int
 	position int64
 	selected string
-	end func()
+	end      func()
 }
 
 func (b *previewSessionBackend) Open(_ context.Context, source playback.Source) error {
@@ -27,19 +27,22 @@ func (b *previewSessionBackend) Open(_ context.Context, source playback.Source) 
 	b.opened++
 	return nil
 }
-func (b *previewSessionBackend) Play() error { b.played++; return nil }
-func (b *previewSessionBackend) Pause() error { b.paused++; return nil }
-func (b *previewSessionBackend) Stop() error { b.stopped++; return nil }
-func (b *previewSessionBackend) SeekNS(ns int64) error { b.position = ns; return nil }
-func (b *previewSessionBackend) PositionNS() int64 { return b.position }
-func (b *previewSessionBackend) DurationNS() int64 { return 2_000_000_000 }
-func (b *previewSessionBackend) SetVolume(float64) error { return nil }
-func (b *previewSessionBackend) SetMuted(bool) error { return nil }
-func (b *previewSessionBackend) SetRate(float64) error { return nil }
-func (b *previewSessionBackend) OnEnd(fn func()) func() { b.end = fn; return func() { b.end = nil } }
-func (b *previewSessionBackend) Close() error { b.closed++; return nil }
+func (b *previewSessionBackend) Play() error                      { b.played++; return nil }
+func (b *previewSessionBackend) Pause() error                     { b.paused++; return nil }
+func (b *previewSessionBackend) Stop() error                      { b.stopped++; return nil }
+func (b *previewSessionBackend) SeekNS(ns int64) error            { b.position = ns; return nil }
+func (b *previewSessionBackend) PositionNS() int64                { return b.position }
+func (b *previewSessionBackend) DurationNS() int64                { return 2_000_000_000 }
+func (b *previewSessionBackend) SetVolume(float64) error          { return nil }
+func (b *previewSessionBackend) SetMuted(bool) error              { return nil }
+func (b *previewSessionBackend) SetRate(float64) error            { return nil }
+func (b *previewSessionBackend) OnEnd(fn func()) func()           { b.end = fn; return func() { b.end = nil } }
+func (b *previewSessionBackend) Close() error                     { b.closed++; return nil }
 func (b *previewSessionBackend) SelectAudioTrack(id string) error { b.selected = id; return nil }
-func (b *previewSessionBackend) UpdateAudioTracks(tracks []playback.AudioTrackSource) error { b.source.AudioTracks = append([]playback.AudioTrackSource(nil), tracks...); return nil }
+func (b *previewSessionBackend) UpdateAudioTracks(tracks []playback.AudioTrackSource) error {
+	b.source.AudioTracks = append([]playback.AudioTrackSource(nil), tracks...)
+	return nil
+}
 
 func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	a, tt, dir, _, _ := dubTestApp(t)
@@ -104,8 +107,10 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	// Adding a new version updates libmpv's external track-list in place.
 	projects := append([]project(nil), a.projects.Peek()...)
 	secondWAV := filepath.Join(dir, "take-2.wav")
-	if err := os.WriteFile(secondWAV, mustWAVBytes(t, 2), 0o600); err != nil { t.Fatal(err) }
-	projects[0].AudioTracks = append(projects[0].AudioTracks, model.AudioTrack{ID:"v2",Name:"第二版",File:secondWAV})
+	if err := os.WriteFile(secondWAV, mustWAVBytes(t, 2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projects[0].AudioTracks = append(projects[0].AudioTracks, model.AudioTrack{ID: "v2", Name: "第二版", File: secondWAV})
 	projects[0].Timeline.Version++
 	a.projects.Set(projects)
 	a.refreshPreview(a.computePlaybackIdentity())
@@ -125,7 +130,6 @@ func TestWorkspaceUsesOneVideoSessionForExternalAudioTracks(t *testing.T) {
 	}
 }
 
-
 func TestSampleAuditionDoesNotReplaceVideoControllerSession(t *testing.T) {
 	videoBackend := &previewSessionBackend{}
 	auditionBackend := &previewSessionBackend{}
@@ -133,8 +137,8 @@ func TestSampleAuditionDoesNotReplaceVideoControllerSession(t *testing.T) {
 	audition := playback.New(func() playback.Backend { return auditionBackend })
 
 	if err := video.PlayVideo(context.Background(), playback.Source{
-		VideoPath:"movie.mp4",
-		StartPaused:true,
+		VideoPath:   "movie.mp4",
+		StartPaused: true,
 	}, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -159,8 +163,8 @@ func TestSyncPlaybackUIUsesControllerMediaPosition(t *testing.T) {
 	backend := &previewSessionBackend{}
 	a.playback = playback.New(func() playback.Backend { return backend })
 	if err := a.playback.PlayVideo(context.Background(), playback.Source{
-		VideoPath:"movie.mp4",
-		StartPaused:true,
+		VideoPath:   "movie.mp4",
+		StartPaused: true,
 	}, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -171,4 +175,66 @@ func TestSyncPlaybackUIUsesControllerMediaPosition(t *testing.T) {
 		t.Fatalf("timeline playhead = %.3f, want 0.420", got)
 	}
 	a.Close()
+}
+
+func TestPlayButtonStateFollowsController(t *testing.T) {
+	a := newApp()
+	defer a.Close()
+	backend := &previewSessionBackend{}
+	a.playback = playback.New(func() playback.Backend { return backend })
+	if err := a.playback.PlayVideo(context.Background(), playback.Source{
+		VideoPath:   "movie.mp4",
+		StartPaused: true,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	a.syncPlaybackUI(a.playback.Snapshot())
+	if a.playingNow() {
+		t.Fatal("paused video session reports playing")
+	}
+	if err := a.playback.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	a.syncPlaybackUI(a.playback.Snapshot())
+	if !a.playingNow() {
+		t.Fatal("playing video session reports paused")
+	}
+	if err := a.playback.Pause(); err != nil {
+		t.Fatal(err)
+	}
+	a.syncPlaybackUI(a.playback.Snapshot())
+	if a.playingNow() {
+		t.Fatal("paused video session still reports playing")
+	}
+}
+
+func TestPlayheadDrivesTimecodeAndLineHighlight(t *testing.T) {
+	a, tt := mountWithProject(t)
+	defer a.Close()
+	if err := tt.Click("测试项目"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.openID.Peek() != "p-test" {
+		t.Fatalf("opened project = %q", a.openID.Peek())
+	}
+
+	// 播放头变化必须同时刷新时间码和台词高亮（二者都从 displayPosition 读取）。
+	a.setPlayhead(2.2)
+	tt.Frame()
+	if got := a.nowLine.Peek(); got != 1 {
+		t.Fatalf("playing line = %d, want 1", got)
+	}
+	if !tt.HasText("0:02") {
+		t.Fatalf("timecode did not follow playhead: %q", tt.Texts())
+	}
+
+	a.setPlayhead(4.5)
+	tt.Frame()
+	if got := a.nowLine.Peek(); got != 0 {
+		t.Fatalf("playing line after end = %d, want 0", got)
+	}
+	if !tt.HasText("0:04") {
+		t.Fatalf("timecode did not advance with playhead: %q", tt.Texts())
+	}
 }

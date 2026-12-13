@@ -18,14 +18,15 @@ func (a *app) screen() {
 	// 只读信号值，重算时不再碰 ui.Current() —— reactive 排空时当前窗口
 	// 可能为空，直接调用会 panic。
 	size := ui.Current().Size()
-	// 预览高度 = 窗口高度减去页面头部与底部时间线面板的占用，并设一个
-	// 较小的下限：下限太高会在小窗口里撑出滚动条，得不偿失。
-	maxH := func() float32 { return max(420, size.Get().Height-280) }
+	// 预览高度 = 窗口高度减去顶栏、底部时间线和工作区留白。主工作区不滚动，
+	// 画面必须按剩余空间收缩；下限只防极端窗口把画面压成 0，不再用 420 这种
+	// 会把小窗口顶出滚动条的大值。
+	maxH := func() float32 { return max(120, size.Get().Height-310) }
 	ui.Box().
 		Style(
-			// 盒子的宽高比跟着视频走（元数据未知时按 16:9），高度吃满舞台
-			// 剩余空间（下限见 maxH）：竖屏视频宽度收到比例对应值并居中，
-			// 画面充满整个盒子、不留黑边；横屏照旧满宽。
+			// 盒子的宽高比跟着视频走（元数据未知时按 16:9），尺寸被剩余
+			// 空间同时约束：竖屏视频按高度收宽并居中，横屏视频按宽度收高，
+			// 都不会把主工作区顶出滚动条。
 			s.Width(s.Fill),
 			s.AspectRatio(func() float32 { return a.videoAspect() }),
 			s.MaxHeight(maxH),
@@ -33,7 +34,6 @@ func (a *app) screen() {
 			s.AlignSelf(s.Center),
 			s.Radius(14), s.Overflow(s.Clip),
 			s.Background(videoBg),
-			s.NoShrink(true),
 		).
 		Children(func() {
 			ui.DynamicOn(func() *mediaPlayer.Player { return a.player.Get() }, func(player *mediaPlayer.Player) {
@@ -81,10 +81,21 @@ func (a *app) screen() {
 				Children(func() {
 					ui.Button("").
 						Label("播放或暂停").
+						Tooltip("播放或暂停").
 						OnClick(a.togglePlay).
 						Style(
 							s.Width(52), s.Height(52), s.Radius(26), s.Padding(0),
 							s.Background(s.RGBA(255, 255, 255, 0.14)),
+							// 覆盖 Button 默认的浅色 Hover：在视频画面上保持玻璃质感，
+							// 只是更亮、描边更清楚，白色图标不会陷进浅灰底里。
+							s.Hover(
+								s.Background(s.RGBA(255, 255, 255, 0.26)),
+								s.BorderColor(s.RGBA(255, 255, 255, 0.42)),
+							),
+							s.Pressed(
+								s.Background(s.RGBA(255, 255, 255, 0.34)),
+								s.BorderColor(s.RGBA(255, 255, 255, 0.52)),
+							),
 							s.Align(s.Center), s.Justify(s.Center),
 							s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.2)),
 						).
@@ -150,9 +161,15 @@ func (a *app) visibleTimelineTracks(p project) []model.Track {
 	visible := make([]model.Track, 0, len(p.Timeline.Tracks))
 	for _, tr := range p.Timeline.Tracks {
 		// 视频轨固定在第一行单独渲染；其余音频轨都要能看到并选择播放。
-		if tr.Type != model.TrackVideo && tr.ID != "track_video" {
-			visible = append(visible, tr)
+		if tr.Type == model.TrackVideo || tr.ID == "track_video" {
+			continue
 		}
+		// 「逐句」工作轨是取当前 Take 的内部编辑层，不参与混音与播放，
+		// 不对用户展示。用户看到的是一条条按说话人命名的配音音轨。
+		if strings.HasPrefix(tr.ID, "track_dub_") {
+			continue
+		}
+		visible = append(visible, tr)
 	}
 	return visible
 }
@@ -515,7 +532,7 @@ func (a *app) trackLabelContent(tr model.Track) {
 	a.audioTrackCheckbox(key, tr.Name)
 	ui.Text(tr.Name).Style(s.FontSize(fsMicro), s.TextColor(ink2), s.MaxLines(1), s.Ellipsis("…"), s.NoWrap(true), s.Grow(1))
 	if versionID := audioVersionTrackID(&current, tr.ID); versionID != "" {
-		rowActionIcon("删除配音版本", icoTrash, func() { a.deleteAudioTrack(versionID) })
+		rowActionIcon("删除音轨", icoTrash, func() { a.deleteAudioTrack(versionID) })
 	} else {
 		rowActionIcon("删除音轨", icoTrash, func() { a.deleteTimelineTrack(tr.ID) })
 	}

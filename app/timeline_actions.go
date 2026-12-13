@@ -169,7 +169,7 @@ func syncTakesToTimeline(p *project, al *takeAligner, svc *media.Service) int {
 			tr.Clips = append(tr.Clips, clip)
 		}
 		// 时间重叠提示：启用对齐时以对齐结论为准——只有真正会压到下一句
-		// （L3）才算重叠；占用句间停顿（L2）是允许的。
+		// （L3）才算重叠；L2/L2F 都收在台词区间内，句间留白不会被占用。
 		if al != nil {
 			if placement.OverflowNS > 0 {
 				overlaps++
@@ -469,6 +469,16 @@ func (a *app) alignmentSetting() bool {
 // 片段不动。返回需要重建试听音频的版本轨 ID 列表。
 func healStaleVersionClips(p *project, al *takeAligner, svc *media.Service) []string {
 	affected := map[string]bool{}
+	// 项目里只要还有旧算法留下的对齐记录，所有版本轨都要按当前算法重排一次：
+	// 陈旧的是整轨混音结果，而不只是单个片段上的越界标记。重算后记录
+	// 升级为当前 Schema，后续打开项目不会反复重建。
+	legacy := false
+	for _, r := range p.Alignments {
+		if r.Schema < model.AlignmentSchema {
+			legacy = true
+			break
+		}
+	}
 	for ti := range p.Timeline.Tracks {
 		tr := &p.Timeline.Tracks[ti]
 		if !strings.HasPrefix(tr.ID, "track_version_") {
@@ -476,7 +486,7 @@ func healStaleVersionClips(p *project, al *takeAligner, svc *media.Service) []st
 		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
-			if cl.LineID == "" || (cl.AlignLevel != model.AlignL3 && cl.OverflowNS <= 0) {
+			if cl.LineID == "" {
 				continue
 			}
 			lineID, err := strconv.Atoi(cl.LineID)
@@ -493,6 +503,24 @@ func healStaleVersionClips(p *project, al *takeAligner, svc *media.Service) []st
 			}
 			if durNS <= 0 {
 				continue
+			}
+			// 记录版本已与当前算法一致且描述的就是这条素材 → 无需重排。
+			// 否则按片段自身的越界标记判断是否真的需要重排；旧 L2F 会占用
+			// 句间停顿，片段结束晚于台词区间结束即视为陈旧。
+			record, hasRecord := p.AlignmentFor(lineID)
+			described := hasRecord && record.Schema >= model.AlignmentSchema && record.SourceDurationNS == durNS
+			if !legacy {
+				if described {
+					continue
+				}
+				stale := cl.AlignLevel == model.AlignL3 || cl.OverflowNS > 0
+				if !stale && cl.AlignLevel == model.AlignL2F {
+					_, targetEnd := lineTargetRange(src)
+					stale = cl.EndNS() > targetEnd+model.SecondsToNS(0.005)
+				}
+				if !stale {
+					continue
+				}
 			}
 			ln := src
 			pl := al.applyTake(p, &ln, durNS, false, svc)

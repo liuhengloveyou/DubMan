@@ -79,7 +79,9 @@ func (a *app) refreshPreview(identity string) {
 
 	tracks := audioTrackSources(p)
 	available := make(map[string]bool, len(tracks))
-	for _, track := range tracks { available[track.ID] = true }
+	for _, track := range tracks {
+		available[track.ID] = true
+	}
 	selected := a.audioTrackSel.Peek()
 	if selected != "" && selected != audioTrackOriginal && !available[selected] {
 		selected = audioTrackOriginal
@@ -127,8 +129,8 @@ func (a *app) openVideoSource(path string, preserve bool) {
 
 	cur := a.currentPeek()
 	source := playback.Source{
-		VideoPath: path,
-		StartPaused: true,
+		VideoPath:          path,
+		StartPaused:        true,
 		SelectedAudioTrack: a.audioTrackSel.Peek(),
 	}
 	source.AudioTracks = audioTrackSources(cur)
@@ -154,6 +156,8 @@ func (a *app) openVideoSource(path string, preserve bool) {
 	if wasPlaying {
 		if err := a.playback.Resume(); err != nil {
 			ui.Current().Toast("恢复视频播放失败：" + err.Error())
+		} else {
+			a.videoPlaying.Set(true)
 		}
 	}
 	a.resetPlayhead()
@@ -161,6 +165,7 @@ func (a *app) openVideoSource(path string, preserve bool) {
 
 // closePlayerForSwitch 只释放当前媒体会话，不清理音频素材文件。
 func (a *app) closePlayerForSwitch() {
+	a.videoPlaying.Set(false)
 	if a.playback != nil && a.playback.Snapshot().Mode != playback.ModeNone {
 		a.playback.Stop()
 	}
@@ -168,4 +173,3 @@ func (a *app) closePlayerForSwitch() {
 	a.playerPath = ""
 	a.playerSourceIdentity = ""
 }
-

@@ -185,6 +185,25 @@ func TestAlignL2SinglePauseCap(t *testing.T) {
 	}
 }
 
+func TestAlignL2FKeepsInterLinePause(t *testing.T) {
+	// 台词区间 5s，但下一句 1s 后才开始。旧算法会把片段放长到 6s，
+	// 吃掉整段句间留白；新算法必须收在 5s 内：起点和时长由台词时间决定。
+	tgt := Target{StartNS: 10 * 1e9, EndNS: 15 * 1e9, LimitNS: 16 * 1e9}
+	got := Align(int64(6.0*1e9), tgt, nil, opts(true))
+	if got.Level != "L2F" {
+		t.Fatalf("level = %s, want L2F", got.Level)
+	}
+	if got.ResultDurationNS != 5*1e9 {
+		t.Fatalf("result duration = %d, want 5s（不得占用句间停顿）", got.ResultDurationNS)
+	}
+	if got.SpillNS != 0 || got.OverflowNS != 0 {
+		t.Fatalf("spill/overflow = %d/%d, want 0/0", got.SpillNS, got.OverflowNS)
+	}
+	if got.Rate < 1.199 || got.Rate > 1.201 {
+		t.Fatalf("rate = %v, want ≈1.2", got.Rate)
+	}
+}
+
 func TestAlignL3NeverCutsSpeech(t *testing.T) {
 	// 12s 音频 / 5s 目标 = 2.4，超过强制适配硬上限 2.0 → L3。
 	got := Align(int64(12.0*1e9), target5s(), nil, opts(true))

@@ -167,7 +167,8 @@ func (a *app) recognizeAudioTrackSelect() ui.Element {
 		options = append(options, trackOption{assetID: asset.ID, name: name})
 	}
 	// 选中项与项目持久化选择对齐；没有记录时选 Default 流。
-	selected := a.recognizeAudioAssetID.Get()
+	// 这里只取一次初值（弹层打开时构建）：后续选择由下面的 Select 信号驱动。
+	selected := a.recognizeAudioAssetID.Peek()
 	if selected == "" || !containsTrackOption(options, selected) {
 		for _, o := range options {
 			if asset, ok := cur.AssetByID(o.assetID); ok && asset.Stream.Default {

@@ -20,9 +20,9 @@ func TestBuildCarriesConfidenceAndOverlap(t *testing.T) {
 		t.Fatalf("lines = %d, want 1: %+v", len(got.Lines), got.Lines)
 	}
 	ln := got.Lines[0]
-	// turn 无文字时文字由 segment 回填，置信度同样取归属 turn 的值 0.95。
-	if ln.Confidence != 0.95 {
-		t.Fatalf("置信度应取归属 turn 的值 0.95: %+v", ln)
+	// turn 无文字（hasTurnText=false）：文字与置信度都取 segment 的值。
+	if ln.Confidence != 0.92 {
+		t.Fatalf("置信度应取归属 segment 的值 0.92: %+v", ln)
 	}
 	if !ln.Overlapped {
 		t.Fatalf("[1,2] 与 speaker_1 的 [1.5,2.5] 重叠 0.5s，应标记 Overlapped: %+v", ln)
