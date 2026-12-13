@@ -14,7 +14,7 @@ import (
 // parseScriptClock 解析 HH:MM:SS.mmm；内部使用纳秒，避免浮点时间累计误差。
 func parseScriptClock(value string) (int64, error) {
 	parts := strings.Split(strings.TrimSpace(value), ":")
-	if len(parts) != 3 {
+	if len(parts) != 3 || len(parts[0]) < 2 {
 		return 0, fmt.Errorf("时间格式应为 HH:MM:SS.mmm")
 	}
 	hour, err := strconv.ParseInt(parts[0], 10, 64)

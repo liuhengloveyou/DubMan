@@ -107,7 +107,7 @@ func TestGenerationAppendsAndDeletesAudioTrack(t *testing.T) {
 	t.Logf("line status=%d takePath=%q", ln.Status, ln.TakePath)
 	waitTrack(t, a, tt, 1)
 	track := a.currentPeek().AudioTracks[0]
-	if track.Name != "测试说话人-[本地样本]-1" {
+	if track.Name != "配音版本-1" {
 		t.Fatalf("track name = %q", track.Name)
 	}
 

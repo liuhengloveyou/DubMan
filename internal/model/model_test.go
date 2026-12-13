@@ -14,7 +14,7 @@ func TestImportedProjectDoesNotInventSpeech(t *testing.T) {
 
 func TestProgressUsesOnlyCompletedLines(t *testing.T) {
 	p := Project{Lines: []Line{
-		{ID: 1, Status: TakeReady},
+		{ID: 1, Status: TakeReady, ActiveTakeID: "t1", Takes: []Take{{ID: "t1", Path: "/tmp/t1.wav", Status: TakeReady}}},
 		{ID: 2, Status: TakePending},
 	}}
 	if got := p.Progress(); got != 0.5 {

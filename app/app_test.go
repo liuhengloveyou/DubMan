@@ -92,8 +92,8 @@ func TestProjectsAndWorkspaceRender(t *testing.T) {
 	if !tt.HasText("台词内容") {
 		t.Fatalf("script row lacks dialogue text editor: %q", tt.Texts())
 	}
-	if tt.HasText("开始时间") || tt.HasText("结束时间") {
-		t.Fatalf("original recognition times should not be edited in the dialogue panel: %q", tt.Texts())
+	if !tt.HasText("目标时间") {
+		t.Fatalf("dialogue panel lacks editable target time range: %q", tt.Texts())
 	}
 	if !tt.HasText("原始台词") {
 		t.Fatalf("timeline lacks original dialogue reference lane: %q", tt.Texts())
