@@ -6,7 +6,6 @@ package playback
 
 import (
 	"context"
-	"errors"
 )
 
 // Source describes one playback session.
