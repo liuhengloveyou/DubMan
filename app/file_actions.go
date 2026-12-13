@@ -238,7 +238,7 @@ func (a *app) probeImportedProject(id, path string) {
 				current.Assets = assets
 				current.Container = model.MediaContainer{
 					FormatName: result.FormatName, StartTimeNS: result.StartTimeNS,
-					DurationNS: result.DurationNS, FileSize: result.FileSize,
+					DurationNS: result.ContainerDurationNS, FileSize: result.FileSize,
 				}
 				current.Timebase = clock
 				current.Duration = duration

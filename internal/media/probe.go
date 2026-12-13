@@ -15,12 +15,13 @@ import (
 
 // ProbeResult 是一次 ffprobe 探测的不可变结果。
 type ProbeResult struct {
-	FormatName  string
-	StartTimeNS int64
-	HasStartTime bool
-	DurationNS  int64
-	FileSize    int64
-	Streams     []model.StreamInfo
+	FormatName         string
+	StartTimeNS        int64
+	HasStartTime       bool
+	ContainerDurationNS int64
+	DurationNS         int64
+	FileSize           int64
+	Streams            []model.StreamInfo
 }
 
 type ffprobeOutput struct {
@@ -96,8 +97,8 @@ func Probe(ctx context.Context, path, ffprobePath string) (ProbeResult, error) {
 		FormatName:  decoded.Format.FormatName,
 		StartTimeNS: parseDecimalSecondsNS(decoded.Format.StartTime),
 		HasStartTime: strings.TrimSpace(decoded.Format.StartTime) != "",
-		DurationNS:  parseDecimalSecondsNS(decoded.Format.Duration),
-		FileSize:    parseInt64(decoded.Format.Size),
+		ContainerDurationNS: parseDecimalSecondsNS(decoded.Format.Duration),
+		FileSize:            parseInt64(decoded.Format.Size),
 		Streams:     make([]model.StreamInfo, 0, len(decoded.Streams)),
 	}
 	for _, source := range decoded.Streams {
@@ -137,11 +138,62 @@ func Probe(ctx context.Context, path, ffprobePath string) (ProbeResult, error) {
 			stream.Language = lang
 		}
 		result.Streams = append(result.Streams, stream)
-		if stream.DurationNS > result.DurationNS {
-			result.DurationNS = stream.DurationNS
+	}
+	result.DurationNS = deriveMediaDurationNS(
+		result.StartTimeNS, result.HasStartTime, result.ContainerDurationNS, result.Streams,
+	)
+	return result, nil
+}
+
+// deriveMediaDurationNS calculates the project-visible media span. Container duration
+// is measured from the container start, while stream durations are measured from each
+// stream's own start. Comparing raw duration values directly loses non-zero stream
+// offsets; compare absolute end times, then subtract the project origin.
+func deriveMediaDurationNS(containerStartNS int64, hasContainerStart bool, containerDurationNS int64, streams []model.StreamInfo) int64 {
+	origin := big.NewInt(containerStartNS)
+	var earliestStreamStart *big.Int
+	var latestEnd *big.Int
+
+	if containerDurationNS > 0 {
+		containerStart := int64(0)
+		if hasContainerStart {
+			containerStart = containerStartNS
+		}
+		latestEnd = new(big.Int).Add(big.NewInt(containerStart), big.NewInt(containerDurationNS))
+	}
+
+	for _, stream := range streams {
+		if stream.CodecType != "video" && stream.CodecType != "audio" {
+			continue
+		}
+		start := big.NewInt(stream.StartTimeNS)
+		if !hasContainerStart && (earliestStreamStart == nil || start.Cmp(earliestStreamStart) < 0) {
+			earliestStreamStart = new(big.Int).Set(start)
+		}
+		if stream.DurationNS <= 0 {
+			continue
+		}
+		end := new(big.Int).Add(start, big.NewInt(stream.DurationNS))
+		if latestEnd == nil || end.Cmp(latestEnd) > 0 {
+			latestEnd = end
 		}
 	}
-	return result, nil
+
+	if !hasContainerStart {
+		if earliestStreamStart != nil {
+			origin = earliestStreamStart
+		} else {
+			origin.SetInt64(0)
+		}
+	}
+	if latestEnd == nil {
+		return 0
+	}
+	duration := new(big.Int).Sub(latestEnd, origin)
+	if duration.Sign() <= 0 || !duration.IsInt64() {
+		return 0
+	}
+	return duration.Int64()
 }
 
 func parseRatio(value string) (int64, int64) {

@@ -16,7 +16,7 @@ func TestImportedMediaAssetsKeepSeparateStreamsAndSourceClock(t *testing.T) {
 	}
 	probe := media.ProbeResult{
 		StartTimeNS: 200_000_000, HasStartTime: true,
-		DurationNS: 12_000_000_000, FileSize: 7,
+		ContainerDurationNS: 12_000_000_000, DurationNS: 12_000_000_000, FileSize: 7,
 		Streams: []model.StreamInfo{
 			{Index: 0, CodecType: "video", Codec: "h264", TimeBaseNum: 1, TimeBaseDen: 90_000, StartPTS: 18_000, HasStartPTS: true, StartTimeNS: 200_000_000, DurationNS: 12_000_000_000, Width: 1920, Height: 1080, FrameRateNum: 30_000, FrameRateDen: 1_001, Default: true},
 			{Index: 1, CodecType: "audio", Codec: "aac", TimeBaseNum: 1, TimeBaseDen: 48_000, StartPTS: 0, HasStartPTS: true, DurationNS: 12_200_000_000, SampleRate: 48_000, Channels: 2, ChannelLayout: "stereo", Language: "und", Default: true},

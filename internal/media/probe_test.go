@@ -1,6 +1,10 @@
 package media
 
-import "testing"
+import (
+	"testing"
+
+	"DubMan/internal/model"
+)
 
 func TestParseRatio(t *testing.T) {
 	for _, tc := range []struct {
@@ -32,5 +36,39 @@ func TestParseDecimalSecondsNSIsExact(t *testing.T) {
 		if got := parseDecimalSecondsNS(tc.input); got != tc.want {
 			t.Fatalf("parseDecimalSecondsNS(%q) = %d, want %d", tc.input, got, tc.want)
 		}
+	}
+}
+
+
+func TestDeriveMediaDurationUsesStreamEndRelativeToContainerOrigin(t *testing.T) {
+	streams := []model.StreamInfo{
+		{CodecType: "video", StartTimeNS: 200_000_000, DurationNS: 12_000_000_000},
+		{CodecType: "audio", StartTimeNS: 0, DurationNS: 12_200_000_000},
+	}
+	got := deriveMediaDurationNS(200_000_000, true, 12_000_000_000, streams)
+	if got != 12_000_000_000 {
+		t.Fatalf("duration = %d ns, want 12s", got)
+	}
+}
+
+func TestDeriveMediaDurationUsesEarliestStreamWhenContainerStartIsMissing(t *testing.T) {
+	streams := []model.StreamInfo{
+		{CodecType: "video", StartTimeNS: 200_000_000, DurationNS: 12_000_000_000},
+		{CodecType: "audio", StartTimeNS: 0, DurationNS: 12_400_000_000},
+		{CodecType: "subtitle", StartTimeNS: -500_000_000, DurationNS: 30_000_000_000},
+	}
+	got := deriveMediaDurationNS(0, false, 12_000_000_000, streams)
+	if got != 12_400_000_000 {
+		t.Fatalf("duration = %d ns, want 12.4s; non A/V streams must not affect media span", got)
+	}
+}
+
+func TestDeriveMediaDurationFallsBackToContainerWhenStreamDurationsAreUnknown(t *testing.T) {
+	got := deriveMediaDurationNS(200_000_000, true, 12_500_000_000, []model.StreamInfo{
+		{CodecType: "video", StartTimeNS: 200_000_000},
+		{CodecType: "audio", StartTimeNS: 200_000_000},
+	})
+	if got != 12_500_000_000 {
+		t.Fatalf("duration = %d ns, want 12.5s", got)
 	}
 }
