@@ -145,7 +145,7 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 		return closeOnError(err)
 	}
 	if err := engine.Open(mediaPath, player.OpenOptions{Paused: true}); err != nil {
-		return closeOnError(fmt.Errorf("打开视频失败：%w", err))
+		return closeOnError(fmt.Errorf("打开媒体失败：%w", err))
 	}
 
 	paths := make(map[string]audioTrackRef, len(source.AudioTracks))
