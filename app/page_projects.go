@@ -160,6 +160,13 @@ func (a *app) projectCard(p project) {
 					pt.Fill(ui.Rect{X: r.X + r.W*0.16, Y: r.Y + r.H*0.7 + 10, W: r.W * 0.26, H: 5}, s.RGBA(255, 255, 255, 0.18), 3)
 				}).
 				Children(func() {
+					// 删除按钮：悬停时出现在缩略图右上角；点击不冒泡到打开项目。
+					ui.Box().
+						Style(s.Position(s.Absolute), s.Top(12), s.Right(12)).
+						Children(func() {
+							ghostIconButton("删除项目", icoTrash, func() { a.askDeleteProject(p.ID) }).
+								Style(s.Background(s.RGBA(8, 10, 14, 0.55)), s.Radius(8), s.Padding(5))
+						})
 					// 状态
 					statusText, fg, bg := "待配音", s.RGB(255, 255, 255), s.RGBA(255, 255, 255, 0.16)
 					switch {

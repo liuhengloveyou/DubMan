@@ -140,6 +140,9 @@ type app struct {
 	voicePreviewJob    int
 	voicePeaksDone     bool
 
+	projectDeleteAsk *ui.Signal[bool]
+	projectDeleteID  string
+
 	cloneOpen       *ui.Signal[bool]
 	closingClone    bool
 	cloneStep       *ui.Signal[int]
@@ -264,6 +267,9 @@ func newApp() *app {
 		voicePreviewID:   ui.NewSignal(""),
 		voicePreviewPath: ui.NewSignal(""),
 		voicePreviewErr:  ui.NewSignal(""),
+
+		projectDeleteAsk: ui.NewSignal(false),
+		projectDeleteID:  "",
 
 		cloneOpen:         ui.NewSignal(false),
 		cloneStep:         ui.NewSignal(0),

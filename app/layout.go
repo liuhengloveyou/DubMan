@@ -42,6 +42,7 @@ func (a *app) view() {
 		a.recognizeDialog()
 		a.voiceDetailDialog()
 		a.voiceDeleteDialog()
+		a.projectDeleteDialog()
 		a.hydrateVoicePeaks()
 	})
 }
