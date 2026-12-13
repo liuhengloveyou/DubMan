@@ -111,13 +111,11 @@ func (s StreamInfo) ProjectTimeNS(pts, originNS int64) (int64, bool) {
 	if !ok {
 		return 0, false
 	}
-	if originNS > 0 && sourceNS < -int64(^uint64(0)>>1)+originNS {
+	projectNS := new(big.Int).Sub(big.NewInt(sourceNS), big.NewInt(originNS))
+	if !projectNS.IsInt64() {
 		return 0, false
 	}
-	if originNS < 0 && sourceNS > int64(^uint64(0)>>1)+originNS {
-		return 0, false
-	}
-	return sourceNS - originNS, true
+	return projectNS.Int64(), true
 }
 
 // ProjectTimeToPTS 将项目纳秒时间反算为源流 PTS，采用最近整数刻度。
@@ -131,8 +129,15 @@ func (s StreamInfo) ProjectTimeToPTS(projectNS, originNS int64) (int64, bool) {
 	d := new(big.Int).Mul(big.NewInt(s.TimeBaseNum), big.NewInt(1_000_000_000))
 	q, rem := new(big.Int), new(big.Int)
 	q.QuoRem(n, d, rem)
-	if new(big.Int).Abs(rem).Mul(new(big.Int).Abs(rem), big.NewInt(2)).Cmp(new(big.Int).Abs(d)) >= 0 {
-		if n.Sign() >= 0 { q.Add(q, big.NewInt(1)) } else { q.Sub(q, big.NewInt(1)) }
+	absRem := new(big.Int).Abs(new(big.Int).Set(rem))
+	absRem.Lsh(absRem, 1)
+	absDen := new(big.Int).Abs(new(big.Int).Set(d))
+	if absRem.Cmp(absDen) >= 0 {
+		if n.Sign() >= 0 {
+			q.Add(q, big.NewInt(1))
+		} else {
+			q.Sub(q, big.NewInt(1))
+		}
 	}
 	if !q.IsInt64() {
 		return 0, false
