@@ -45,6 +45,7 @@ type ffprobeOutput struct {
 		Height        int    `json:"height"`
 		PixelFormat   string `json:"pix_fmt"`
 		SampleRate    string `json:"sample_rate"`
+		BitsPerSample int    `json:"bits_per_sample"`
 		Channels      int    `json:"channels"`
 		ChannelLayout string `json:"channel_layout"`
 		BitRate       string `json:"bit_rate"`
@@ -125,11 +126,14 @@ func Probe(ctx context.Context, path, ffprobePath string) (ProbeResult, error) {
 		if stream.DurationNS <= 0 {
 			stream.DurationNS = parseDecimalSecondsNS(source.Duration)
 		}
-		stream.FrameRateNum, stream.FrameRateDen = parseRatio(source.AvgFrameRate)
+		stream.AvgFrameRateNum, stream.AvgFrameRateDen = parseRatio(source.AvgFrameRate)
+		stream.RFrameRateNum, stream.RFrameRateDen = parseRatio(source.RFrameRate)
+		stream.FrameRateNum, stream.FrameRateDen = stream.AvgFrameRateNum, stream.AvgFrameRateDen
 		if stream.FrameRateNum <= 0 || stream.FrameRateDen <= 0 {
-			stream.FrameRateNum, stream.FrameRateDen = parseRatio(source.RFrameRate)
+			stream.FrameRateNum, stream.FrameRateDen = stream.RFrameRateNum, stream.RFrameRateDen
 		}
 		stream.SampleRate = int(parseInt64(source.SampleRate))
+		stream.BitDepth = source.BitsPerSample
 		if lang := source.Tags["language"]; lang != "" {
 			stream.Language = lang
 		}
