@@ -163,6 +163,10 @@ func (a *app) projectCard(p project) {
 					// 状态
 					statusText, fg, bg := "待配音", s.RGB(255, 255, 255), s.RGBA(255, 255, 255, 0.16)
 					switch {
+					case p.MediaProbeStatus == "probing":
+						statusText, fg, bg = "分析素材", s.RGB(255, 255, 255), s.RGBA(45, 110, 180, 0.88)
+					case p.MediaProbeStatus == "failed":
+						statusText, fg, bg = "素材异常", s.RGB(255, 255, 255), s.RGBA(190, 65, 55, 0.9)
 					case p.Exported:
 						statusText, fg, bg = "已导出", s.RGB(255, 255, 255), s.RGBA(0, 0, 0, 0.35)
 					case p.AllReady():

@@ -59,3 +59,24 @@ func TestImportedMediaAssetsRejectAudioOnlyFile(t *testing.T) {
 		t.Fatal("audio-only source must not be accepted as a video project")
 	}
 }
+
+
+func TestMediaProbeSummarySurvivesBeyondImportToast(t *testing.T) {
+	p := project{MediaProbeStatus: "probing"}
+	if got := mediaProbeSummary(p); got != "媒体信息分析中" {
+		t.Fatalf("probing summary = %q", got)
+	}
+	p.MediaProbeStatus, p.MediaProbeError = "failed", "codec not supported"
+	if got := mediaProbeSummary(p); got != "媒体探测失败：codec not supported" {
+		t.Fatalf("failed summary = %q", got)
+	}
+	p.MediaProbeStatus, p.MediaProbeError = "ready", ""
+	p.Assets = []model.Asset{
+		{Type: model.AssetVideo},
+		{Type: model.AssetAudio},
+		{Type: model.AssetAudio},
+	}
+	if got := mediaProbeSummary(p); got != "1 条视频流 · 2 条音频流" {
+		t.Fatalf("ready summary = %q", got)
+	}
+}

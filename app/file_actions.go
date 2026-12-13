@@ -378,6 +378,28 @@ func countAssetType(assets []model.Asset, assetType model.AssetType) int {
 	return count
 }
 
+// mediaProbeSummary turns the persisted import/probe state into a stable, user-visible
+// summary. A transient toast is not enough: users may reopen a project long after import.
+func mediaProbeSummary(p project) string {
+	switch p.MediaProbeStatus {
+	case "probing":
+		return "媒体信息分析中"
+	case "failed":
+		if p.MediaProbeError != "" {
+			return "媒体探测失败：" + p.MediaProbeError
+		}
+		return "媒体探测失败"
+	case "ready":
+		return fmt.Sprintf("%d 条视频流 · %d 条音频流",
+			countAssetType(p.Assets, model.AssetVideo), countAssetType(p.Assets, model.AssetAudio))
+	default:
+		if len(p.Assets) > 0 {
+			return "媒体素材已就绪"
+		}
+		return "媒体信息待分析"
+	}
+}
+
 // ---------- 视图 ----------
 
 var (

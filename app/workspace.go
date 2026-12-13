@@ -159,15 +159,14 @@ func (a *app) workspaceTop() {
 				})
 				ui.DynamicOn(func() string {
 					p := a.currentGet()
-					return fmt.Sprintf("%s|%d|%.6f", p.Video, len(p.Speakers), p.Duration)
-				}, func(key string) {
-					parts := strings.Split(key, "|")
-					if len(parts) != 3 {
-						return
+					return fmt.Sprintf("%s|%d|%.6f|%s|%s", p.Video, len(p.Speakers), p.Duration, p.MediaProbeStatus, p.MediaProbeError)
+				}, func(_ string) {
+					p := a.currentPeek()
+					summary := fmt.Sprintf("%s · %d 位说话人 · %s", p.Video, len(p.Speakers), model.FmtDuration(p.Duration))
+					if p.MediaProbeStatus != "" {
+						summary += " · " + mediaProbeSummary(p)
 					}
-					count, _ := strconv.Atoi(parts[1])
-					duration, _ := strconv.ParseFloat(parts[2], 64)
-					ui.Text(fmt.Sprintf("%s · %d 位说话人 · %s", parts[0], count, model.FmtDuration(duration))).
+					ui.Text(summary).
 						Style(s.FontSize(fsCaption), s.TextColor(ink3), s.MaxLines(1), s.Ellipsis("…"))
 				})
 			})
