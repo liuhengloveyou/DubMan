@@ -142,6 +142,7 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 	}
 
 	paths := make(map[string]audioTrackRef, len(source.AudioTracks))
+	pathOwners := make(map[string]string, len(source.AudioTracks))
 	for _, track := range source.AudioTracks {
 		if track.ID == "" || track.Path == "" {
 			return closeOnError(errors.New("配音音轨缺少 ID 或文件路径"))
@@ -153,6 +154,10 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 		if _, exists := paths[track.ID]; exists {
 			return closeOnError(fmt.Errorf("配音音轨 ID 重复：%s", track.ID))
 		}
+		if owner, exists := pathOwners[abs]; exists {
+			return closeOnError(fmt.Errorf("配音音轨 %s 与 %s 指向同一文件，无法可靠映射 libmpv 音轨", owner, track.ID))
+		}
+		pathOwners[abs] = track.ID
 		paths[track.ID] = audioTrackRef{path: abs, revision: track.Revision}
 	}
 	for _, track := range source.AudioTracks {
@@ -401,6 +406,7 @@ func (b *PlayerBackend) selectAudioTrackLocked(id string) error {
 // The business IDs remain stable while libmpv track IDs are resolved from each live track-list.
 func (b *PlayerBackend) UpdateAudioTracks(sources []AudioTrackSource) error {
 	next := make(map[string]audioTrackRef, len(sources))
+	pathOwners := make(map[string]string, len(sources))
 	for _, source := range sources {
 		if source.ID == "" || source.Path == "" {
 			return errors.New("配音音轨缺少 ID 或文件路径")
@@ -412,6 +418,10 @@ func (b *PlayerBackend) UpdateAudioTracks(sources []AudioTrackSource) error {
 		if _, exists := next[source.ID]; exists {
 			return fmt.Errorf("配音音轨 ID 重复：%s", source.ID)
 		}
+		if owner, exists := pathOwners[abs]; exists {
+			return fmt.Errorf("配音音轨 %s 与 %s 指向同一文件，无法可靠映射 libmpv 音轨", owner, source.ID)
+		}
+		pathOwners[abs] = source.ID
 		next[source.ID] = audioTrackRef{path: abs, revision: source.Revision}
 	}
 
