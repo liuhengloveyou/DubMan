@@ -26,7 +26,6 @@ import (
 	"DubMan/internal/voicerec"
 	mediaPlayer "DubMan/player"
 
-	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -248,9 +247,9 @@ func newApp() *app {
 		player:            ui.NewSignal[*mediaPlayer.Player](nil),
 		playbackError:     ui.NewSignal(""),
 		playback:          playback.New(func() playback.Backend { return playback.NewPlayerBackend() }),
-		audition:          playback.New(func() playback.Backend { return playback.NewAudioBackend() }),
+		audition:          playback.New(func() playback.Backend { return playback.NewPlayerBackend() }),
 		jobs:              jobs.New(nil),
-		audioPlayer:       ui.NewSignal[*audio.Player](nil),
+		audioPlayer:       ui.NewSignal[*mediaPlayer.Player](nil),
 		audioPlayingLabel: ui.NewSignal(""),
 		generating:        ui.NewSignal(false),
 
