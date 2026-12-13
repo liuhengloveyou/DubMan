@@ -110,6 +110,11 @@ func (a *app) scriptTargetTimeCell(id int) ui.Element {
 					}
 					a.syncTakesToTimeline(p)
 				})
+				hasActiveTake := false
+				for _, currentLine := range a.currentPeek().Lines {
+					if _, ok := currentLine.ActiveTake(); ok { hasActiveTake = true; break }
+				}
+				if hasActiveTake { a.buildTrackFromTakes(a.openID.Peek(), "") }
 				ui.Current().Toast("台词目标时间已保存")
 			}).Style(style.Height(24), style.PaddingX(8), style.FontSize(fsMicro))
 		})
