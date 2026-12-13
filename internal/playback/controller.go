@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/egoist/mygo/audio"
 
 	"DubMan/player"
 )
@@ -104,15 +103,6 @@ func (c *Controller) ActiveMediaPlayer() *player.Player {
 	return nil
 }
 
-func (c *Controller) ActivePlayer() *audio.Player {
-	c.mu.Lock()
-	backend := c.backend
-	c.mu.Unlock()
-	if b, ok := backend.(*AudioBackend); ok {
-		return b.Player()
-	}
-	return nil
-}
 
 func (c *Controller) snapshotLocked() Snapshot {
 	s := Snapshot{State: c.state, Mode: c.mode, Err: c.err, Generation: c.generation}
@@ -174,10 +164,8 @@ func (c *Controller) start(ctx context.Context, mode Mode, source Source, positi
 	var backend Backend
 	if c.factory != nil {
 		backend = c.factory()
-	} else if source.VideoPath != "" {
-		backend = NewPlayerBackend()
 	} else {
-		backend = NewAudioBackend()
+		backend = NewPlayerBackend()
 	}
 	c.backend = backend
 	c.mu.Unlock()
