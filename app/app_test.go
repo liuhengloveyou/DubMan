@@ -134,6 +134,11 @@ func TestProjectsAndWorkspaceRender(t *testing.T) {
 	if !tt.HasText("开始") || !tt.HasText("结束") {
 		t.Fatalf("dialogue panel lacks vertically stacked editable target time fields: %q", tt.Texts())
 	}
+	startRect, hasStart := tt.Find("开始")
+	endRect, hasEnd := tt.Find("结束")
+	if !hasStart || !hasEnd || endRect.Y <= startRect.Y {
+		t.Fatalf("target start/end inputs must be stacked vertically: start=%v (%v), end=%v (%v)", startRect, hasStart, endRect, hasEnd)
+	}
 	if !tt.HasText("原始台词") {
 		t.Fatalf("timeline lacks original dialogue reference lane: %q", tt.Texts())
 	}
