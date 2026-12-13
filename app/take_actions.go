@@ -23,7 +23,7 @@ func (a *app) selectLineTake(lineID int, takeID string) {
 			if !ln.SelectTake(takeID) {
 				return
 			}
-			take, ok := ln.ActiveTake()
+			_, ok := ln.ActiveTake()
 			if !ok {
 				return
 			}

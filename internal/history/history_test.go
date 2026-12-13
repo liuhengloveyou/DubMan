@@ -12,7 +12,7 @@ func sampleProject() model.Project {
 	return model.Project{
 		ID: "p1", Name: "测试",
 		Speakers: []model.Speaker{{ID: "sp1", Name: "说话人1", VoiceID: "v1"}},
-		Lines:    []model.Line{{ID: 1, SpeakerID: "sp1", Text: "你好", Start: 1, End: 2, Status: model.TakeReady, TakePath: "/tmp/take1.wav"}},
+		Lines:    []model.Line{{ID: 1, SpeakerID: "sp1", Text: "你好", Start: 1, End: 2, Status: model.TakeReady, Takes: []model.Take{{ID: "take-1", Path: "/tmp/take1.wav", Status: model.TakeReady}}, ActiveTakeID: "take-1"}},
 		Assets: []model.Asset{
 			{ID: "take_1", Type: model.AssetAudio, Path: "/tmp/take1.wav", DurationNS: 1e9, Audio: &model.AudioFormat{SampleRate: 24000, Channels: 1}},
 			{ID: "take_2", Type: model.AssetAudio, Path: "/tmp/take2.wav", DurationNS: 2e9},
