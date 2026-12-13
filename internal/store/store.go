@@ -58,6 +58,10 @@ func Open(userData string) (*Store, error) {
 		{"projects", "alignments", `TEXT NOT NULL DEFAULT '[]'`},
 		{"projects", "dub_versions", `TEXT NOT NULL DEFAULT '[]'`},
 		{"projects", "active_dub_version_id", `TEXT NOT NULL DEFAULT ''`},
+		{"projects", "project_settings", `TEXT NOT NULL DEFAULT '{}'`},
+		{"projects", "media_timebase", `TEXT NOT NULL DEFAULT '{}'`},
+		{"projects", "media_probe_status", `TEXT NOT NULL DEFAULT ''`},
+		{"projects", "media_probe_error", `TEXT NOT NULL DEFAULT ''`},
 		{"lines", "target_start_ns", `INTEGER NOT NULL DEFAULT 0`},
 		{"lines", "target_end_ns", `INTEGER NOT NULL DEFAULT 0`},
 		{"lines", "takes", `TEXT NOT NULL DEFAULT '[]'`},
@@ -69,7 +73,7 @@ func Open(userData string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s.%s: %w", column.table, column.name, err)
 		}
 	}
-	if _, err := db.Exec(`UPDATE schema_version SET version=5`); err != nil {
+	if _, err := db.Exec(`UPDATE schema_version SET version=6`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("update schema version: %w", err)
 	}
@@ -156,7 +160,7 @@ func (s *Store) loadVoices(ctx context.Context) ([]model.Voice, error) {
 }
 
 func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,video,video_path,duration,updated,exported,export_path,audio_tracks,timeline,assets,alignments,dub_versions,active_dub_version_id FROM projects ORDER BY position`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,video,video_path,duration,updated,exported,export_path,audio_tracks,timeline,assets,alignments,dub_versions,active_dub_version_id,project_settings,media_timebase,media_probe_status,media_probe_error FROM projects ORDER BY position`)
 	if err != nil {
 		return nil, err
 	}
@@ -164,8 +168,8 @@ func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
 	var out []model.Project
 	for rows.Next() {
 		var p model.Project
-		var tracks, timeline, assets, alignments, dubVersions string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Video, &p.VideoPath, &p.Duration, &p.Updated, &p.Exported, &p.ExportPath, &tracks, &timeline, &assets, &alignments, &dubVersions, &p.ActiveDubVersionID); err != nil {
+		var tracks, timeline, assets, alignments, dubVersions, settings, timebase string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Video, &p.VideoPath, &p.Duration, &p.Updated, &p.Exported, &p.ExportPath, &tracks, &timeline, &assets, &alignments, &dubVersions, &p.ActiveDubVersionID, &settings, &timebase, &p.MediaProbeStatus, &p.MediaProbeError); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tracks), &p.AudioTracks); err != nil {
@@ -182,6 +186,12 @@ func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
 		}
 		if err := json.Unmarshal([]byte(dubVersions), &p.DubVersions); err != nil {
 			return nil, fmt.Errorf("decode dubbing versions for project %s: %w", p.ID, err)
+		}
+		if err := json.Unmarshal([]byte(settings), &p.Settings); err != nil {
+			return nil, fmt.Errorf("decode project settings for %s: %w", p.ID, err)
+		}
+		if err := json.Unmarshal([]byte(timebase), &p.Timebase); err != nil {
+			return nil, fmt.Errorf("decode media timebase for %s: %w", p.ID, err)
 		}
 		out = append(out, p)
 	}
@@ -283,8 +293,16 @@ func (s *Store) Save(projects []model.Project, voices []model.Voice) error {
 		if err != nil {
 			return fmt.Errorf("save dubbing versions for %s: %w", p.ID, err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name,video,video_path,duration,updated,exported,export_path,position,audio_tracks,timeline,assets,alignments,dub_versions,active_dub_version_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			p.ID, p.Name, p.Video, p.VideoPath, p.Duration, p.Updated, p.Exported, p.ExportPath, i, string(tracks), string(timeline), string(assets), string(alignments), string(dubVersions), p.ActiveDubVersionID); err != nil {
+		settings, err := json.Marshal(p.Settings)
+		if err != nil {
+			return fmt.Errorf("save project settings for %s: %w", p.ID, err)
+		}
+		timebase, err := json.Marshal(p.Timebase)
+		if err != nil {
+			return fmt.Errorf("save media timebase for %s: %w", p.ID, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name,video,video_path,duration,updated,exported,export_path,position,audio_tracks,timeline,assets,alignments,dub_versions,active_dub_version_id,project_settings,media_timebase,media_probe_status,media_probe_error) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			p.ID, p.Name, p.Video, p.VideoPath, p.Duration, p.Updated, p.Exported, p.ExportPath, i, string(tracks), string(timeline), string(assets), string(alignments), string(dubVersions), p.ActiveDubVersionID, string(settings), string(timebase), p.MediaProbeStatus, p.MediaProbeError); err != nil {
 			return fmt.Errorf("save project %s: %w", p.ID, err)
 		}
 		for _, sp := range p.Speakers {
