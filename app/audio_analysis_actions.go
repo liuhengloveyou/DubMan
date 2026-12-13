@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ func (a *app) audioAnalysisHeaderButton() ui.Element {
 	return ui.Button("").
 		Label("分析原声").
 		OnClick(a.analyzeSourceAudio).
-		Disabled(a.audioAnalysisWorking.Get()).
+		Disabled(func() bool { return a.audioAnalysisWorking.Get() }).
 		Tooltip("分析项目中的每条原始音轨，不修改原视频或原始音频").
 		Style(
 			s.PaddingX(8), s.PaddingY(4), s.Radius(7), s.Gap(5),
@@ -117,7 +118,7 @@ func postAudioAnalysisError(c *ui.Context, a *app, job int, err error) {
 		a.audioAnalysisWorking.Set(false)
 		a.audioAnalysisStage.Set("")
 		a.audioAnalysisCancel = nil
-		if err != context.Canceled {
+		if !errors.Is(err, context.Canceled) {
 			ui.Current().Toast("原声分析失败：" + err.Error())
 		} else {
 			ui.Current().Toast("原声分析已取消")
