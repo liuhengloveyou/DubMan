@@ -1,5 +1,7 @@
 package model
 
+import "math/big"
+
 // AssetType 区分素材是视频还是音频。
 type AssetType string
 
@@ -8,53 +10,97 @@ const (
 	AssetAudio AssetType = "audio"
 )
 
-// AudioFormat 描述素材的音频参数，用于混音前的格式对齐。
+// AudioFormat 描述音频素材的解码参数。
 type AudioFormat struct {
-	SampleRate int
-	Channels   int
-	BitDepth   int
-	Codec      string
+	SampleRate int    `json:"sampleRate,omitempty"`
+	Channels   int    `json:"channels,omitempty"`
+	BitDepth   int    `json:"bitDepth,omitempty"`
+	Codec      string `json:"codec,omitempty"`
 }
 
-// Derivation 记录素材的派生链：这个文件由哪个模型、基于哪个源素材生成。
-// 文本直接合成的素材（TTS take）没有 SourceAssetID，只有模型与参数信息。
-// 派生链断裂（SourceAssetID 在项目中不存在）时，该素材不得参与混音。
+// StreamInfo 保留容器中单条媒体流的原始时间信息。
+// 所有时间均从原始 PTS/TimeBase 推导，不能用项目帧率反推。
+type StreamInfo struct {
+	Index          int    `json:"index"`
+	CodecType      string `json:"codecType"`
+	Codec          string `json:"codec,omitempty"`
+	TimeBaseNum    int64  `json:"timeBaseNum,omitempty"`
+	TimeBaseDen    int64  `json:"timeBaseDen,omitempty"`
+	StartPTS       int64  `json:"startPts,omitempty"`
+	HasStartPTS    bool   `json:"hasStartPts,omitempty"`
+	StartTimeNS    int64  `json:"startTimeNs,omitempty"`
+	DurationNS     int64  `json:"durationNs,omitempty"`
+	FrameRateNum   int64  `json:"frameRateNum,omitempty"`
+	FrameRateDen   int64  `json:"frameRateDen,omitempty"`
+	Width          int    `json:"width,omitempty"`
+	Height         int    `json:"height,omitempty"`
+	PixelFormat    string `json:"pixelFormat,omitempty"`
+	SampleRate     int    `json:"sampleRate,omitempty"`
+	Channels       int    `json:"channels,omitempty"`
+	ChannelLayout  string `json:"channelLayout,omitempty"`
+	BitRate        int64  `json:"bitRate,omitempty"`
+	Language       string `json:"language,omitempty"`
+	Default        bool   `json:"default,omitempty"`
+}
+
+// MediaTimebase 定义项目时间零点及其与源媒体时间的映射。
+// 项目统一使用纳秒；每条流仍保留自己的 PTS 和 TimeBase。
+type MediaTimebase struct {
+	Unit             string   `json:"unit"`
+	OriginNS         int64    `json:"originNs"`
+	VideoAssetID     string   `json:"videoAssetId,omitempty"`
+	AudioAssetIDs    []string `json:"audioAssetIds,omitempty"`
+}
+
+// Derivation 记录素材的派生链。
 type Derivation struct {
 	SourceAssetID string `json:"sourceAssetId,omitempty"`
-	// SourceInNS / SourceOutNS 是派生时使用的源素材内部区间；文本合成时为 0。
-	SourceInNS   int64  `json:"sourceInNS,omitempty"`
-	SourceOutNS  int64  `json:"sourceOutNS,omitempty"`
-	Model        string `json:"model,omitempty"`
-	ModelVersion string `json:"modelVersion,omitempty"`
-	// Params 是影响输出的全部参数的稳定序列化（如输入签名）。
-	Params string `json:"params,omitempty"`
-	TaskID string `json:"taskId,omitempty"`
+	SourceInNS    int64  `json:"sourceInNs,omitempty"`
+	SourceOutNS   int64  `json:"sourceOutNs,omitempty"`
+	Model         string `json:"model,omitempty"`
+	ModelVersion  string `json:"modelVersion,omitempty"`
+	Params        string `json:"params,omitempty"`
+	TaskID        string `json:"taskId,omitempty"`
 }
 
-// Asset 是一个实际存在的媒体文件。
-//
-// 设计原则：素材与时间轴片段分离。一个音频素材可以被时间轴上多个 Clip
-// 引用；Line.TakePath 之类的业务字段只是引用，不等于素材本身。
+// Asset 是项目引用的媒体文件或其中一条媒体流。
+// 同一个容器可以有一个视频 Asset 和多个音频 Asset；它们共享原始文件路径，
+// 但以不同 Stream.Index 标识流，不复制、不修改原始文件。
 type Asset struct {
-	ID   string
-	Type AssetType
-	Name string
-	Path string
-
-	DurationNS int64
-
-	Audio *AudioFormat
-
-	// Revision 在素材内容被原地替换时递增，作为缓存指纹的一部分。
-	// 只用文件大小 + 修改时间不足以防止同大小同时间戳的替换。
-	Revision int64
-
-	// DerivedFrom 记录模型派生链；原始导入/录制的素材为 nil。
-	DerivedFrom *Derivation
-
-	CreatedAt int64
+	ID         string       `json:"id"`
+	Type       AssetType    `json:"type"`
+	Name       string       `json:"name"`
+	Path       string       `json:"path"`
+	DurationNS int64        `json:"durationNs,omitempty"`
+	Stream     StreamInfo   `json:"stream,omitempty"`
+	Audio      *AudioFormat `json:"audio,omitempty"`
+	FileSize   int64        `json:"fileSize,omitempty"`
+	ModTimeNS  int64        `json:"modTimeNs,omitempty"`
+	Revision   int64        `json:"revision,omitempty"`
+	DerivedFrom *Derivation `json:"derivedFrom,omitempty"`
+	CreatedAt  int64        `json:"createdAt,omitempty"`
 }
 
 // AudioAsset 报告这是否是一个带有效路径的音频素材。
-// 文件是否真实存在由调用方用 os.Stat 检查，模型层保持纯粹。
 func (a Asset) AudioAsset() bool { return a.Type == AssetAudio && a.Path != "" }
+
+// SourceTimeNS 将原始流的 PTS 转为纳秒。调用方随后减去 MediaTimebase.OriginNS
+// 即得到项目时间。无效 time_base 返回 false，不进行近似猜测。
+func (s StreamInfo) SourceTimeNS(pts int64) (int64, bool) {
+	if s.TimeBaseNum <= 0 || s.TimeBaseDen <= 0 {
+		return 0, false
+	}
+	// 拆分整数与余数，避免 pts * numerator * 1e9 的中间溢出。
+	// big.Int 保证极端长素材和非标准 time_base 仍然精确。
+	n := new(big.Int).SetInt64(pts)
+	n.Mul(n, big.NewInt(s.TimeBaseNum))
+	n.Mul(n, big.NewInt(1_000_000_000))
+	d := big.NewInt(s.TimeBaseDen)
+	q, r := new(big.Int), new(big.Int)
+	q.QuoRem(n, d, r)
+	if new(big.Int).Abs(r).Cmp(new(big.Int).Rsh(new(big.Int).Set(d), 1)) >= 0 {
+		if n.Sign() >= 0 { q.Add(q, big.NewInt(1)) } else { q.Sub(q, big.NewInt(1)) }
+	}
+	if !q.IsInt64() { return 0, false }
+	return q.Int64(), true
+}
