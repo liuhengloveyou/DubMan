@@ -71,7 +71,7 @@ func Probe(ctx context.Context, path, ffprobePath string) (ProbeResult, error) {
 	}
 	cmd := exec.CommandContext(ctx, ffprobePath,
 		"-v", "error",
-		"-show_entries", "format=format_name,start_time,duration,size:stream=index,codec_type,codec_name,time_base,start_pts,start_time,duration_ts,duration,avg_frame_rate,r_frame_rate,width,height,pix_fmt,sample_rate,channels,channel_layout,bit_rate,bits_per_sample,disposition:stream_tags=language",
+		"-show_entries", "format=format_name,start_time,duration,size:stream=index,codec_type,codec_name,time_base,start_pts,start_time,duration_ts,duration,avg_frame_rate,r_frame_rate,width,height,pix_fmt,sample_rate,channels,channel_layout,bit_rate,bits_per_sample,disposition:stream_disposition=default:stream_tags=language",
 		"-of", "json", path,
 	)
 	raw, err := cmd.Output()
