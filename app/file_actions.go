@@ -140,6 +140,7 @@ func (a *app) importVideo() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Title:       "导入视频",
 			ButtonLabel: "导入",
+			Multiple:    true,
 			Filters: []mygo.FileFilter{{
 				Name:       "视频",
 				Extensions: []string{"mp4", "mov", "m4v", "mkv", "webm", "avi", "flv", "ts", "mpg", "mpeg", "wmv", "3gp", "mxf"},
