@@ -259,6 +259,9 @@ func (a *app) probeImportedProject(id, path string) {
 				}
 			})
 			ctx.Toast(fmt.Sprintf("媒体探测完成：%d 条视频流、%d 条音频流", countAssetType(assets, model.AssetVideo), countAssetType(assets, model.AssetAudio)))
+			// 探测完成后自动开始全量分析：原声分析 → 识别台词。
+			// 用户不用再手动点两个按钮；失败会给出真实错误，可重试。
+			ctx.Post(func() { a.runFullAnalysis() })
 		})
 	}()
 }

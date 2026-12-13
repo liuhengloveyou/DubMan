@@ -42,7 +42,7 @@ func TestApplyRecognitionReplacesLinesAndKeepsVoices(t *testing.T) {
 	if got.Speakers[0].ID != "s1" || got.Speakers[0].Name != "测试说话人" || got.Speakers[0].VoiceID != "v1" {
 		t.Fatalf("existing speaker not preserved: %#v", got.Speakers[0])
 	}
-	if got.Speakers[1].ID != "s2" || got.Speakers[1].Name != "说话人 2" {
+	if got.Speakers[1].ID != "s2" || got.Speakers[1].Name != "说话人2" {
 		t.Fatalf("new speaker = %#v", got.Speakers[1])
 	}
 	if len(got.Lines) != 2 {
@@ -92,7 +92,7 @@ func TestRecognizeWithExistingLinesWarnsBeforeReplacing(t *testing.T) {
 
 	tt := ui.NewTester(a.view, 1240, 800)
 	tt.Frame()
-	if err := tt.Click("自动识别"); err != nil {
+	if err := tt.Click("自动分析"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -201,11 +201,10 @@ func TestStartRecognitionFillsProjectFromEngine(t *testing.T) {
 	}
 }
 
-
 func TestRecognitionAudioSourcePrefersDefaultAndMapsStreamStart(t *testing.T) {
 	p := project{
 		Timebase: model.MediaTimebase{
-			OriginNS: 500_000_000,
+			OriginNS:      500_000_000,
 			AudioAssetIDs: []string{"audio-1", "audio-2"},
 		},
 		Assets: []model.Asset{
@@ -213,7 +212,7 @@ func TestRecognitionAudioSourcePrefersDefaultAndMapsStreamStart(t *testing.T) {
 			{ID: "audio-2", Type: model.AssetAudio, Stream: model.StreamInfo{Index: 4, StartTimeNS: 1_250_000_000, Default: true}},
 		},
 	}
-	index, offset, ok := recognitionAudioSource(p)
+	index, offset, ok := recognitionAudioSource(p, "")
 	if !ok || index != 4 || offset != 750_000_000 {
 		t.Fatalf("selected stream = %d, offset = %d, ok = %v", index, offset, ok)
 	}
@@ -227,7 +226,7 @@ func TestRecognitionAudioSourceFallsBackToFirstImportedStream(t *testing.T) {
 			{ID: "audio-2", Type: model.AssetAudio, Stream: model.StreamInfo{Index: 5, StartTimeNS: 0}},
 		},
 	}
-	index, offset, ok := recognitionAudioSource(p)
+	index, offset, ok := recognitionAudioSource(p, "")
 	if !ok || index != 2 || offset != 300_000_000 {
 		t.Fatalf("selected stream = %d, offset = %d, ok = %v", index, offset, ok)
 	}

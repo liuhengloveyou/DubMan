@@ -173,20 +173,13 @@ func (a *app) scriptHeader() {
 			ui.Text(func() string { return fmt.Sprintf("%d", len(a.currentGet().Lines)) }).
 				Style(s.FontSize(fsCaption), s.TextColor(ink3))
 			ui.Box().Style(s.Grow(1))
+			a.autoAnalyzeButton()
 			ui.Show(func() bool {
-				p := a.currentGet()
-				return p.MediaProbeStatus == "ready" && len(p.Timebase.AudioAssetIDs) > 0
+				return !a.fullAnalysisRunning() && audioAnalysisStatus(a.currentGet()) != ""
 			}, func() {
-				a.audioAnalysisHeaderButton()
-			})
-			ui.Show(func() bool { return a.audioAnalysisWorking.Get() }, func() {
-				ui.Text(a.audioAnalysisStage.Get()).Style(s.FontSize(fsMicro), s.TextColor(ink3))
-			})
-			ui.Show(func() bool { return audioAnalysisStatus(a.currentGet()) != "" }, func() {
 				ui.Text(func() string { return audioAnalysisStatus(a.currentGet()) }).
 					Style(s.FontSize(fsMicro), s.TextColor(ink3))
 			})
-			a.recognizeHeaderButton()
 		})
 }
 

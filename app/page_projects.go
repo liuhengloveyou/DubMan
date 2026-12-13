@@ -217,14 +217,6 @@ func (a *app) projectCard(p project) {
 				ui.Text(func() string {
 					return fmt.Sprintf("%d 位说话人 · %d 句台词 · %s", len(p.Speakers), len(p.Lines), p.Updated)
 				}).Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoWrap(true))
-
-				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.Box().Style(s.Grow(1)).Children(func() {
-						ui.ProgressBar(p.Progress()).Style(s.Width(s.Fill), s.Height(4))
-					})
-					ui.Text(fmt.Sprintf("%d%%", int(p.Progress()*100+0.5))).
-						Style(s.FontSize(fsCaption), s.FontWeight(s.Medium), s.TextColor(ink2), s.NoShrink(true))
-				})
 			})
 		})
 }

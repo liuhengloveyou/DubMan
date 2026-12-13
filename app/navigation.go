@@ -32,6 +32,12 @@ func (a *app) openProject(id string) {
 	// 旧版本轨可能带着上一个对齐算法留下的重叠片段（例如升级前全部 L3
 	// 溢出）；打开项目时按当前算法重排并重建受影响版本的试听音频。
 	a.healOpenProject()
+	// 恢复该项目上次使用的识别音轨；没有记录时清空（回落到 Default 流）。
+	if p, ok := findProject(a.projects.Peek(), id); ok {
+		a.recognizeAudioAssetID.Set(p.Settings.RecognizeAudioAssetID)
+	} else {
+		a.recognizeAudioAssetID.Set("")
+	}
 }
 
 func (a *app) closeProject() {

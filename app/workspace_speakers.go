@@ -33,7 +33,7 @@ func (a *app) addSpeaker() {
 	cur := a.currentPeek()
 	id := fmt.Sprintf("s%d", len(cur.Speakers)+1)
 	a.update(func(p *project) {
-		p.Speakers = append(p.Speakers, speaker{ID: id, Name: fmt.Sprintf("说话人 %d", len(p.Speakers)+1), Color: len(p.Speakers) % len(speakerColors)})
+		p.Speakers = append(p.Speakers, speaker{ID: id, Name: fmt.Sprintf("说话人%d", len(p.Speakers)+1), Color: len(p.Speakers) % len(speakerColors)})
 	})
 	// 新角色直接切到它的标签页：下一步就是给它选声音。
 	a.scriptRole.Set(id)

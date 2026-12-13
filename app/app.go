@@ -15,14 +15,14 @@ import (
 	"DubMan/internal/history"
 	"DubMan/internal/jobs"
 	"DubMan/internal/media"
-	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
 	"DubMan/internal/platform"
 	"DubMan/internal/playback"
+	"DubMan/internal/playback/mixer"
+	"DubMan/internal/playback/timeline"
 	"DubMan/internal/playhead"
 	"DubMan/internal/render"
 	"DubMan/internal/store"
-	"DubMan/internal/playback/timeline"
 	"DubMan/internal/voicerec"
 	mediaPlayer "DubMan/player"
 
@@ -42,37 +42,39 @@ const (
 )
 
 type app struct {
-	store              *store.Store
-	engine             engine.Service
-	media              *media.Service
-	timelineMixer      mixer.Mixer
-	playback           *playback.Controller // 视频、原声与配音轨的唯一播放入口
-	audition            *playback.Controller // 独立样本试听，不替换视频会话
+	store                    *store.Store
+	engine                   engine.Service
+	media                    *media.Service
+	timelineMixer            mixer.Mixer
+	playback                 *playback.Controller // 视频、原声与配音轨的唯一播放入口
+	audition                 *playback.Controller // 独立样本试听，不替换视频会话
 	resumeVideoAfterAudition bool
-	jobs               *jobs.Queue          // 所有模型任务的唯一入口（方案 §15）
-	history            *history.Stack       // 唯一的撤销/重做入口（方案 §9.5）
-	aligner            *takeAligner         // 逐句配音的自动时长对齐（方案 §7.4）
-	downloader         *download.Downloader
-	recorder           voicerec.Recorder
-	userData           string
-	engineState        *ui.Signal[string]
-	engineError        *ui.Signal[string]
-	modelID            *ui.Signal[string]
-	modelPath          *ui.Signal[string]
-	modelDialogOpen    *ui.Signal[bool]
-	modelAvailable     *ui.Signal[bool]
-	modelAvailableIDs  *ui.Signal[[]string]
-	modelError         *ui.Signal[string]
-	modelErrorID       *ui.Signal[string]
-	engineDevices      *ui.Signal[[]engine.Device]
-	modelProgress      *ui.Signal[string]
-	modelProgressRatio *ui.Signal[float64]
-	downloadModelID    *ui.Signal[string]
+	jobs                     *jobs.Queue    // 所有模型任务的唯一入口（方案 §15）
+	history                  *history.Stack // 唯一的撤销/重做入口（方案 §9.5）
+	aligner                  *takeAligner   // 逐句配音的自动时长对齐（方案 §7.4）
+	downloader               *download.Downloader
+	recorder                 voicerec.Recorder
+	userData                 string
+	engineState              *ui.Signal[string]
+	engineError              *ui.Signal[string]
+	modelID                  *ui.Signal[string]
+	modelPath                *ui.Signal[string]
+	modelDialogOpen          *ui.Signal[bool]
+	modelAvailable           *ui.Signal[bool]
+	modelAvailableIDs        *ui.Signal[[]string]
+	modelError               *ui.Signal[string]
+	modelErrorID             *ui.Signal[string]
+	engineDevices            *ui.Signal[[]engine.Device]
+	modelProgress            *ui.Signal[string]
+	modelProgressRatio       *ui.Signal[float64]
+	downloadModelID          *ui.Signal[string]
 	// 自动识别：把视频音轨转写成台词和角色。模型与 TTS/VC 分开记录，
 	// 但都通过同一个本地引擎服务进程按需加载。
-	asrModelID             *ui.Signal[string]
-	asrModelPath           *ui.Signal[string]
-	recognizeOpen          *ui.Signal[bool]
+	asrModelID    *ui.Signal[string]
+	asrModelPath  *ui.Signal[string]
+	recognizeOpen *ui.Signal[bool]
+	// recognizeAudioAssetID 是识别使用的音轨 Asset ID；空表示默认流。
+	recognizeAudioAssetID  *ui.Signal[string]
 	recognizing            *ui.Signal[bool]
 	recognizeStage         *ui.Signal[string]
 	recognizeError         *ui.Signal[string]
@@ -109,24 +111,24 @@ type app struct {
 	openID   *ui.Signal[string]
 	darkMode *ui.Signal[bool]
 
-	selSpeaker        *ui.Signal[string]
-	selLine           *ui.Signal[int]
-	scriptRole        *ui.Signal[string]  // 台词面板当前查看的角色：all 或说话人 ID
-	nowLine           *ui.Signal[int]     // 播放头所在的台词，用于高亮
-	scriptScroll      *ui.ScrollState     // 右侧台词表的滚动位置
-	timelineScroll    *ui.ScrollState     // 底部时间轴的横向/纵向滚动位置
-	timelineZoom      *ui.Signal[float64] // 时间轴缩放倍数
-	playhead          *ui.Signal[float64]
-	playheadTrack     *playhead.Tracker // 播放头显示插值，不是同步时钟（§11.3）
-	player            *ui.Signal[*mediaPlayer.Player]
-	playerPath        string // 当前 Player 打开的原始视频源
+	selSpeaker           *ui.Signal[string]
+	selLine              *ui.Signal[int]
+	scriptRole           *ui.Signal[string]  // 台词面板当前查看的角色：all 或说话人 ID
+	nowLine              *ui.Signal[int]     // 播放头所在的台词，用于高亮
+	scriptScroll         *ui.ScrollState     // 右侧台词表的滚动位置
+	timelineScroll       *ui.ScrollState     // 底部时间轴的横向/纵向滚动位置
+	timelineZoom         *ui.Signal[float64] // 时间轴缩放倍数
+	playhead             *ui.Signal[float64]
+	playheadTrack        *playhead.Tracker // 播放头显示插值，不是同步时钟（§11.3）
+	player               *ui.Signal[*mediaPlayer.Player]
+	playerPath           string // 当前 Player 打开的原始视频源
 	playerSourceIdentity string // 视频与外部音轨集合签名；切换选择不改变它
-	playbackIdentity string // 当前视频源/外部音轨集合及选中音轨签名
-	playbackError    *ui.Signal[string]
-	muxer             export.Muxer
-	audioPlayer       *ui.Signal[*mediaPlayer.Player]
-	audioPlayingLabel *ui.Signal[string] // 正在播的音频标签（声音样本 / 克隆试听…），空表示没在播
-	generating        *ui.Signal[bool]
+	playbackIdentity     string // 当前视频源/外部音轨集合及选中音轨签名
+	playbackError        *ui.Signal[string]
+	muxer                export.Muxer
+	audioPlayer          *ui.Signal[*mediaPlayer.Player]
+	audioPlayingLabel    *ui.Signal[string] // 正在播的音频标签（声音样本 / 克隆试听…），空表示没在播
+	generating           *ui.Signal[bool]
 
 	query       *ui.Signal[string]
 	voiceDetail *ui.Signal[*voice]
@@ -142,6 +144,8 @@ type app struct {
 
 	projectDeleteAsk *ui.Signal[bool]
 	projectDeleteID  string
+
+	projectInfoOpen *ui.Signal[bool]
 
 	cloneOpen       *ui.Signal[bool]
 	closingClone    bool
@@ -270,6 +274,7 @@ func newApp() *app {
 
 		projectDeleteAsk: ui.NewSignal(false),
 		projectDeleteID:  "",
+		projectInfoOpen:  ui.NewSignal(false),
 
 		cloneOpen:         ui.NewSignal(false),
 		cloneStep:         ui.NewSignal(0),
@@ -325,30 +330,31 @@ func newApp() *app {
 		exportWorking: ui.NewSignal(false),
 		exportRatio:   ui.NewSignal(0.0),
 
-		engineState:        ui.NewSignal("尚未探测"),
-		engineError:        ui.NewSignal(""),
-		modelID:            ui.NewSignal("cosyvoice3_q8_0"),
-		modelPath:          ui.NewSignal(""),
-		modelDialogOpen:    ui.NewSignal(false),
-		modelAvailable:     ui.NewSignal(false),
-		modelAvailableIDs:  ui.NewSignalFunc([]string(nil), nil),
-		modelError:         ui.NewSignal(""),
-		modelErrorID:       ui.NewSignal(""),
-		engineDevices:      ui.NewSignalFunc([]engine.Device(nil), nil),
-		modelProgress:      ui.NewSignal(""),
-		modelProgressRatio: ui.NewSignal(0.0),
-		downloadModelID:    ui.NewSignal(""),
-		asrModelID:         ui.NewSignal(""),
-		asrModelPath:       ui.NewSignal(""),
-		recognizeOpen:      ui.NewSignal(false),
-		recognizing:        ui.NewSignal(false),
-		recognizeStage:     ui.NewSignal(""),
-		recognizeError:     ui.NewSignal(""),
-		audioAnalysisWorking: ui.NewSignal(false),
-		audioAnalysisStage: ui.NewSignal(""),
-		samplePath:         ui.NewSignal(""),
-		sampleInfo:         ui.NewSignal(""),
-		samplePeaks:        ui.NewSignalFunc([]media.Peak(nil), nil),
+		engineState:           ui.NewSignal("尚未探测"),
+		engineError:           ui.NewSignal(""),
+		modelID:               ui.NewSignal("cosyvoice3_q8_0"),
+		modelPath:             ui.NewSignal(""),
+		modelDialogOpen:       ui.NewSignal(false),
+		modelAvailable:        ui.NewSignal(false),
+		modelAvailableIDs:     ui.NewSignalFunc([]string(nil), nil),
+		modelError:            ui.NewSignal(""),
+		modelErrorID:          ui.NewSignal(""),
+		engineDevices:         ui.NewSignalFunc([]engine.Device(nil), nil),
+		modelProgress:         ui.NewSignal(""),
+		modelProgressRatio:    ui.NewSignal(0.0),
+		downloadModelID:       ui.NewSignal(""),
+		asrModelID:            ui.NewSignal(""),
+		asrModelPath:          ui.NewSignal(""),
+		recognizeOpen:         ui.NewSignal(false),
+		recognizeAudioAssetID: ui.NewSignal(""),
+		recognizing:           ui.NewSignal(false),
+		recognizeStage:        ui.NewSignal(""),
+		recognizeError:        ui.NewSignal(""),
+		audioAnalysisWorking:  ui.NewSignal(false),
+		audioAnalysisStage:    ui.NewSignal(""),
+		samplePath:            ui.NewSignal(""),
+		sampleInfo:            ui.NewSignal(""),
+		samplePeaks:           ui.NewSignalFunc([]media.Peak(nil), nil),
 	}
 	// 历史栈上限遵循方案 §9.5：200 条 / 64MB，超出淘汰最早的命令并
 	// 触发墓碑清理（清理前复核引用关系）。
@@ -490,7 +496,9 @@ func (a *app) View() { a.view() }
 func (a *app) Close() error {
 	a.cancelGeneration()
 	a.cancelRecognition()
-	if a.audioAnalysisCancel != nil { a.audioAnalysisCancel() }
+	if a.audioAnalysisCancel != nil {
+		a.audioAnalysisCancel()
+	}
 	a.closeClone()
 	a.cancelTTS()
 	a.stopTTSSample()

@@ -12,15 +12,17 @@ import (
 // recognizeDialog 是「自动识别台词」的确认/进度/下载引导弹窗。
 // 模型缺失时在同一流程里下载并继续识别，不让用户跳去设置页再回来。
 func (a *app) recognizeDialog() {
-	// 弹窗被遮罩或 Esc 关掉时，取消正在进行的识别；模型下载继续，
-	// 避免一次误关就让后台任务悄悄替换台词。
+	// 模态保护：识别进行中或模型下载中时，点面板外或 Esc 的关闭请求
+	// 会被拒绝（把 open 拨回 true），弹窗保持原样、内容不重建。
+	// 空闲时的点外关闭放行，保持普通弹窗的轻量交互。
+	// 识别中的取消只能通过弹窗里的「取消识别」按钮显式触发。
 	ui.Watch(a.recognizeOpen.Get, func(open, was bool) {
+		if was && !open && a.workRefusesDialogClose() {
+			a.recognizeOpen.Set(true)
+			return
+		}
 		if was && !open {
 			a.recognizeAfterDownload = false
-			if a.recognizing.Peek() {
-				a.cancelRecognition()
-				a.recognizeStage.Set("")
-			}
 		}
 	})
 
@@ -87,17 +89,18 @@ func (a *app) recognizeDialog() {
 				s.BorderWidth(1, 0, 0, 0), s.BorderColor(line2)).Children(func() {
 			ui.Text(func() string { return a.recognizeFooterHint() }).
 				Style(s.FontSize(fsMicro), s.TextColor(ink3), s.Grow(1), s.MaxLines(2), s.LineHeight(1.4))
-			ui.Button("").
-				Label(func() string {
-					switch {
-					case a.recognizing.Get():
-						return "取消识别"
-					case a.recognitionDownloadingGet():
-						return "关闭窗口"
-					default:
-						return "取消"
-					}
-				}).
+			cancelLabel := func() string {
+				switch {
+				case a.recognizing.Get():
+					return "取消识别"
+				case a.recognitionDownloadingGet():
+					return "关闭窗口"
+				default:
+					return "取消"
+				}
+			}
+			ui.Button(cancelLabel).
+				Tooltip(cancelLabel).
 				OnClick(a.closeRecognitionDialog).
 				Style(s.Padding(6, 12), s.FontSize(fsCaption))
 			a.recognizePrimaryButton()
@@ -105,21 +108,119 @@ func (a *app) recognizeDialog() {
 	})
 }
 
+// workRefusesDialogClose 报告弹窗是否正在执行不允许误关的工作。
+func (a *app) workRefusesDialogClose() bool {
+	return a.recognizing.Peek() || a.recognitionDownloadingGet()
+}
+
 func (a *app) recognizeProjectRow() {
-	ui.Row().
-		Style(s.Padding(9, 11), s.Gap(10), s.Align(s.Center), s.Radius(9),
-			s.Background(surfaceSubtle), s.BorderWidth(1), s.BorderColor(rule)).
-		Children(func() {
-			ui.Icon(icoFilm).Style(s.Width(16), s.Height(16), s.TextColor(ink3), s.NoShrink(true))
-			ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
-				ui.Text(func() string { return a.currentGet().Video }).
-					Style(s.FontSize(fsCaption), s.FontWeight(s.Medium), s.TextColor(ink), s.MaxLines(1), s.Ellipsis("…"))
-				ui.Text(func() string {
-					p := a.currentGet()
-					return fmt.Sprintf("%s · 视频音轨", model.FmtDuration(p.Duration))
-				}).Style(s.FontSize(fsMicro), s.TextColor(ink3))
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		ui.Row().
+			Style(s.Padding(9, 11), s.Gap(10), s.Align(s.Center), s.Radius(9),
+				s.Background(surfaceSubtle), s.BorderWidth(1), s.BorderColor(rule)).
+			Children(func() {
+				ui.Icon(icoFilm).Style(s.Width(16), s.Height(16), s.TextColor(ink3), s.NoShrink(true))
+				ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
+					ui.Text(func() string { return a.currentGet().Video }).
+						Style(s.FontSize(fsCaption), s.FontWeight(s.Medium), s.TextColor(ink), s.MaxLines(1), s.Ellipsis("…"))
+					ui.Text(func() string {
+						p := a.currentGet()
+						return fmt.Sprintf("%s · 视频音轨", model.FmtDuration(p.Duration))
+					}).Style(s.FontSize(fsMicro), s.TextColor(ink3))
+				})
+				ui.Show(func() bool { return a.fullAnalysisStage() == "" }, func() {
+					rowActionIcon("项目信息与设置", icoInfo, func() { a.projectInfoOpen.Set(true) })
+				})
+			})
+		// 多音轨视频：让用户指定识别哪条音轨；默认是容器的 Default 流。
+		ui.Show(func() bool {
+			return len(a.currentGet().Timebase.AudioAssetIDs) > 1
+		}, func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text("识别音轨").Style(s.FontSize(fsMicro), s.TextColor(ink3), s.NoShrink(true))
+				a.recognizeAudioTrackSelect().Style(s.Grow(1), s.FontSize(fsCaption))
 			})
 		})
+	})
+}
+
+// recognizeAudioTrackSelect 列出项目的全部原始音轨，按容器里的流顺序命名。
+// 选择写入 recognizeAudioAssetID，并持久化为项目设置，下次识别继续使用。
+func (a *app) recognizeAudioTrackSelect() ui.Element {
+	cur := a.currentGet()
+	options := []trackOption{}
+	for _, id := range cur.Timebase.AudioAssetIDs {
+		asset, ok := cur.AssetByID(id)
+		if !ok {
+			continue
+		}
+		name := fmt.Sprintf("音轨 %d", asset.Stream.Index)
+		if asset.Stream.Language != "" {
+			name += " · " + asset.Stream.Language
+		}
+		if asset.Stream.Channels > 0 {
+			name += fmt.Sprintf(" · %d 声道", asset.Stream.Channels)
+		}
+		if asset.Stream.Default {
+			name += " · 默认"
+		}
+		options = append(options, trackOption{assetID: asset.ID, name: name})
+	}
+	// 选中项与项目持久化选择对齐；没有记录时选 Default 流。
+	selected := a.recognizeAudioAssetID.Get()
+	if selected == "" || !containsTrackOption(options, selected) {
+		for _, o := range options {
+			if asset, ok := cur.AssetByID(o.assetID); ok && asset.Stream.Default {
+				selected = o.assetID
+				break
+			}
+		}
+		if selected == "" && len(options) > 0 {
+			selected = options[0].assetID
+		}
+	}
+	sel := ui.NewSignal(selected)
+	names := make([]string, len(options))
+	for i, o := range options {
+		names[i] = o.name
+	}
+	element := ui.SelectNamed(sel, names, func(value string) string { return value })
+	// 选择信号变化时写入 app 状态；Select 直接以名字为值。
+	ui.Watch(func() string { return sel.Get() }, func(_, _ string) {
+		value := sel.Peek()
+		for _, o := range options {
+			if o.name == value && o.assetID != a.recognizeAudioAssetID.Peek() {
+				a.setRecognizeAudioAsset(o.assetID)
+				return
+			}
+		}
+	})
+	return element
+}
+
+// trackOption 是识别音轨选择的一项：Asset ID 与展示名。
+type trackOption struct {
+	assetID string
+	name    string
+}
+
+func containsTrackOption(options []trackOption, id string) bool {
+	for _, o := range options {
+		if o.assetID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// setRecognizeAudioAsset 记录识别使用的音轨；保存进项目设置以便下次沿用。
+func (a *app) setRecognizeAudioAsset(assetID string) {
+	a.recognizeAudioAssetID.Set(assetID)
+	a.update(func(p *project) {
+		if p.Settings.RecognizeAudioAssetID != assetID {
+			p.Settings.RecognizeAudioAssetID = assetID
+		}
+	})
 }
 
 func (a *app) recognizeProgress() {

@@ -137,6 +137,8 @@ type ProjectSettings struct {
 	FrameRateNum    int64 `json:"frameRateNum,omitempty"`
 	FrameRateDen    int64 `json:"frameRateDen,omitempty"`
 	AudioSampleRate int   `json:"audioSampleRate,omitempty"`
+	// RecognizeAudioAssetID 是用户指定的识别音轨；空表示用容器 Default 流。
+	RecognizeAudioAssetID string `json:"recognizeAudioAssetId,omitempty"`
 }
 
 type Project struct {

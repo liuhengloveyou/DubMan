@@ -20,7 +20,7 @@ import (
 func (a *app) audioAnalysisHeaderButton() ui.Element {
 	return ui.Button("").
 		Label("分析原声").
-		OnClick(a.analyzeSourceAudio).
+		OnClick(func() { a.analyzeSourceAudio(false) }).
 		Disabled(func() bool { return a.audioAnalysisWorking.Get() }).
 		Tooltip("分析项目中的每条原始音轨，不修改原视频或原始音频").
 		Style(
@@ -36,7 +36,9 @@ func (a *app) audioAnalysisHeaderButton() ui.Element {
 		})
 }
 
-func (a *app) analyzeSourceAudio() {
+// analyzeSourceAudio 是原声分析的核心流程；auto 供「自动分析」串联调用
+//（完成后台 自动 开始识别）。
+func (a *app) analyzeSourceAudio(auto bool) {
 	if a.audioAnalysisWorking.Peek() {
 		return
 	}
@@ -62,7 +64,7 @@ func (a *app) analyzeSourceAudio() {
 	a.audioAnalysisJob++
 	job, projectID, videoPath := a.audioAnalysisJob, cur.ID, cur.VideoPath
 	c := ui.Current()
-	a.audioAnalysisWorking.Set(true)
+		a.audioAnalysisWorking.Set(true)
 	a.audioAnalysisStage.Set("正在准备原始音轨…")
 
 	go func() {
@@ -108,6 +110,9 @@ func (a *app) analyzeSourceAudio() {
 			a.audioAnalysisStage.Set("")
 			a.audioAnalysisCancel = nil
 			ui.Current().Toast(fmt.Sprintf("原声分析完成：已分析 %d 条音轨。活动区间是能量候选，不等同于人声识别。", len(results)))
+			if auto {
+				a.startRecognition()
+			}
 		})
 	}()
 }

@@ -48,6 +48,73 @@ func (a *app) recognizeHeaderButton() ui.Element {
 		})
 }
 
+// fullAnalysisRunning 报告「自动分析」是否正在执行（原声分析或识别任一）。
+func (a *app) fullAnalysisRunning() bool {
+	return a.audioAnalysisWorking.Get() || a.recognizing.Get()
+}
+
+// fullAnalysisStage 返回当前阶段文案：分析原声 → 识别台词，供按钮和
+// 旁边的小字显示。空闲时返回空。
+func (a *app) fullAnalysisStage() string {
+	if a.audioAnalysisWorking.Get() {
+		if stage := a.audioAnalysisStage.Get(); stage != "" {
+			return stage
+		}
+		return "正在分析原声…"
+	}
+	if a.recognizing.Get() {
+		if stage := a.recognizeStage.Get(); stage != "" {
+			return stage
+		}
+		return "正在识别台词…"
+	}
+	return ""
+}
+
+// autoAnalyzeButton 是标题栏唯一的分析入口：点击重新分析所有需要
+// 分析/识别的内容（原声分析 → 识别台词）。执行中显示阶段并禁用。
+func (a *app) autoAnalyzeButton() ui.Element {
+	return ui.Button("").
+		Tooltip("重新分析原声并识别台词；已识别的台词会被替换，已绑定的声音尽量保留").
+		Disabled(a.fullAnalysisRunning).
+		Style(
+			s.PaddingX(8), s.PaddingY(4), s.Radius(7), s.Gap(5),
+			s.FontSize(fsMicro), s.FontWeight(s.Medium), s.NoShrink(true),
+			s.Background(accentSoft), s.BorderWidth(0), s.TextColor(accentInk),
+		).
+		Children(func() {
+			ui.Show(func() bool { return !a.fullAnalysisRunning() }, func() {
+				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+					ui.Icon(icoSpark).Style(s.Width(12), s.Height(12), s.TextColor(accentInk))
+					ui.Text("自动分析").Style(s.NoWrap(true))
+				})
+			}, func() {
+				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+					ui.Text(func() string { return a.fullAnalysisStage() }).Style(s.NoWrap(true), s.TextColor(accentInk))
+				})
+			})
+		}).
+		OnClick(func() { a.runFullAnalysis() })
+}
+
+// runFullAnalysis 串联全部分析步骤：原声分析完成后自动开始识别台词。
+// 已在执行时直接打开识别弹窗（展示进度/取消），不重复提交。
+func (a *app) runFullAnalysis() {
+	if a.fullAnalysisRunning() {
+		if a.recognizing.Peek() {
+			a.recognizeOpen.Set(true)
+		}
+		return
+	}
+	cur := a.currentPeek()
+	// 原声分析需要探测完成的音轨；没有就跳过直接识别。
+	if cur.MediaProbeStatus == "ready" && len(cur.Timebase.AudioAssetIDs) > 0 {
+		a.analyzeSourceAudio(true)
+		return
+	}
+	a.recognizeLines()
+}
+
 // recognizeActionButton 是台词面板里的自动识别入口。
 func (a *app) recognizeActionButton() ui.Element {
 	return ui.Button("").
@@ -197,7 +264,7 @@ func (a *app) startRecognition() {
 	job := a.recognizeJob
 	c := ui.Current()
 	projectID, videoPath, duration := cur.ID, cur.VideoPath, cur.Duration
-	audioStreamIndex, audioOffsetNS, hasAudioAsset := recognitionAudioSource(cur)
+	audioStreamIndex, audioOffsetNS, hasAudioAsset := recognitionAudioSource(cur, a.recognizeAudioAssetID.Peek())
 
 	go func() {
 		tempDir, err := a.tempDir("asr")
@@ -239,8 +306,14 @@ func (a *app) startRecognition() {
 		segments, turns := engineSegments(tr), engineTurns(tr)
 		if hasAudioAsset && audioOffsetNS != 0 {
 			offset := model.NStoSeconds(audioOffsetNS)
-			for i := range segments { segments[i].Start += offset; segments[i].End += offset }
-			for i := range turns { turns[i].Start += offset; turns[i].End += offset }
+			for i := range segments {
+				segments[i].Start += offset
+				segments[i].End += offset
+			}
+			for i := range turns {
+				turns[i].Start += offset
+				turns[i].End += offset
+			}
 		}
 		result := transcribe.Build(segments, turns, tr.Text, duration)
 		if len(result.Lines) == 0 {
@@ -262,14 +335,25 @@ func (a *app) startRecognition() {
 	}()
 }
 
-// recognitionAudioSource selects the default imported audio stream, falling back to
-// the first stream. The returned offset maps decoded sample zero to project time zero.
-func recognitionAudioSource(p project) (streamIndex int, offsetNS int64, ok bool) {
+// recognitionAudioSource selects the audio stream for recognition:
+// explicitly chosen asset first, then the default stream, then the first.
+// The returned offset maps decoded sample zero to project time zero.
+func recognitionAudioSource(p project, chosenAssetID string) (streamIndex int, offsetNS int64, ok bool) {
+	if chosenAssetID != "" {
+		if asset, found := p.AssetByID(chosenAssetID); found && asset.Type == model.AssetAudio {
+			return asset.Stream.Index, asset.Stream.StartTimeNS - p.Timebase.OriginNS, true
+		}
+	}
 	var first *model.Asset
 	for _, id := range p.Timebase.AudioAssetIDs {
 		asset, found := p.AssetByID(id)
-		if !found || asset.Type != model.AssetAudio { continue }
-		if first == nil { copy := asset; first = &copy }
+		if !found || asset.Type != model.AssetAudio {
+			continue
+		}
+		if first == nil {
+			copy := asset
+			first = &copy
+		}
 		if asset.Stream.Default {
 			return asset.Stream.Index, asset.Stream.StartTimeNS - p.Timebase.OriginNS, true
 		}
@@ -326,7 +410,7 @@ func (a *app) applyRecognition(projectID string, result transcribe.Result) {
 			nextID++
 			speakers[idx] = speaker{
 				ID:    id,
-				Name:  fmt.Sprintf("说话人 %d", idx+1),
+				Name:  fmt.Sprintf("说话人%d", idx+1),
 				Color: idx % len(speakerColors),
 			}
 		}

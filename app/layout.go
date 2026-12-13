@@ -43,6 +43,7 @@ func (a *app) view() {
 		a.voiceDetailDialog()
 		a.voiceDeleteDialog()
 		a.projectDeleteDialog()
+		a.projectInfoDialog()
 		a.hydrateVoicePeaks()
 	})
 }
