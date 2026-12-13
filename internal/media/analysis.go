@@ -3,6 +3,7 @@ package media
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"sort"
@@ -110,7 +111,7 @@ func AnalyzeAudioFile(path string) (AudioAnalysis, error) {
 		}
 		frameCursor += int64(frames)
 		if readErr != nil {
-			if readErr.Error() == "EOF" { break }
+			if errors.Is(readErr, io.EOF) { break }
 			return report, readErr
 		}
 		if n == 0 { return report, errors.New("音频解码器没有推进") }
@@ -125,7 +126,7 @@ func AnalyzeAudioFile(path string) (AudioAnalysis, error) {
 	}
 	report = AudioAnalysis{
 		SampleRate: rate, Channels: channels, SampleFrames: frameCursor,
-		DurationNS: frameCursor * int64(time.Second) / int64(rate),
+		DurationNS: (frameCursor/int64(rate))*int64(time.Second) + (frameCursor%int64(rate))*int64(time.Second)/int64(rate),
 		Peak: peak, RMS: rms, PeakDBFS: db(peak), RMSDBFS: db(rms),
 		ClippedRatio: float64(clipped) / float64(totalSamples),
 		SilenceRatio: float64(silentSamples) / float64(totalSamples),
