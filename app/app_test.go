@@ -22,17 +22,38 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// configureHeadlessAudition keeps app tests independent of the CI machine's
-// physical audio device while exercising the same libmpv Player backend.
+// testAuditionEngine is a deterministic engine seam for UI tests. Playback
+// package tests cover the real libmpv backend; app tests should not depend on
+// native audio devices or a desktop rendering context.
+type testAuditionEngine struct {
+	state player.State
+	position time.Duration
+	duration time.Duration
+}
+
+func (e *testAuditionEngine) Open(string, ...player.OpenOptions) error { e.state = player.StatePaused; return nil }
+func (e *testAuditionEngine) Play() error { e.state = player.StatePlaying; return nil }
+func (e *testAuditionEngine) Pause() error { e.state = player.StatePaused; return nil }
+func (e *testAuditionEngine) Stop() error { e.state = player.StateIdle; return nil }
+func (e *testAuditionEngine) Seek(position time.Duration) error { e.position = position; return nil }
+func (e *testAuditionEngine) SetVolume(float64) error { return nil }
+func (e *testAuditionEngine) SetMuted(bool) error { return nil }
+func (e *testAuditionEngine) SetSpeed(float64) error { return nil }
+func (e *testAuditionEngine) Snapshot() player.Snapshot {
+	return player.Snapshot{State: e.state, Position: e.position, Duration: e.duration}
+}
+func (e *testAuditionEngine) AudioTracks() []player.Track { return nil }
+func (e *testAuditionEngine) AddAudioFile(string) error { return nil }
+func (e *testAuditionEngine) RemoveAudioTrack(int64) error { return nil }
+func (e *testAuditionEngine) SelectAudioTrack(int64) error { return nil }
+func (e *testAuditionEngine) DisableAudioTrack() error { return nil }
+func (e *testAuditionEngine) Close() error { e.state = player.StateIdle; return nil }
+
+// configureHeadlessAudition injects the deterministic engine seam.
 func configureHeadlessAudition(a *app) {
 	a.audition = playback.New(func() playback.Backend {
-		return playback.NewPlayerBackendWithFactory(func(opts player.Options) (playback.PlayerEngine, error) {
-			opts.AudioOutput = "null"
-			instance, err := player.New(opts)
-			if err != nil {
-				return nil, err
-			}
-			return instance, nil
+		return playback.NewPlayerBackendWithFactory(func(player.Options) (playback.PlayerEngine, error) {
+			return &testAuditionEngine{}, nil
 		})
 	})
 }
@@ -469,8 +490,8 @@ func TestVoiceDetailGeneratesClonePreview(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		tt.Frame()
 		if path := a.voicePreviewPath.Peek(); path != "" {
-			if a.audioPlayer.Peek() == nil {
-				t.Fatal("voice preview did not auto-play")
+			if snap := a.audition.Snapshot(); snap.Mode != playback.ModeAudioPreview || snap.State != playback.StatePlaying || a.audioPlayingLabel.Peek() != "克隆试听" {
+				t.Fatalf("voice preview did not auto-play: snapshot=%#v label=%q", snap, a.audioPlayingLabel.Peek())
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {
