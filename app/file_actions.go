@@ -194,6 +194,16 @@ func (a *app) addImportedProject(path string) {
 				current.Duration = duration
 				current.MediaProbeStatus = "ready"
 				current.MediaProbeError = ""
+				current.Settings.AudioSampleRate = 48000
+				for _, asset := range assets {
+					if asset.Type == model.AssetVideo && asset.ID == clock.VideoAssetID {
+						current.Settings.Width = asset.Stream.Width
+						current.Settings.Height = asset.Stream.Height
+						current.Settings.FrameRateNum = asset.Stream.FrameRateNum
+						current.Settings.FrameRateDen = asset.Stream.FrameRateDen
+						break
+					}
+				}
 				if current.Timeline.DurationNS == 0 {
 					current.Timeline.DurationNS = result.DurationNS
 				}
@@ -238,7 +248,7 @@ func importedMediaAssets(path string, probe media.ProbeResult) ([]model.Asset, m
 	}
 	absolute = filepath.Clean(absolute)
 	originNS := probe.StartTimeNS
-	if originNS == 0 {
+	if !probe.HasStartTime {
 		first := true
 		for _, stream := range probe.Streams {
 			if stream.CodecType != "video" && stream.CodecType != "audio" {
