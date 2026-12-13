@@ -34,6 +34,7 @@ func TestSQLiteRoundTrip(t *testing.T) {
 		}},
 		ActiveDubVersionID: "version-1",
 		Settings: model.ProjectSettings{Width: 1920, Height: 1080, FrameRateNum: 30_000, FrameRateDen: 1_001, AudioSampleRate: 48_000},
+		Container: model.MediaContainer{FormatName: "mov,mp4,m4a,3gp,3g2,mj2", StartTimeNS: 200_000_000, DurationNS: 12_500_000_000, FileSize: 987654},
 		Timebase: model.MediaTimebase{Unit: "ns", OriginNS: 200_000_000, VideoAssetID: "video-asset", AudioAssetIDs: []string{"audio-asset"}},
 		MediaProbeStatus: "ready",
 		Assets: []model.Asset{
