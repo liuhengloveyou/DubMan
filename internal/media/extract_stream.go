@@ -114,7 +114,7 @@ func ExtractAudioStream(ctx context.Context, ffmpegPath, sourcePath string, stre
 		SampleRate: rate,
 		Channels: channels,
 		SampleCount: frames,
-		DurationNS: int64(frames) * int64(time.Second) / int64(rate),
+		DurationNS: (frames/int64(rate))*int64(time.Second) + (frames%int64(rate))*int64(time.Second)/int64(rate),
 	}
 	return result, nil
 }

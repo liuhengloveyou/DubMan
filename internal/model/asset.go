@@ -77,6 +77,33 @@ type Derivation struct {
 	TaskID        string `json:"taskId,omitempty"`
 }
 
+// AudioInterval is a half-open interval in the decoded audio stream's local time domain.
+type AudioInterval struct {
+	StartNS int64 `json:"startNs"`
+	EndNS   int64 `json:"endNs"`
+}
+
+// AudioAnalysis stores reproducible signal-level diagnostics for one source stream.
+// Activity intervals are energy candidates, not semantic speech/music classification.
+type AudioAnalysis struct {
+	AnalyzedAt         int64           `json:"analyzedAt,omitempty"`
+	SampleRate         int             `json:"sampleRate,omitempty"`
+	Channels           int             `json:"channels,omitempty"`
+	SampleFrames       int64           `json:"sampleFrames,omitempty"`
+	DurationNS         int64           `json:"durationNs,omitempty"`
+	Peak               float64         `json:"peak,omitempty"`
+	RMS                float64         `json:"rms,omitempty"`
+	PeakDBFS           float64         `json:"peakDbfs,omitempty"`
+	RMSDBFS            float64         `json:"rmsDbfs,omitempty"`
+	NoiseFloorDBFS     float64         `json:"noiseFloorDbfs,omitempty"`
+	ClippedRatio       float64         `json:"clippedRatio,omitempty"`
+	SilenceRatio       float64         `json:"silenceRatio,omitempty"`
+	ActivityRatio      float64         `json:"activityRatio,omitempty"`
+	SilenceIntervals   []AudioInterval `json:"silenceIntervals,omitempty"`
+	ActivityIntervals  []AudioInterval `json:"activityIntervals,omitempty"`
+	Warnings           []string        `json:"warnings,omitempty"`
+}
+
 // Asset 是项目引用的媒体文件或其中一条媒体流。
 // 同一个容器可以有一个视频 Asset 和多个音频 Asset；它们共享原始文件路径，
 // 但以不同 Stream.Index 标识流，不复制、不修改原始文件。
@@ -92,6 +119,7 @@ type Asset struct {
 	ModTimeNS  int64        `json:"modTimeNs,omitempty"`
 	Revision   int64        `json:"revision,omitempty"`
 	DerivedFrom *Derivation `json:"derivedFrom,omitempty"`
+	Analysis    *AudioAnalysis `json:"analysis,omitempty"`
 	CreatedAt  int64        `json:"createdAt,omitempty"`
 }
 
