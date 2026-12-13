@@ -33,6 +33,13 @@ func TestSQLiteRoundTrip(t *testing.T) {
 			Timeline: model.Timeline{DurationNS: 12_500_000_000},
 		}},
 		ActiveDubVersionID: "version-1",
+		Settings: model.ProjectSettings{Width: 1920, Height: 1080, FrameRateNum: 30_000, FrameRateDen: 1_001, AudioSampleRate: 48_000},
+		Timebase: model.MediaTimebase{Unit: "ns", OriginNS: 200_000_000, VideoAssetID: "video-asset", AudioAssetIDs: []string{"audio-asset"}},
+		MediaProbeStatus: "ready",
+		Assets: []model.Asset{
+			{ID: "video-asset", Type: model.AssetVideo, Path: "/videos/clip.mp4", Stream: model.StreamInfo{Index: 0, CodecType: "video", TimeBaseNum: 1, TimeBaseDen: 90_000, StartPTS: 18_000, HasStartPTS: true, FrameRateNum: 30_000, FrameRateDen: 1_001, Width: 1920, Height: 1080}},
+			{ID: "audio-asset", Type: model.AssetAudio, Path: "/videos/clip.mp4", Stream: model.StreamInfo{Index: 1, CodecType: "audio", TimeBaseNum: 1, TimeBaseDen: 48_000, SampleRate: 48_000, Channels: 2}, Audio: &model.AudioFormat{SampleRate: 48_000, Channels: 2, Codec: "aac"}},
+		},
 	}}
 	voices := []model.Voice{{
 		ID: "v1", Name: "声音", Desc: "温和", Lang: "中文", SamplePath: "/voices/v1/ref.wav",
