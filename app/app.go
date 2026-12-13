@@ -120,7 +120,7 @@ type app struct {
 	playbackIdentity string // 当前视频源/外部音轨集合及选中音轨签名
 	playbackError    *ui.Signal[string]
 	muxer             export.Muxer
-	audioPlayer       *ui.Signal[*audio.Player]
+	audioPlayer       *ui.Signal[*mediaPlayer.Player]
 	audioPlayingLabel *ui.Signal[string] // 正在播的音频标签（声音样本 / 克隆试听…），空表示没在播
 	generating        *ui.Signal[bool]
 
