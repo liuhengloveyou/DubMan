@@ -211,7 +211,7 @@ func (a *app) syncAuditionUI(s playback.Snapshot) {
 	}
 	switch s.State {
 	case playback.StatePlaying, playback.StatePaused:
-		a.audioPlayer.Set(a.audition.ActivePlayer())
+		a.audioPlayer.Set(a.audition.ActiveMediaPlayer())
 	case playback.StateIdle, playback.StateError, playback.StateStopping:
 		a.finishAudioAudition(true)
 	}
