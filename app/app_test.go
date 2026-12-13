@@ -830,8 +830,18 @@ func TestGenerationFailureIsVisibleAndRetryable(t *testing.T) {
 		tt.Frame()
 		got, _ := a.currentPeek().LineByID(1)
 		if got.Status == takeFailed {
-			if got.LatestTakeError() == "" || !tt.HasText("重试生成") || !tt.HasText("失败") {
-				t.Fatalf("failed take is not actionable: %#v; UI=%q", got, tt.Texts())
+			if got.LatestTakeError() == "" || !tt.HasText("失败") {
+				t.Fatalf("failed take error is not visible: %#v; UI=%q", got, tt.Texts())
+			}
+			// 重试入口位于每句台词的「更多操作」菜单中。
+			if !tt.HasText("重试生成") {
+				if err := tt.Click("更多操作"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+			}
+			if !tt.HasText("重试生成") {
+				t.Fatalf("failed take has no retry action: %#v; UI=%q", got, tt.Texts())
 			}
 			if err := tt.Click("重试生成"); err != nil {
 				t.Fatal(err)
