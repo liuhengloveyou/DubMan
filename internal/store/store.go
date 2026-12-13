@@ -69,7 +69,7 @@ func Open(userData string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s.%s: %w", column.table, column.name, err)
 		}
 	}
-	if _, err := db.Exec(`UPDATE schema_version SET version=4`); err != nil {
+	if _, err := db.Exec(`UPDATE schema_version SET version=5`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("update schema version: %w", err)
 	}

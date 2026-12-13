@@ -40,12 +40,12 @@ func resolveDurationNS(path string) (int64, error) {
 	return model.SamplesToNS(frames, d.SampleRate()), nil
 }
 
-// MigrateProject 把项目的活动 Take / AudioTracks / 视频字段编译成
+// MigrateProject 把旧项目的 Line.TakePath / AudioTracks / 视频字段迁移成
 // 统一的 Assets + Timeline。它是幂等的：已有 Timeline 的项目原样返回。
 //
 // 规则：
 //   - 原视频 → 一个 video Asset + 视频轨一个从 0 开始的 Clip。
-//   - 已选中的有效 Take→ 一个 audio Asset +
+//   - 已生成的台词（TakeReady 且 TakePath 非空）→ 一个 audio Asset +
 //     对应说话人配音轨上一个 Clip，时长取文件真实时长。
 //   - 旧的每条 AudioTrack → 一个 audio Asset + 一条独立音轨，
 //     文件保留不重新生成。

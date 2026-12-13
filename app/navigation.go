@@ -117,7 +117,6 @@ func (a *app) cancelGeneration() {
 		for j := range list[i].Lines {
 			if list[i].Lines[j].Status == takeWorking {
 				list[i].Lines[j].Status = takePending
-				list[i].Lines[j].TakeError = ""
 			}
 		}
 	}

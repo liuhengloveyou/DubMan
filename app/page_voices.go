@@ -800,16 +800,20 @@ func (a *app) deleteVoice(id string) {
 				projs[i].Speakers[j].VoiceID = ""
 			}
 		}
-		// 用这个声音生成的台词回到待生成，避免“没有声音却有成品”。
+		// 用这个声音生成的 Take 保留为历史记录，但不再作为当前活动候选。
 		for j := range projs[i].Lines {
-			if projs[i].Lines[j].TakeVoice == id {
-				projs[i].Lines[j].Status = takePending
-				projs[i].Lines[j].TakeVoice = ""
-				projs[i].Lines[j].TakePath = ""
-				projs[i].Lines[j].TakeDuration = 0
-				projs[i].Lines[j].TakeError = ""
+			ln := &projs[i].Lines[j]
+			for k := range ln.Takes {
+				if ln.Takes[k].VoiceID == id {
+					ln.Takes[k].Stale = true
+					if ln.Takes[k].ID == ln.ActiveTakeID {
+						ln.ActiveTakeID = ""
+						ln.Status = takePending
+					}
+				}
 			}
 		}
+		a.syncTakesToTimeline(&projs[i])
 	}
 	a.projects.Set(projs)
 	a.persist()

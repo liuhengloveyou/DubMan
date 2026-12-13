@@ -140,7 +140,7 @@ func TestManualLineCreation(t *testing.T) {
 		t.Fatalf("line count = %d, want %d", got, before+1)
 	}
 	ln, _ := a.currentPeek().LineByID(before + 1)
-	if ln.Status != takePending || ln.Text != "" || ln.TakePath != "" {
+	if ln.Status != takePending || ln.Text != "" || len(ln.Takes) != 0 || ln.ActiveTakeID != "" {
 		t.Fatalf("new line contains invented/generated data: %#v", ln)
 	}
 }
@@ -698,10 +698,9 @@ func TestGenerationUsesEngineAndPersistsRealWAV(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		tt.Frame()
 		if got, _ := a.currentPeek().LineByID(1); got.Status == takeReady {
-			if got.TakePath == "" {
-				t.Fatal("ready line has no take path")
-			}
-			data, err := os.ReadFile(got.TakePath)
+			active, ok := got.ActiveTake()
+			if !ok { t.Fatal("ready line has no active take") }
+			data, err := os.ReadFile(active.Path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -712,7 +711,7 @@ func TestGenerationUsesEngineAndPersistsRealWAV(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if persisted[0].Lines[0].TakePath != got.TakePath {
+			if persisted[0].Lines[0].ActiveTakeID != got.ActiveTakeID {
 				t.Fatalf("take path was not persisted: %#v", persisted[0].Lines[0])
 			}
 			return
@@ -790,7 +789,7 @@ func TestGenerationFailureIsVisibleAndRetryable(t *testing.T) {
 		tt.Frame()
 		got, _ := a.currentPeek().LineByID(1)
 		if got.Status == takeFailed {
-			if got.TakeError == "" || !tt.HasText("重试生成") || !tt.HasText("失败") {
+			if got.LatestTakeError() == "" || !tt.HasText("重试生成") || !tt.HasText("失败") {
 				t.Fatalf("failed take is not actionable: %#v; UI=%q", got, tt.Texts())
 			}
 			if err := tt.Click("重试生成"); err != nil {

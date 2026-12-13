@@ -108,8 +108,8 @@ func referencedPaths(projects []project) map[string]bool {
 			}
 		}
 		for j := range p.Lines {
-			if p.Lines[j].TakePath != "" {
-				referenced[p.Lines[j].TakePath] = true
+			for _, take := range p.Lines[j].Takes {
+				if take.Path != "" { referenced[take.Path] = true }
 			}
 		}
 	}
