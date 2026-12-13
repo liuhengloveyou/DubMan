@@ -467,3 +467,574 @@ Compiler 只编译，不偷偷改变业务内容。
 - 是否影响后续流程及迁移顺序。
 
 审查结论分为：**通过、部分通过、不通过、待实测**。只有完成代码和测试证据后才能标记通过。播放器真实媒体行为、音画同步和最终导出仍需端到端样本验证，不能仅凭静态代码审查宣称通过。
+
+
+---
+
+# 逐流程代码审查记录与修改方案
+
+> 审查基准：`refactor/timeline-playback` 分支，HEAD `287ec76165d56e6a6bde6af33bead9ba41749bb9`。  
+> 本节记录的是对当前代码的静态审查结论；“待实测”表示必须用真实媒体或平台集成测试确认，不能仅凭源码推断。
+
+## A. 审查总览
+
+| 顺序 | 流程 | 当前结论 | 主要风险 |
+|---|---|---|---|
+| 01 | 视频导入 | 不通过 | 导入时没有完整媒体探测；项目时长后置依赖播放器 Snapshot |
+| 02 | 音频提取 | 不通过 | 未显式选择音轨和保留 PTS 映射；线性插值降采样 |
+| 03 | ASR 识别 | 部分通过 | 时间精度降到 100ms；自动合并与时长裁剪不可追溯 |
+| 04 | 说话人识别 | 部分通过 | 重新识别按数组顺序继承角色，身份映射不可靠 |
+| 05 | TTS / 声音克隆 | 部分通过 | WAV 校验已有，但工作 Take 不是不可变版本 |
+| 06 | 逐句试听 | 部分通过 / 待实测 | 独立试听会话已存在，真实 EOF 完整性仍需覆盖测试 |
+| 07 | 静音检测 | 不通过 | 固定能量阈值不能证明无语音；采样时间换算有精度损失 |
+| 08 | 语速对齐 | 不通过 | 对齐边界和节目结束边界耦合；L3 完整语音会被后续 Compiler 截断 |
+| 09 | 时间轴编辑 | 部分通过 | 有移动/裁剪/时长编辑，但被视频时长硬限制 |
+| 10 | 音频混音 | 不通过 | Compiler 和 FFmpeg 都把 Timeline.DurationNS 当输出硬上限 |
+| 11 | 视频回放 | 部分通过 / 待实测 | 单 libmpv 会话正确；音频长于视频时的会话结束和定位未解决 |
+| 12 | 版本管理 | 部分通过 | 已保存版本复制素材，但工作素材删除/覆盖会破坏其他引用 |
+| 13 | 最终导出 | 不通过 | 固定按项目/视频时长封装；导出后没有真实媒体时长与尾部采样验证 |
+
+结论：当前主问题不在单一播放器，而在**媒体时间基未统一、Clip 的有效结束时间没有成为混音输出的依据、导出策略固定裁切到项目时长**。播放器重构应保留，但必须先修复上游时间模型与编译/渲染边界。
+
+## B. 按顺序逐项审查
+
+### 01. 视频导入
+
+**实际调用链**
+
+`app.importVideo → app.addImportedProject → model.ImportedProject`；打开项目后 `app.loadVideo` 打开播放器，并从 Player Snapshot 读取 Duration 更新 `Project.Duration`。工作区还有一个 watcher 会在播放器 Duration 变化时再次更新项目时长。
+
+**已确认问题**
+
+- `model.ImportedProject` 只保存视频路径、名称和空台词集合，没有填充媒体元数据或项目时长。
+- `addImportedProject` 在导入时直接创建并持久化项目，没有先完成媒体探测。
+- `Project.Duration` 的权威来源实际上是播放器 Snapshot，而不是导入时明确选定的视频流。
+- 当前模型没有保存容器时长、视频流时长、帧率、time base、起始 PTS、音频流列表等元信息。
+- 时间轴初始化和旧项目迁移使用 `Project.Duration`，因此媒体时长的异步更新会影响后续时间轴初始化。
+
+**修改方案**
+
+1. 增加 `MediaProbe` / `VideoMetadata` 结构，导入时调用随包 FFprobe（或等价可靠探测接口）。
+2. 分开保存容器时长、视频流时长、每条音频流信息；项目画面时长由选定的视频流决定。
+3. 保存 stream index、codec、time base、start_time、duration_ts、帧率（avg/r_frame rate）、分辨率、声道布局和采样率。
+4. 导入先探测并验证文件，再创建项目；探测失败应明确报错，不创建半初始化项目。
+5. Player Snapshot 只用于播放位置、播放状态和播放会话观察，不再写回覆盖媒体元数据。
+6. 对 VFR 视频，不把平均帧率当作精确时间轴；以 PTS/time base 为媒体时间基，帧率只用于展示和 UI 刻度。
+
+**需要测试**
+
+- MP4/MOV、VFR/CFR、可变时长音轨、无音轨视频、多音轨视频。
+- 视频流时长与容器时长不同、音轨晚起/早结束、负 start_time。
+- 导入后项目元数据稳定，不依赖播放器是否已经打开或 Snapshot 是否已经更新。
+
+**结论：不通过。** 这是后续全部时间映射的基础，必须先补齐。
+
+### 02. 音频提取
+
+**实际调用链**
+
+`app.startRecognition → media.Service.ExtractAudio → audio.NewDecoder → 单声道 PCM WAV → 16kHz ASR`。
+
+**已确认问题**
+
+- `ExtractAudio` 直接把源文件交给音频 Decoder，没有显式指定音轨 stream index。
+- 目前只返回提取后秒数，没有返回源流起始 PTS、时间基、采样映射或完整格式信息。
+- 多声道转单声道只平均前两个声道；对 5.1 等声道布局没有语义化 downmix。
+- 48kHz 到 16kHz 使用线性插值，没有抗混叠低通滤波。
+- 提取音频的第 0 个采样点被默认当作视频时间 0，但没有代码层面的 PTS 映射保证。
+
+**修改方案**
+
+1. 抽象 `ExtractAudioStream(video, streamIndex, targetFormat)`，流索引由导入探测结果和用户/产品选择决定。
+2. 使用 FFmpeg 的高质量重采样器（libswresample/aresample）完成 downmix 与重采样。
+3. 产物记录源流 ID、源 start PTS/time base、目标 sample rate/channels、实际输出 sample count。
+4. 产物提供 `AudioTimeMapping`，明确 ASR sample index 对应的视频时间轴位置。
+5. 原始音轨提取/归档与 ASR 专用 16kHz 单声道文件分离；ASR 派生物可重建，不替代原始音频。
+6. 提取完成后完整解码输出文件并核对帧数、时长和文件完整性。
+
+**需要测试**
+
+- 48k/44.1k/32k 到 16k 的重采样，正弦扫频和高频混叠测试。
+- 单声道、立体声、5.1 downmix；左右声道相位相反等极端素材。
+- 音轨偏移、负 PTS、多音轨选择、视频无音轨、损坏文件。
+- 输出 sample count 与预期映射误差不超过目标采样率下一个采样点。
+
+**结论：不通过。**
+
+### 03. ASR 识别
+
+**实际调用链**
+
+`startRecognition → ExtractAudio → transcribeTask → engineSegments/engineTurns → transcribe.Build → applyRecognition`。
+
+**已确认问题**
+
+- `transcribe.Build` 将时间转换为浮点秒，`finalize` 中再 `round1` 到 100ms。
+- `mergeAdjacent` 对同一说话人、间隔不超过 350ms 的片段自动合并，改变原始分句边界。
+- `finalize` 将超出传入 duration 的时间裁切到 duration；短于 200ms 的句子被强制扩展。
+- 模型原始 segments / turns 没有作为独立原始记录持久化，无法完整追溯模型输出与整理结果的差异。
+- ASR 输入是 16kHz 派生音频，但没有显式的提取时间映射，因此非零起始 PTS 时识别时间可能整体偏移。
+
+**修改方案**
+
+1. 保存原始 ASR response（模型 ID、模型版本、输入 Asset ID、segments、turns、置信度和原始时间戳）。
+2. 引入独立的 `TranscriptRevision` / `LineRevision`；整理后的台词是派生结果，保留来源片段 ID。
+3. 原始时间使用整数采样索引或 rational time base；映射到项目时间轴时才换算为纳秒。
+4. 自动合并、短句修正和边界裁切全部成为可配置整理规则，并记录操作结果；不得静默覆盖原始输出。
+5. 不因视频时长把原始识别结果裁掉；越界数据作为诊断问题，确认时间映射后再修复。
+6. 识别失败或重跑时保留上一版 Transcript，确认新结果后再切换当前版本。
+
+**需要测试**
+
+- 100ms 以下短句、相邻句间隔小于 350ms、相邻句重叠、句子跨越视频尾部。
+- ASR 结果映射到非零 start PTS 的视频。
+- 重跑前后原始记录不丢失，人工修改可追溯。
+
+**结论：部分通过。** 识别主链路可用，但原始数据保真和时间精度不合格。
+
+### 04. 说话人识别
+
+**实际调用链**
+
+`transcribe.Build` 优先使用有文字的 speaker turns；没有时根据句子与 turn 的时间重叠分配说话人。随后 `applyRecognition` 将结果 speaker 数组映射到项目 Speaker。
+
+**已确认问题**
+
+- `applyRecognition` 对已有角色按数组下标复用旧 Speaker，而不是按可验证的身份相似度映射。
+- 重新识别会删除整个项目 `takes/<projectID>` 目录，再替换 Lines。
+- 重新识别代码没有同步清理/重建 AlignmentRecords、工作轨 Clips 和相关 Assets 的完整引用链；旧工作轨可能指向已删除文件或过期 Line ID。
+- 角色拆分、合并、身份不确定时没有显式确认流程。
+
+**修改方案**
+
+1. 保存模型 SpeakerKey 与项目 SpeakerID 的映射记录，不把模型临时 ID 当作永久角色 ID。
+2. 重识别时通过时间重叠、声音特征/人工确认建立映射；不确定则新建待确认角色，不能按数组位置猜测。
+3. 识别结果切换采用 revision 机制；先生成新 Transcript 和新 Line 集合，确认后再原子切换。
+4. 不直接删除旧 Take 目录；先标记旧素材为未引用候选，待引用检查和历史保留策略允许后回收。
+5. 重识别时明确迁移或失效相关 Alignment、工作轨 Clip 和台词关联；不能留悬空引用。
+6. Speaker 合并/拆分需更新关联台词，但不擅自替换声音绑定。
+
+**需要测试**
+
+- 同一视频多次识别说话人顺序变化。
+- 说话人数量增加、减少、合并、拆分。
+- 重识别后旧版本仍可播放、旧素材无悬空引用。
+
+**结论：部分通过。**
+
+### 05. TTS / 声音克隆
+
+**实际调用链**
+
+`runGeneration → synthesizeTask → ValidateWAV → WAVDuration → 写入 takes/<project>/<line>-<voice>.wav → postTakeResult`；随后 `syncTakesToTimeline` 创建 Asset 和工作 Clip。
+
+**已确认正确的部分**
+
+- 引擎返回数据先执行 WAV 基本格式校验。
+- 读取生成 WAV 时长，不直接依赖模型返回的时长。
+- 文件使用 partial 临时文件后再重命名。
+- 保存的音轨版本会复制逐句 WAV，避免后续直接修改原文件时改变已复制的版本素材。
+
+**已确认问题**
+
+- 当前工作 Take 路径按 LineID 和 VoiceID 固定命名；重新生成会清理/覆盖当前文件。
+- `Asset.DurationNS` 有时从 `TakeDuration` 秒数转换，有时再探测文件；真实 sample count、sample rate、channels 没有统一成必需的 AssetInfo。
+- `Asset` 的派生信息主要记录模型与参数签名，模型精确版本、推理配置、生成请求 ID 等不完整。
+- `syncTakesToTimeline` 更新同一 take Asset ID 的路径和时长，旧工作轨引用可能随之变化。
+
+**修改方案**
+
+1. 每次生成产生唯一 TakeID 和不可变文件路径；不以 LineID/VoiceID 固定路径覆盖旧素材。
+2. 对生成结果完整解码，保存 `SampleRate / Channels / SampleCount / Codec / Duration`。
+3. 保存模型版本、推理参数、参考声音 Asset、文本签名、语言、生成请求 ID 和生成时间。
+4. Line 仅保存当前 TakeID；历史版本和 Clip 直接引用不可变 Asset。
+5. 新 Take 成功后原子切换当前引用；失败时保留旧 Take。
+6. 对不足 1 秒等质量规则保留为质量告警或可配置校验，不应把所有短语音都视为损坏。
+
+**需要测试**
+
+- 生成中断、部分 WAV、损坏 WAV、超大 WAV、多采样率输出。
+- 连续重新生成同一句，旧版本素材内容与哈希不变。
+- 项目重开后 Take 和模型元数据仍能追溯。
+
+**结论：部分通过。**
+
+### 06. 逐句试听
+
+**实际调用链**
+
+项目中的独立音频试听走 `playAudio → audition Controller → AudioBackend`；主视频会话由另一个 `playback Controller` 管理。试听开始时按原播放状态暂停视频，结束后按状态恢复。
+
+**已确认正确的部分**
+
+- 样本试听与视频主播放分离，避免试听操作替换主视频 Player。
+- 使用独立 Controller 管理试听会话，具备 generation 防止旧会话回调污染新会话的机制。
+- 播放命令由 Controller 管理，不依赖 UI 自己计时结束。
+
+**尚未证明的部分**
+
+- 逐句播放是否覆盖从 WAV 首帧到真实 EOF 的全部样本。
+- Stop、快速切句、重生成、删除素材、关闭项目时，旧解码器是否全部终止。
+- 当前工作 Take 路径被覆盖时，试听会话是否可能仍打开旧文件句柄。
+- 自动恢复视频的时机是否与试听自然 EOF、用户手动停止完全一致。
+
+**修改方案**
+
+1. 逐句试听直接以不可变 Take Asset 为输入。
+2. 试听会话记录 AssetID/Revision，禁止播放期间原地替换素材。
+3. 自然 EOF、用户 Stop、切换 Take、关闭项目使用明确的会话结束原因。
+4. 试听 UI 显示真实媒体时长与当前播放位置；不能用 Line.End 或定时器决定停止。
+5. 增加真实 WAV EOF 集成测试和快速切换压力测试。
+
+**需要测试**
+
+- 低能量尾音、尾部静音、短句、长句完整播放。
+- 连续切换 20 条、播放中停止、播放中删除/重新生成。
+- 视频原本播放时开始试听，试听自然结束/手动停止/失败后恢复状态正确。
+
+**结论：部分通过；真实音频完整性待实测。**
+
+### 07. 静音检测
+
+**实际调用链**
+
+`takeAligner.valleys → media.MonoPCM → align.DetectValleys`；检测阈值约 -45dBFS，连续低能量达到 120ms 才形成谷；两侧保留 30ms guard。当前 Align 还限制每侧裁剪 150ms、累计不超过素材 20%。
+
+**已确认问题**
+
+- 固定能量阈值不是语音活动检测，不能证明低能量片段没有轻辅音、气声、擦音或尾音。
+- 150ms / 20% 只是保护上限，不能作为“裁剪安全”的依据。
+- `valleys` 使用 `int64(1e9/sampleRate)` 计算单采样纳秒，先做整数除法会产生精度损失。
+- 旧 `media.MixTakes` 还有另一套静音裁剪逻辑，阈值和策略与时间轴对齐并不统一。
+
+**修改方案**
+
+1. 静音检测统一为候选区间，不直接改变素材源文件。
+2. 优先使用 VAD/语音活动模型或多特征判定（短时能量、频谱、连续帧、模型置信度）；能量阈值只做辅助。
+3. 以 sample index 表达候选区间，所有安全边距按采样点计算。
+4. 自动裁剪默认保守；低置信度或边界接近语音时不裁。
+5. 记录每次裁剪的原始范围、候选范围、最终范围、算法版本和置信度，支持一键恢复。
+6. 删除旧混音链中的第二套静音裁剪逻辑；静音处理只在统一的素材/Clip 处理层执行一次。
+
+**需要测试**
+
+- 轻辅音、气声、呼吸、尾音、低音量说话、噪声背景、纯静音、句中停顿。
+- 多采样率下裁剪位置与真实 sample index 一致。
+- 自动裁剪后输出与原素材对比，确保有效语音样本没有丢失。
+
+**结论：不通过。**
+
+### 08. 语速对齐（L0–L3）
+
+**实际调用链**
+
+`alignTargetFor → takeAligner.applyTake → align.Align → AlignmentRecord → placementFromResult → Clip`。
+
+**已确认正确的部分**
+
+- L0/L1/L2/L3 已有独立等级。
+- L3 的算法结果会计算 Overflow，并将素材范围保留为完整语音（扣除候选首尾静音）。
+- 不同说话人的句子不会互相限制；同说话人的下一句会参与目标区间计算。
+- 对齐记录保存源时长、裁剪量、倍率和目标区间。
+
+**已确认问题**
+
+- `alignTargetFor` 把项目 `Timeline.DurationNS` 同时作为句子可占用上限；这把“视频结束”误当成“语音不可越过的边界”。
+- 同说话人下一句起点减 80ms 是布局/冲突建议，但目前写入 `LimitNS` 后被算法当作硬上限。
+- `Align` 注释宣称“绝不与下一句重叠”，但 L3 实际允许越界并标记 Overflow；文档、算法和 UI 语义不一致。
+- 对齐输出 `ResultDurationNS` 是理论值，未以 FFmpeg 变速后的真实输出样本数校准。
+- 后续 Compiler 会按 Timeline.DurationNS 截断 L3 的尾部，因此算法“保留完整音频”的承诺实际不成立。
+
+**修改方案**
+
+1. 把 Alignment Target 拆成 `SpeechWindow`（原片识别区间）、`PreferredEnd`（布局建议结束）、`ConflictBoundary`（冲突参考），不再使用一个硬 `LimitNS` 混合表达。
+2. L0 原速留白；L1 在可接受倍率内适配；L2 允许自然停顿；L3 保留完整素材并产生冲突提示。
+3. 下一句起点和视频末尾都不能作为自动裁掉语音的边界。
+4. 将变速输出真实 sample count 作为 RenderedClip 数据；理论时长只用于编译预估。
+5. 用户可选择移动片段、编辑文本、重新生成或明确裁剪；不能由对齐器替用户做不可逆决定。
+6. 修订对齐算法 Schema，旧 AlignmentRecord 不符合新语义时重新计算。
+
+**需要测试**
+
+- 四种等级、启用/关闭自动对齐、同角色连续句、不同角色重叠。
+- L3 超出下一句、L3 超出视频尾部、末句超过视频数秒。
+- atempo 不同倍率下输出样本数与 RenderPlan 的误差可测。
+
+**结论：不通过。** 这是句尾截断链路的关键上游问题。
+
+### 09. 时间轴编辑
+
+**实际调用链**
+
+`app/timeline_actions.go` 提供 `moveTimelineClip`、`setTimelineClipRange`、`trimTimelineClip`；时间轴 UI 在 `workspace_player.go` 绘制轨道和片段。
+
+**已确认正确的部分**
+
+- Clip 与 Line 的时间分离；移动 Clip 不修改原始识别时间。
+- 左侧裁剪同时推进素材入点和时间轴起点；右侧裁剪改变素材出点。
+- 时间轴有版本递增与 Undo/Redo 入口。
+- 已保存版本的时间轴编辑会重建该版本音频文件。
+
+**已确认问题**
+
+- `moveTimelineClip` 将片段起点限制在 `Timeline.DurationNS - Clip.DurationNS()`，无法移动到视频结束之后。
+- `setTimelineClipRange` 和右侧裁剪也拒绝超过 Timeline.DurationNS 的片段。
+- 时间轴 UI 的总长、视频轨范围和可编辑范围没有独立概念。
+- Clip 的时间轴时长始终由源区间除以倍率推算，不能表达“用户指定目标时长”和“变速后真实输出时长”之间的区别。
+- 编辑器对重叠片段的显示、冲突提示和音轨叠加仍需交互实测。
+
+**修改方案**
+
+1. Timeline 增加独立 Viewport/Content 范围；视频轨结束不限制音频 Clip。
+2. 移动、裁剪、调整速度都允许片段超出视频边界；超出部分明确显示。
+3. 明确区分“改变播放速度”“改变源素材裁剪范围”“设定片段目标长度”三种操作。
+4. Clip 编辑数据使用采样点源范围与时间轴纳秒/时间基；渲染后实际输出帧数单独记录。
+5. 冲突边界只显示为参考标记，不作为 Clip 的编辑硬限制。
+6. 对同轨重叠、跨轨重叠给出明确视觉状态和混音预览。
+
+**需要测试**
+
+- Clip 拖动到视频尾部以外、拖回、左/右裁剪、变速、重叠。
+- Undo/Redo 后素材范围与位置一致。
+- 项目重开后 Clip 的位置和裁剪结果一致。
+
+**结论：部分通过。**
+
+### 10. 音频混音
+
+**实际调用链**
+
+`timelineMixProvider.Mix → timeline.Compiler.CompileAudio → mixer.FFmpeg.Render → buildFilterPlan`。
+
+**已确认问题（核心缺陷）**
+
+- `Compiler.CompileAudio` 将 `tl.DurationNS` 直接写入 `mixer.Config.DurationNS`。
+- Clip 的 `StartNS + DurationNS` 超过 `tl.DurationNS` 时，Compiler 主动计算可见部分并缩短 `SourceOutNS`；起点已经在节目长度外的 Clip 直接跳过。
+- `filter.go` 最终混音固定执行 `apad,atrim=end=cfg.DurationNS`，再次将输出裁到固定节目长度。
+- 因此 L3 即使在对齐层保留完整素材，也会在 Compiler 或 Mixer 被截断。
+- `FFmpeg.Render` 成功只表示命令完成，不代表输出样本覆盖所有启用 Clip。
+- `atempo` 的理论时长和实际输出采样数没有形成逐 Clip 校验记录。
+
+**修改方案**
+
+1. Compiler 先解析所有启用 Clip 的真实素材边界和倍率，生成确定性 RenderPlan。
+2. 计算每个 Clip 的目标结束时间，RenderPlan 的自然内容结束时间取所有启用 Clip 实际结束时间最大值。
+3. `PreviewDuration`、`RenderDuration` 作为独立策略传入；不得从 Timeline.Duration 自动推导裁剪。
+4. 默认 Mixer 输出覆盖全部 Clip，不能以 `Timeline.DurationNS` 做隐式 atrim。
+5. 对每个输入先按源采样点裁剪、变速、重采样、定位、淡入淡出；混音输出后重新解码，核对实际总帧数。
+6. 记录每条 Clip 的输入样本区间、变速参数、理论输出样本数、实际输出样本数、时间轴起止。
+7. 多轨重叠仍由 amix 混合；任何冲突不能被编译器自动删除。
+8. 更新 MixerVersion 和缓存键，旧缓存全部失效。
+
+**需要测试**
+
+- 末句超出 Timeline/Video Duration 1ms、1s、10s。
+- 同轨重叠、跨轨重叠、同一起点、多轨静音/音量。
+- 带可识别尾部 marker 的 WAV，渲染后逐样本检查尾部 marker。
+- atempo 0.5x/0.9x/1.1x/2x 的输出 sample count。
+- 输出 WAV 完整解码、帧数和最后非静音样本校验。
+
+**结论：不通过。** 这是当前句尾被截断的直接根因。
+
+### 11. 视频回放（结合已完成的播放器重构）
+
+**实际调用链**
+
+`app.refreshPreview → playback.Controller.PlayVideo → PlayerBackend → player/libmpv`。外部配音通过同一个 Player 的 external audio track 接入；独立试听由 audition Controller 管理。
+
+**已确认正确的部分**
+
+- 视频、内嵌原声和外部配音由单一 libmpv 会话驱动，保留此架构。
+- 音轨添加、删除、替换、选择通过 PlayerBackend 管理。
+- 播放头以播放器媒体时钟为锚点，UI 插值只负责显示，不再反向控制音频时钟。
+- Controller 使用 generation 管理旧会话回调。
+
+**已确认问题 / 待实测风险**
+
+- `PlayerBackend.DurationNS` 直接返回 libmpv Snapshot.Duration；它不区分画面结束与所选外部音轨结束。
+- Controller 的自然结束由 PlayerBackend 的 OnEndFile 回调触发；是否会在视频结束时先于较长外部音轨结束，需要真实 libmpv 测试。
+- `app.seek` 将位置限制在 `Project.Duration`，无法定位到视频画面结束后的音频尾部。
+- `Project.Duration` 又被播放器 Snapshot 更新，当前没有单独的音频内容结束位置。
+- 外部轨动态更新、切换时钟连续性虽有单元测试，但真实文件在不同平台的行为仍待实测。
+
+**修改方案**
+
+1. 保留单一 libmpv 会话，不恢复双播放器时钟校正。
+2. 增加独立的 `VideoDuration`、`SelectedAudioDuration`、`PreviewDuration` 和 `TimelineContentEnd`。
+3. UI Seek 范围按 PreviewDuration 决定；视频结束后如果采用音频优先预览，画面可以冻结最后一帧。
+4. 先用 libmpv 真实媒体测试确定外部音轨长于视频时的 Duration、EOF 和 seek 行为。
+5. 若 mpv 不可靠支持“视频结束但外部音频继续”，生成预览容器并冻结尾帧，仍由同一个 Player 播放；不新增第二个音频时钟。
+6. EOF 只有在预览策略定义的全部输出媒体结束后才结束会话。
+
+**需要测试**
+
+- 视频 10s + 配音 12s，视频 10s + 配音 8s。
+- Seek 到视频末尾后、音轨切换、Pause/Resume、连续播放 EOF。
+- 多平台 macOS/Windows/Linux，真实 mp4 + 外部 WAV。
+- 旧会话 EOF 回调不得关闭新会话。
+
+**结论：部分通过；外部音轨长于视频的完整行为待实测。**
+
+### 12. 版本管理
+
+**实际调用链**
+
+`buildTrackFromTakes` 将逐句素材复制到版本目录，建立版本 Assets/Clips 和 AudioTrack；`deleteAudioTrack`、`deleteTimelineTrack` 处理版本删除；`rebuildTimelineVersionAudio` 重建版本 WAV 并递增 Asset Revision。
+
+**已确认正确的部分**
+
+- 已保存版本会复制逐句素材，不完全依赖当前 Line.TakePath。
+- 版本轨道与当前逐句工作轨分开。
+- 时间轴版本递增，缓存键包含 TimelineVersion 和素材指纹。
+- 删除版本时会检查部分素材引用关系。
+
+**已确认问题**
+
+- 工作 Take 使用固定路径；重新生成和清理会删除旧文件。
+- `resetTake`、`deleteLine`、`clearTakesForGeneration` 可能删除仍被工作轨 Asset/Clip 或历史状态引用的文件。
+- `applyRecognition` 清理项目 takes 目录，未形成完整的旧 Transcript/Alignment/工作轨引用迁移。
+- `rebuildTimelineVersionAudio` 原地替换版本 WAV；这会改变同一路径的内容，依赖 Revision 和缓存失效，不能视为完全不可变的版本快照。
+- 缺少统一的 Asset 引用计数/可达性回收机制。
+
+**修改方案**
+
+1. Take、AudioAsset、RenderedTrack 全部使用不可变 ID 和不可变文件路径。
+2. 重新生成创建新 Asset，切换当前 Line 引用；不删除旧素材。
+3. Undo/Redo、历史版本、Clip 和导出任务都作为 Asset 引用方。
+4. 文件清理改为垃圾回收：从项目、历史、时间轴、渲染任务计算可达集合，只回收无引用且过期的文件。
+5. 版本时间轴编辑生成新的 RenderedTrack Revision 文件，不原地覆盖历史版本；若保留原路径更新机制，必须先确认不存在任何历史快照引用。
+6. 项目重开时验证所有 Asset 文件和元数据；缺失素材显示错误，不静默跳过。
+
+**需要测试**
+
+- 重新生成、修改台词、换声音、重新识别后旧版本仍可播。
+- Undo/Redo 与项目重开后素材引用一致。
+- 删除某一版本不影响其他版本或工作轨。
+- 垃圾回收不会删除任何可达 Asset。
+
+**结论：部分通过。**
+
+### 13. 最终导出
+
+**实际调用链**
+
+`app.exportProjectVideo → render.Renderer.Render → ValidateProject → MixProvider/Timeline Compiler → FFmpeg 封装 → ValidateOutput`。旧项目回退路径使用 `Muxer.Mux`。
+
+**已确认正确的部分**
+
+- 新导出流程使用 Timeline Compiler，与时间轴预览混音共享编译器。
+- FFmpeg 输出使用临时目录，成功后再替换目标文件。
+- 导出前检查视频、音频素材和 Clip 基本范围。
+- 新流程不再单纯依赖旧整轨文件覆盖时间轴编辑。
+
+**已确认问题**
+
+- UI 调用 Render 时把 `Timeline.DurationNS` 作为唯一 DurationNS。
+- Render Engine 使用 `apad,atrim=duration` 和 `-t` 固定结束时间。
+- Compiler 已先按 Timeline.DurationNS 截短 Clip，Render 层又按同一时长截断一次。
+- `ValidateOutput` 目前只检查文件存在、大小和可读性；`expectedSeconds` 未真正用于媒体时长校验，代码注释也明确预留未来 FFprobe。
+- 旧 Muxer 路径使用 `-shortest`，音视频谁先结束就可能决定成片长度。
+- 没有“保持视频时长 / 冻结尾帧并保留音频 / 用户自定义结束时间”的产品级策略。
+- 当前导出成功不能证明末句配音完整。
+
+**修改方案**
+
+1. Render Config 使用明确的 ExportPolicy，而不是单一含义不清的 DurationNS。
+2. 默认导出前计算所有启用 Clip 的内容结束时间；如果配音超出视频，提示用户并展示超出范围。
+3. 提供三种明确策略：保持视频时长（必须确认音频裁剪）、音频优先（冻结最后一帧）、用户指定结束时间。
+4. 预览和导出使用相同 RenderPlan；导出只负责按策略处理画面尾部和容器封装。
+5. 导出后调用 FFprobe 检查音视频流时长、帧数、起始时间和末尾 PTS。
+6. 解码最终音频，检查末尾有效样本/测试 marker；不能只检查 FFmpeg 退出码。
+7. 移除旧路径 `-shortest` 的隐式策略，旧项目也必须走显式策略或显示迁移提示。
+
+**需要测试**
+
+- 末句超过视频长度、最后一句完全落在视频结束之后。
+- 三种导出策略，音频与视频流实际时长符合策略。
+- 输出视频重新解码，检查最后音频帧、最后视频帧和同步偏差。
+- 预览与导出同一 RenderPlan 的音频样本一致。
+
+**结论：不通过。**
+
+## C. 根因链路：为什么每句话会在句尾被截断
+
+当前至少存在以下串联边界：
+
+1. 对齐器把同说话人下一句起点和 `Timeline.DurationNS` 写进 `LimitNS`。
+2. L3 虽然在算法层保留完整语音，但结果只以理论时长表示。
+3. Clip 的理论结束时间由源范围和 PlaybackRate 推算。
+4. Timeline Compiler 把 `Timeline.DurationNS` 当硬边界，超过时缩短 `SourceOutNS`；完全位于该边界外的片段直接跳过。
+5. FFmpeg Mixer 最后再次 `apad + atrim` 到 `cfg.DurationNS`。
+6. 版本整轨生成还把项目时长传给 `mixTimelineTrackSnapshot`，并要求 WAV 时长等于项目时长。
+7. 最终 Render 再以 `Timeline.DurationNS` 执行 `-t` 和 `atrim`。
+
+因此，即使播放器完全正确，也无法播放混音阶段已经丢失的尾音。当前问题必须从对齐边界、Compiler、Mixer、版本整轨和导出时长一起解决。
+
+## D. 推荐的最终数据流与模块改造顺序
+
+### D1. 数据模型
+
+先新增并明确以下对象，字段命名最终以实现评审为准：
+
+- `VideoMetadata`：视频流与音频流探测结果、time base、PTS、时长。
+- `AudioAssetInfo`：采样率、声道布局、真实 sample count、codec。
+- `TranscriptRevision`：原始识别结果与整理后的 Line 映射。
+- `TakeAsset`：不可变生成素材及生成元数据。
+- `AlignmentRecord`：对齐目标、布局建议、冲突边界、算法版本。
+- `Clip`：时间轴起点、源采样范围、倍率、用户编辑状态。
+- `RenderPlan`：编译后每条 Clip 的输入/输出样本范围与确定性参数。
+- `RenderResult`：真实输出 sample count、时长、指纹和算法版本。
+- `PreviewPolicy / ExportPolicy`：分别决定预览和导出的结束边界。
+
+### D2. 模块职责调整
+
+| 模块 | 改造要求 |
+|---|---|
+| `internal/media` | 增加 FFprobe/FFmpeg 流探测、PTS 映射、高质量重采样、完整解码校验 |
+| `internal/transcribe` | 原始识别结果保真；整理步骤可追溯，使用高精度时间 |
+| `internal/model` | 引入媒体元数据、不可变 Take、独立时间域和版本引用 |
+| `internal/align` | 冲突提示与布局建议，不把视频/下一句边界当裁剪命令 |
+| `internal/playback/timeline` | 编译确定性 RenderPlan，计算实际内容结束时间，不裁语音 |
+| `internal/playback/mixer` | 以采样点处理源范围、变速和混音，输出完整内容长度 |
+| `internal/playback.Controller` | 保留单会话控制，按 PreviewPolicy 决定 EOF |
+| `player/` | 保留 libmpv 内核，补足长音轨真实媒体测试 |
+| `internal/render` | 预览/导出共享 RenderPlan，按 ExportPolicy 冻结画面或确认裁切 |
+| `internal/store` | 兼容迁移、引用完整性校验、可达性垃圾回收 |
+| `app/` | 工作流编排和用户确认，不重复计算媒体时长或源范围 |
+
+### D3. 实施依赖顺序
+
+1. 媒体探测和时间基（流程 1）。
+2. 音频提取与 PTS/sample 映射（流程 2）。
+3. 原始 ASR 结果和说话人 revision（流程 3、4）。
+4. 不可变 Take Asset（流程 5、12 的基础）。
+5. 逐句试听 EOF 和素材生命周期（流程 6）。
+6. 统一 VAD 候选区间（流程 7）。
+7. 重构 L0–L3 语义（流程 8）。
+8. 时间轴可越过视频边界（流程 9）。
+9. RenderPlan、Mixer 输出完整内容（流程 10）。
+10. 单 libmpv 会话支持/验证音频尾部（流程 11）。
+11. 不可变版本与引用回收（流程 12）。
+12. 显式导出策略和最终媒体验证（流程 13）。
+
+不得先只改播放器 EOF 或加播放延时；这无法修复已经被 Compiler/Mixer 裁掉的数据。
+
+## E. CI 与证据状态
+
+本次审查基于分支 HEAD `287ec76165d56e6a6bde6af33bead9ba41749bb9` 的代码。对应 GitHub Actions `Go tests` Run `49057168224` 已完成但结论为 **failure**；当前可读取的 Job 状态只确认 Test 步骤失败，不能将本次分支状态描述为 CI 通过。
+
+后续改动必须逐项增加测试，尤其是：
+
+- 视频导入和 PTS/sample 映射；
+- ASR 时间戳精度和 revision；
+- 说话人重新识别不破坏旧引用；
+- Take 不可变和完整解码；
+- 尾音保护与静音候选；
+- L0–L3 全等级；
+- Clip 超出视频边界；
+- Mixer 输出尾部 marker；
+- libmpv 外部音轨长于视频的 EOF/Seek；
+- 版本删除与引用回收；
+- 导出三种尾部策略和 FFprobe 结果验证。
+
+只有代码审查、自动化测试和真实媒体集成验证都满足，流程才能标记为“通过”。
