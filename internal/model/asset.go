@@ -32,10 +32,15 @@ type StreamInfo struct {
 	DurationNS     int64  `json:"durationNs,omitempty"`
 	FrameRateNum   int64  `json:"frameRateNum,omitempty"`
 	FrameRateDen   int64  `json:"frameRateDen,omitempty"`
+	AvgFrameRateNum int64 `json:"avgFrameRateNum,omitempty"`
+	AvgFrameRateDen int64 `json:"avgFrameRateDen,omitempty"`
+	RFrameRateNum   int64 `json:"rFrameRateNum,omitempty"`
+	RFrameRateDen   int64 `json:"rFrameRateDen,omitempty"`
 	Width          int    `json:"width,omitempty"`
 	Height         int    `json:"height,omitempty"`
 	PixelFormat    string `json:"pixelFormat,omitempty"`
 	SampleRate     int    `json:"sampleRate,omitempty"`
+	BitDepth       int    `json:"bitDepth,omitempty"`
 	Channels       int    `json:"channels,omitempty"`
 	ChannelLayout  string `json:"channelLayout,omitempty"`
 	BitRate        int64  `json:"bitRate,omitempty"`
