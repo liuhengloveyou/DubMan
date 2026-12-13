@@ -78,6 +78,24 @@ func TestPlayerBackendUsesOneEngineForVideoAndAllAudioTracks(t *testing.T) {
 	if !engine.closed { t.Fatal("engine was not closed") }
 }
 
+func TestPlayerBackendOpensStandaloneAudioWithLibmpv(t *testing.T) {
+	engine := &fakePlayerEngine{}
+	backend := NewPlayerBackendWithFactory(func(player.Options) (PlayerEngine, error) { return engine, nil })
+	audioPath := filepath.Join(t.TempDir(), "sample.wav")
+	if err := backend.Open(context.Background(), Source{AudioPath: audioPath}); err != nil {
+		t.Fatal(err)
+	}
+	if engine.opened != audioPath {
+		t.Fatalf("opened %q, want audio path %q", engine.opened, audioPath)
+	}
+	if len(engine.added) != 0 {
+		t.Fatalf("standalone audio session unexpectedly attached external tracks: %v", engine.added)
+	}
+	if err := backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPlayerBackendRejectsDuplicateBusinessTrackIDs(t *testing.T) {
 	engine := &fakePlayerEngine{}
 	backend := NewPlayerBackendWithFactory(func(player.Options) (PlayerEngine, error) { return engine, nil })
