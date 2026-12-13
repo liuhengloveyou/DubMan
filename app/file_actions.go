@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"DubMan/internal/media"
 	"DubMan/internal/model"
 	"DubMan/internal/platform"
 	"DubMan/internal/render"
@@ -139,7 +142,7 @@ func (a *app) importVideo() {
 			ButtonLabel: "导入",
 			Filters: []mygo.FileFilter{{
 				Name:       "视频",
-				Extensions: []string{"mp4", "mov", "m4v"},
+				Extensions: []string{"mp4", "mov", "m4v", "mkv", "webm", "avi", "flv", "ts", "mpg", "mpeg", "wmv", "3gp", "mxf"},
 				MIMETypes:  []string{"video/*"},
 			}},
 		})
@@ -155,15 +158,148 @@ func (a *app) importVideo() {
 }
 
 func (a *app) addImportedProject(path string) {
-	// ID 用纳秒时间戳：跨重启也不会和已有项目撞车。
+	// 先建立项目与原始文件引用，再异步探测媒体流；探测不会阻塞界面。
 	id := fmt.Sprintf("p%d", time.Now().UnixNano())
 	p := model.ImportedProject(path, id)
+	p.MediaProbeStatus = "probing"
 	list := append([]project(nil), a.projects.Peek()...)
 	list = append([]project{p}, list...)
 	a.projects.Set(list)
 	a.persist()
 	a.openProject(id)
-	ui.Current().Toast("视频已导入。点右侧「自动识别」可自动填写台词与角色。")
+	ctx := ui.Current()
+	go func() {
+		result, err := media.Probe(context.Background(), path, resolveFFprobePath())
+		ctx.Post(func() {
+			if err != nil {
+				a.update(func(current *project) {
+					current.MediaProbeStatus = "failed"
+					current.MediaProbeError = err.Error()
+				})
+				ctx.Toast("媒体信息探测失败：" + err.Error())
+				return
+			}
+			assets, clock, duration, buildErr := importedMediaAssets(path, result)
+			if buildErr != nil {
+				a.update(func(current *project) {
+					current.MediaProbeStatus = "failed"
+					current.MediaProbeError = buildErr.Error()
+				})
+				ctx.Toast("素材导入失败：" + buildErr.Error())
+				return
+			}
+			a.update(func(current *project) {
+				current.Assets = assets
+				current.Timebase = clock
+				current.Duration = duration
+				current.MediaProbeStatus = "ready"
+				current.MediaProbeError = ""
+				if current.Timeline.DurationNS == 0 {
+					current.Timeline.DurationNS = result.DurationNS
+				}
+			})
+			ctx.Toast(fmt.Sprintf("媒体探测完成：%d 条视频流、%d 条音频流", countAssetType(assets, model.AssetVideo), countAssetType(assets, model.AssetAudio)))
+		})
+	}()
+}
+
+// resolveFFprobePath 优先使用显式配置，其次使用与内置 ffmpeg 同目录的 ffprobe，
+// 最后回退 PATH。ffprobe 缺失时由 Probe 返回可操作的错误，不猜测媒体参数。
+func resolveFFprobePath() string {
+	if configured := strings.TrimSpace(os.Getenv("DubMan_FFPROBE_PATH")); configured != "" {
+		if info, err := os.Stat(configured); err == nil && !info.IsDir() {
+			return configured
+		}
+	}
+	if dir := platform.ResolveFFmpegDir(); dir != "" {
+		name := "ffprobe"
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		path := filepath.Join(dir, name)
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path
+		}
+	}
+	path, _ := exec.LookPath("ffprobe")
+	return path
+}
+
+// importedMediaAssets 为容器中的每条视频/音频流建立独立 Asset。
+// 多条流共享原始文件路径，通过 Stream.Index 精确区分，不复制或改写源文件。
+func importedMediaAssets(path string, probe media.ProbeResult) ([]model.Asset, model.MediaTimebase, float64, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, model.MediaTimebase{}, 0, fmt.Errorf("读取源素材信息失败：%w", err)
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, model.MediaTimebase{}, 0, fmt.Errorf("解析源素材路径失败：%w", err)
+	}
+	absolute = filepath.Clean(absolute)
+	originNS := probe.StartTimeNS
+	if originNS == 0 {
+		first := true
+		for _, stream := range probe.Streams {
+			if stream.CodecType != "video" && stream.CodecType != "audio" {
+				continue
+			}
+			if first || stream.StartTimeNS < originNS {
+				originNS, first = stream.StartTimeNS, false
+			}
+		}
+	}
+	clock := model.MediaTimebase{Unit: "ns", OriginNS: originNS, AudioAssetIDs: []string{}}
+	assets := make([]model.Asset, 0, len(probe.Streams))
+	created := time.Now().UnixNano()
+	for _, stream := range probe.Streams {
+		var assetType model.AssetType
+		switch stream.CodecType {
+		case "video":
+			assetType = model.AssetVideo
+		case "audio":
+			assetType = model.AssetAudio
+		default:
+			continue
+		}
+		identity := fmt.Sprintf("%s|%s|%d|%d|%d", absolute, assetType, stream.Index, info.Size(), info.ModTime().UnixNano())
+		sum := sha256.Sum256([]byte(identity))
+		asset := model.Asset{
+			ID: "asset_" + hex.EncodeToString(sum[:12]), Type: assetType,
+			Name: filepath.Base(path), Path: absolute, DurationNS: stream.DurationNS,
+			Stream: stream, FileSize: info.Size(), ModTimeNS: info.ModTime().UnixNano(),
+			Revision: info.ModTime().UnixNano(), CreatedAt: created,
+		}
+		if assetType == model.AssetAudio {
+			asset.Audio = &model.AudioFormat{SampleRate: stream.SampleRate, Channels: stream.Channels, Codec: stream.Codec}
+			clock.AudioAssetIDs = append(clock.AudioAssetIDs, asset.ID)
+		} else if clock.VideoAssetID == "" || stream.Default {
+			clock.VideoAssetID = asset.ID
+		}
+		assets = append(assets, asset)
+	}
+	if clock.VideoAssetID == "" {
+		return nil, model.MediaTimebase{}, 0, fmt.Errorf("导入文件没有视频流")
+	}
+	durationNS := probe.DurationNS
+	if durationNS <= 0 {
+		for _, asset := range assets {
+			if asset.DurationNS > durationNS {
+				durationNS = asset.DurationNS
+			}
+		}
+	}
+	return assets, clock, model.NStoSeconds(durationNS), nil
+}
+
+func countAssetType(assets []model.Asset, assetType model.AssetType) int {
+	count := 0
+	for _, asset := range assets {
+		if asset.Type == assetType {
+			count++
+		}
+	}
+	return count
 }
 
 // ---------- 视图 ----------
