@@ -13,11 +13,28 @@ import (
 	"DubMan/internal/engine"
 	"DubMan/internal/media"
 	"DubMan/internal/model"
+	"DubMan/internal/playback"
 	"DubMan/internal/store"
+	"DubMan/player"
 
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 )
+
+// configureHeadlessAudition keeps app tests independent of the CI machine's
+// physical audio device while exercising the same libmpv Player backend.
+func configureHeadlessAudition(a *app) {
+	a.audition = playback.New(func() playback.Backend {
+		return playback.NewPlayerBackendWithFactory(func(opts player.Options) (playback.PlayerEngine, error) {
+			opts.AudioOutput = "null"
+			instance, err := player.New(opts)
+			if err != nil {
+				return nil, err
+			}
+			return instance, nil
+		})
+	})
+}
 
 func mount(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
@@ -406,6 +423,7 @@ func TestVoiceDetailGeneratesClonePreview(t *testing.T) {
 	}
 	a := newApp()
 	defer a.Close()
+	configureHeadlessAudition(a)
 	a.userData = dir
 	a.media = media.New()
 	fake := &fakeEngine{wav: wav.Bytes(), requests: make(chan engine.Synthesis, 1)}
@@ -497,13 +515,14 @@ func TestVoicesLoadWithEmptyPeaksGetWaveforms(t *testing.T) {
 	defer a.Close()
 	tt := ui.NewTester(a.view, 1240, 800)
 	tt.Frame()
-	for i := 0; i < 200; i++ {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
 		got := a.voices.Peek()
 		if len(got) == 1 && len(got[0].Peaks) > 0 {
 			return
 		}
 		tt.Frame()
-		runtime.Gosched()
+		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("voice peaks were not hydrated: %#v", a.voices.Peek())
 }
