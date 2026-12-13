@@ -82,13 +82,16 @@ type TranscriptSegment struct {
 	Start float64
 	End   float64
 	Text  string
+	// Confidence 是模型给出的句级置信度（0–1）；模型不支持时为 0。
+	Confidence float64
 }
 
 type TranscriptTurn struct {
-	Start     float64
-	End       float64
-	SpeakerID string
-	Text      string
+	Start      float64
+	End        float64
+	SpeakerID  string
+	Text       string
+	Confidence float64
 }
 
 type Service interface {
@@ -710,17 +713,19 @@ func parseTranscriptDetails(data []byte) (Transcript, error) {
 	out := Transcript{Text: strings.TrimSpace(raw.Text), Language: raw.Language}
 	for _, seg := range raw.Segments {
 		out.Segments = append(out.Segments, TranscriptSegment{
-			Start: toSeconds(seg.StartSample),
-			End:   toSeconds(seg.EndSample),
-			Text:  strings.TrimSpace(seg.Text),
+			Start:      toSeconds(seg.StartSample),
+			End:        toSeconds(seg.EndSample),
+			Text:       strings.TrimSpace(seg.Text),
+			Confidence: seg.Confidence,
 		})
 	}
 	for _, turn := range raw.SpeakerTurns {
 		out.Turns = append(out.Turns, TranscriptTurn{
-			Start:     toSeconds(turn.StartSample),
-			End:       toSeconds(turn.EndSample),
-			SpeakerID: strings.TrimSpace(turn.SpeakerID),
-			Text:      strings.TrimSpace(turn.Text),
+			Start:      toSeconds(turn.StartSample),
+			End:        toSeconds(turn.EndSample),
+			SpeakerID:  strings.TrimSpace(turn.SpeakerID),
+			Text:       strings.TrimSpace(turn.Text),
+			Confidence: turn.Confidence,
 		})
 	}
 	return out, nil

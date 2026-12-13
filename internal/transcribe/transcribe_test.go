@@ -5,6 +5,43 @@ import (
 	"testing"
 )
 
+func TestBuildCarriesConfidenceAndOverlap(t *testing.T) {
+	segments := []Segment{
+		{Start: 1.0, End: 2.0, Text: "清晰的一句", Confidence: 0.92},
+	}
+	// speaker_0 的 turn 覆盖这句话；speaker_1 的 turn 与它重叠 0.5s。
+	turns := []Turn{
+		{Start: 0.9, End: 2.1, SpeakerID: "speaker_0", Confidence: 0.95},
+		{Start: 1.5, End: 2.5, SpeakerID: "speaker_1", Confidence: 0.38},
+		{Start: 2.6, End: 3.4, SpeakerID: "speaker_1", Confidence: 0.44},
+	}
+	got := Build(segments, turns, "", 10)
+	if len(got.Lines) != 1 {
+		t.Fatalf("lines = %d, want 1: %+v", len(got.Lines), got.Lines)
+	}
+	ln := got.Lines[0]
+	// turn 无文字时文字由 segment 回填，置信度同样取归属 turn 的值 0.95。
+	if ln.Confidence != 0.95 {
+		t.Fatalf("置信度应取归属 turn 的值 0.95: %+v", ln)
+	}
+	if !ln.Overlapped {
+		t.Fatalf("[1,2] 与 speaker_1 的 [1.5,2.5] 重叠 0.5s，应标记 Overlapped: %+v", ln)
+	}
+	if ln.Speaker != 0 {
+		t.Fatalf("重叠时归属仍取重叠最大的说话人: %+v", ln)
+	}
+}
+
+func TestBuildNoConfidenceMeansNoMarks(t *testing.T) {
+	got := Build([]Segment{{Start: 1, End: 2, Text: "一句"}}, []Turn{{Start: 1, End: 2, SpeakerID: "speaker_0"}}, "", 5)
+	if len(got.Lines) != 1 {
+		t.Fatalf("lines = %d", len(got.Lines))
+	}
+	if got.Lines[0].Confidence != 0 || got.Lines[0].Overlapped {
+		t.Fatalf("模型未提供置信度时应保持零值: %+v", got.Lines[0])
+	}
+}
+
 func TestBuildUsesSpeakerTurnText(t *testing.T) {
 	got := Build(
 		[]Segment{{Start: 0, End: 1.2, Text: "你好。"}, {Start: 1.4, End: 2.1, Text: "再见。"}},

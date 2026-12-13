@@ -27,13 +27,16 @@ type Segment struct {
 	Start float64
 	End   float64
 	Text  string
+	// Confidence 是模型给出的句级置信度（0–1）；0 表示模型未提供。
+	Confidence float64
 }
 
 type Turn struct {
-	Start     float64
-	End       float64
-	SpeakerID string
-	Text      string
+	Start      float64
+	End        float64
+	SpeakerID  string
+	Text       string
+	Confidence float64
 }
 
 // JoinTexts 按文字体系连接多段识别文本：中文直接相连，西文之间补空格。
@@ -51,11 +54,16 @@ func CleanTranscript(text string) string {
 }
 
 // Line 是一条识别出的台词；Speaker 是它在 Result.Speakers 里的下标。
+// Confidence 是该句的聚合置信度（取归属 segment 的最小值）；0 表示模型
+// 未提供，不参与低置信度提示。Overlapped 表示该句区间与一个不同说话人
+// 的区间重叠——多人同时说话，归属可能不可靠。
 type Line struct {
-	Speaker int
-	Text    string
-	Start   float64
-	End     float64
+	Speaker    int
+	Text       string
+	Start      float64
+	End        float64
+	Confidence float64
+	Overlapped bool
 }
 
 type Result struct {
@@ -65,17 +73,20 @@ type Result struct {
 }
 
 type turn struct {
-	start float64
-	end   float64
-	id    string
-	text  string
+	start      float64
+	end        float64
+	id         string
+	text       string
+	confidence float64
 }
 
 type rawLine struct {
-	key   string
-	text  string
-	start float64
-	end   float64
+	key        string
+	text       string
+	start      float64
+	end        float64
+	confidence float64
+	overlapped bool
 }
 
 // Build 把识别结果整理成按时间排序、同一角色相邻句子已合并的台词。
@@ -101,7 +112,10 @@ func Build(segments []Segment, turns []Turn, fullText string, duration float64) 
 			if text == "" {
 				text = textWithin(t.start, t.end, cleanSegments)
 			}
-			raw = append(raw, rawLine{key: t.id, text: text, start: t.start, end: t.end})
+			raw = append(raw, rawLine{
+				key: t.id, text: text, start: t.start, end: t.end,
+				confidence: t.confidence, overlapped: overlappedByOther(t.start, t.end, t.id, cleanTurns),
+			})
 		}
 	case len(cleanSegments) > 0:
 		for _, seg := range cleanSegments {
@@ -109,7 +123,10 @@ func Build(segments []Segment, turns []Turn, fullText string, duration float64) 
 				continue
 			}
 			key := speakerAt(seg.Start, seg.End, cleanTurns)
-			raw = append(raw, rawLine{key: key, text: seg.Text, start: seg.Start, end: seg.End})
+			raw = append(raw, rawLine{
+				key: key, text: seg.Text, start: seg.Start, end: seg.End,
+				confidence: seg.Confidence, overlapped: overlappedByOther(seg.Start, seg.End, key, cleanTurns),
+			})
 		}
 	case strings.TrimSpace(fullText) != "":
 		end := duration
@@ -127,6 +144,21 @@ func Build(segments []Segment, turns []Turn, fullText string, duration float64) 
 	return Result{Speakers: speakers, Lines: lines}
 }
 
+// overlappedByOther 报告 [start, end) 是否与一个不同说话人的区间重叠超过
+// 阈值。多人同时说话时归属不可靠，结果只做标记，不改变归属决策。
+func overlappedByOther(start, end float64, speaker string, turns []turn) bool {
+	const overlapThreshold = 0.15 // 重叠超过 150ms 才算明显同时说话
+	for _, t := range turns {
+		if t.id == speaker {
+			continue
+		}
+		if overlap(start, end, t.start, t.end) > overlapThreshold {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeTurns(turns []Turn) []turn {
 	out := make([]turn, 0, len(turns))
 	for _, t := range turns {
@@ -138,7 +170,7 @@ func normalizeTurns(turns []Turn) []turn {
 		if id == "" {
 			id = "speaker_0"
 		}
-		out = append(out, turn{start: start, end: end, id: id, text: strings.TrimSpace(t.Text)})
+		out = append(out, turn{start: start, end: end, id: id, text: strings.TrimSpace(t.Text), confidence: t.Confidence})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].start != out[j].start {

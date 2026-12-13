@@ -367,7 +367,7 @@ func recognitionAudioSource(p project, chosenAssetID string) (streamIndex int, o
 func engineSegments(tr engine.Transcript) []transcribe.Segment {
 	out := make([]transcribe.Segment, 0, len(tr.Segments))
 	for _, seg := range tr.Segments {
-		out = append(out, transcribe.Segment{Start: seg.Start, End: seg.End, Text: seg.Text})
+		out = append(out, transcribe.Segment{Start: seg.Start, End: seg.End, Text: seg.Text, Confidence: seg.Confidence})
 	}
 	return out
 }
@@ -376,7 +376,7 @@ func engineTurns(tr engine.Transcript) []transcribe.Turn {
 	out := make([]transcribe.Turn, 0, len(tr.Turns))
 	for _, turn := range tr.Turns {
 		out = append(out, transcribe.Turn{
-			Start: turn.Start, End: turn.End, SpeakerID: turn.SpeakerID, Text: turn.Text,
+			Start: turn.Start, End: turn.End, SpeakerID: turn.SpeakerID, Text: turn.Text, Confidence: turn.Confidence,
 		})
 	}
 	return out
@@ -423,12 +423,14 @@ func (a *app) applyRecognition(projectID string, result transcribe.Result) {
 				continue
 			}
 			lines = append(lines, line{
-				ID:        len(lines) + 1,
-				SpeakerID: speakers[got.Speaker].ID,
-				Text:      got.Text,
-				Start:     got.Start,
-				End:       got.End,
-				Status:    takePending,
+				ID:         len(lines) + 1,
+				SpeakerID:  speakers[got.Speaker].ID,
+				Text:       got.Text,
+				Start:      got.Start,
+				End:        got.End,
+				Status:     takePending,
+				Confidence: got.Confidence,
+				Overlapped: got.Overlapped,
 			})
 		}
 		p.Lines = lines

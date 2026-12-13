@@ -627,6 +627,7 @@ func (a *app) scriptRow(id int, role string) {
 		Children(func() {
 			a.scriptRowActions(id)
 			a.scriptRowIndex(id)
+			a.scriptQualityMarks(id)
 			a.scriptTargetTimeCell(id)
 			a.scriptTakeDurationCell(id)
 			ui.Box().
@@ -725,14 +726,20 @@ func (a *app) scriptRowActions(id int) ui.Element {
 				ln := a.lineGet(id)
 				if _, ok := ln.ActiveTake(); ok {
 					menuItem("试听这一句", icoPlay, false, func() {
-						if take, ok := a.lineGet(id).ActiveTake(); ok { a.playAudio(take.Path, "配音") }
+						if take, ok := a.lineGet(id).ActiveTake(); ok {
+							a.playAudio(take.Path, "配音")
+						}
 					})
 				}
 				for i := len(ln.Takes) - 1; i >= 0; i-- {
 					take := ln.Takes[i]
-					if take.Status != takeReady || take.Stale || take.Path == "" { continue }
+					if take.Status != takeReady || take.Stale || take.Path == "" {
+						continue
+					}
 					label := fmt.Sprintf("选用 Take · %.1fs", take.Duration)
-					if take.ID == ln.ActiveTakeID { label = "当前 Take · " + fmt.Sprintf("%.1fs", take.Duration) }
+					if take.ID == ln.ActiveTakeID {
+						label = "当前 Take · " + fmt.Sprintf("%.1fs", take.Duration)
+					}
 					menuItem(label, icoCheck, false, func() { a.selectLineTake(id, take.ID) })
 				}
 				if ln.Status != takePending {
@@ -742,6 +749,39 @@ func (a *app) scriptRowActions(id int) ui.Element {
 				menuItem("删除这句台词", icoTrash, true, func() { a.deleteLine(id) })
 			})
 		})
+}
+
+// scriptQualityMarks 是识别质量标记列：多人重叠说话显示「叠」，
+// 低置信度显示「?」。标记只提示用户重点校对，不改变任何行为。
+func (a *app) scriptQualityMarks(id int) ui.Element {
+	// 信号读取放进 Show/Dynamic 的闭包里，保证渲染期读取都被追踪。
+	overlapped := func() bool { return a.lineGet(id).Overlapped }
+	lowConfidence := func() bool {
+		c := a.lineGet(id).Confidence
+		return c > 0 && c < 0.6
+	}
+	return ui.Row().Style(s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Show(overlapped, func() {
+			ui.Box().
+				Style(s.Width(16), s.Height(16), s.Radius(5), s.Background(warnSurface),
+					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+				Children(func() {
+					ui.Text("叠").
+						Style(s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(warnInk)).
+						Tooltip("这句与其他说话人的语音重叠：多人同时说话，人物归属可能不准确，请重点确认")
+				})
+			ui.Show(lowConfidence, func() {
+				ui.Box().
+					Style(s.Width(16), s.Height(16), s.Radius(5), s.Background(warnSurface),
+						s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+					Children(func() {
+						ui.Text("?").
+							Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(warnInk)).
+							Tooltip("这句的识别置信度较低，文字可能不准确，请重点校对")
+					})
+			})
+		})
+	})
 }
 
 // scriptRowIndex 是行号，颜色跟随角色，点击定位这一句。

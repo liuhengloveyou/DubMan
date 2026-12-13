@@ -42,49 +42,55 @@ const (
 
 // Line 区分源对白时间与新配音目标时间。Start/End 是源视频时间（秒）。
 type Line struct {
-	ID int
-	SpeakerID string
-	Text string
-	Start float64
-	End float64
+	ID            int
+	SpeakerID     string
+	Text          string
+	Start         float64
+	End           float64
 	TargetStartNS int64
-	TargetEndNS int64
-	Takes []Take
-	ActiveTakeID string
-	Status int
+	TargetEndNS   int64
+	Takes         []Take
+	ActiveTakeID  string
+	Status        int
+	// Confidence 是识别模型给出的句级置信度（0–1）；0 表示模型未提供。
+	// 只用于 UI 提示哪些句子需要重点校对，不参与任何自动决策。
+	Confidence float64
+	// Overlapped 表示识别时该句区间与其他说话人重叠——多人同时说话，
+	// 说话人归属可能不可靠，用户应重点确认人物。
+	Overlapped bool
 }
 
 // Take 是一次独立生成结果；重新生成追加记录，不覆盖历史素材。
 type Take struct {
-	ID string `json:"id"`
-	VoiceID string `json:"voiceId"`
-	ModelID string `json:"modelId"`
-	Path string `json:"path"`
-	Duration float64 `json:"duration"`
-	Signature string `json:"signature"`
-	Text string `json:"text"`
-	Status int `json:"status"`
-	Error string `json:"error,omitempty"`
-	Stale bool `json:"stale,omitempty"`
-	CreatedAt string `json:"createdAt"`
+	ID        string  `json:"id"`
+	VoiceID   string  `json:"voiceId"`
+	ModelID   string  `json:"modelId"`
+	Path      string  `json:"path"`
+	Duration  float64 `json:"duration"`
+	Signature string  `json:"signature"`
+	Text      string  `json:"text"`
+	Status    int     `json:"status"`
+	Error     string  `json:"error,omitempty"`
+	Stale     bool    `json:"stale,omitempty"`
+	CreatedAt string  `json:"createdAt"`
 }
 
 // DubVersion 是整个项目的一次完整配音版本，可同时包含多个 Speaker。
 type DubVersion struct {
-	ID string `json:"id"`
-	Name string `json:"name"`
-	CreatedAt string `json:"createdAt"`
-	Lines []DubVersionLine `json:"lines"`
-	Timeline Timeline `json:"timeline"`
+	ID        string           `json:"id"`
+	Name      string           `json:"name"`
+	CreatedAt string           `json:"createdAt"`
+	Lines     []DubVersionLine `json:"lines"`
+	Timeline  Timeline         `json:"timeline"`
 }
 
 type DubVersionLine struct {
-	LineID int `json:"lineId"`
-	SpeakerID string `json:"speakerId"`
-	Text string `json:"text"`
-	TargetStartNS int64 `json:"targetStartNs"`
-	TargetEndNS int64 `json:"targetEndNs"`
-	TakeID string `json:"takeId"`
+	LineID        int    `json:"lineId"`
+	SpeakerID     string `json:"speakerId"`
+	Text          string `json:"text"`
+	TargetStartNS int64  `json:"targetStartNs"`
+	TargetEndNS   int64  `json:"targetEndNs"`
+	TakeID        string `json:"takeId"`
 }
 
 // 对齐级别（方案 §7.4）。空字符串表示未经对齐流程的旧数据。
@@ -142,19 +148,19 @@ type ProjectSettings struct {
 }
 
 type Project struct {
-	ID         string
-	Name       string
-	Video      string
-	VideoPath  string
-	Duration   float64
-	Updated    string
-	Settings   ProjectSettings
-	Speakers   []Speaker
-	Lines      []Line
-	DubVersions []DubVersion
+	ID                 string
+	Name               string
+	Video              string
+	VideoPath          string
+	Duration           float64
+	Updated            string
+	Settings           ProjectSettings
+	Speakers           []Speaker
+	Lines              []Line
+	DubVersions        []DubVersion
 	ActiveDubVersionID string
-	Exported   bool
-	ExportPath string
+	Exported           bool
+	ExportPath         string
 	// AudioTracks 是每次生成后合成的配音音轨版本；原声不算在内。
 	// File 是与项目时长相同的混音 WAV 路径，可整条试听或删除。
 	// 迁移兼容字段：新数据模型稳定后可移除，播放/导出改以 Timeline 为准。
@@ -264,8 +270,10 @@ func (ln Line) ActiveTake() (Take, bool) {
 
 // LatestTakeError 返回最近一次生成失败的原因。
 func (ln Line) LatestTakeError() string {
-	for i := len(ln.Takes)-1; i >= 0; i-- {
-		if ln.Takes[i].Status == TakeFailed && ln.Takes[i].Error != "" { return ln.Takes[i].Error }
+	for i := len(ln.Takes) - 1; i >= 0; i-- {
+		if ln.Takes[i].Status == TakeFailed && ln.Takes[i].Error != "" {
+			return ln.Takes[i].Error
+		}
 	}
 	return ""
 }
