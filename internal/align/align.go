@@ -41,6 +41,8 @@ type Options struct {
 }
 
 const (
+	maxTrimPerEdgeNS     = int64(150_000_000)
+	maxTotalTrimFraction = 0.20
 	defaultMaxRate       = 2.0
 	defaultMinRate       = 0.5
 	defaultSlowdownFloor = 0.9
@@ -144,8 +146,21 @@ func Align(sourceDurNS int64, target Target, valleys []Valley, opts Options) Res
 
 	// 1) 裁掉素材首尾的纯静音。裁剪发生在源时间域，不影响语速。
 	head, tail := headTailValleys(valleys, sourceDurNS)
-	trimHead := trimmable(head, opts.TrimGuardNS)
-	trimTail := trimmable(tail, opts.TrimGuardNS)
+	trimHead := min64(trimmable(head, opts.TrimGuardNS), maxTrimPerEdgeNS)
+	trimTail := min64(trimmable(tail, opts.TrimGuardNS), maxTrimPerEdgeNS)
+	// 能量阈值只能提供“疑似静音”证据，不能证明其中没有轻辅音、气声或尾音。
+	// 因此首尾各自最多裁 150ms，累计最多裁素材的 20%；超出的部分保留，
+	// 宁可留一点静音，也不能为了时间轴对齐破坏原始语音内容。
+	maxTotalTrim := int64(float64(sourceDurNS) * maxTotalTrimFraction)
+	if trimHead+trimTail > maxTotalTrim {
+		if maxTotalTrim <= 0 {
+			trimHead, trimTail = 0, 0
+		} else {
+			headShare := int64(math.Round(float64(maxTotalTrim) * float64(trimHead) / float64(trimHead+trimTail)))
+			trimHead = headShare
+			trimTail = maxTotalTrim - headShare
+		}
+	}
 	if trimHead+trimTail >= sourceDurNS {
 		// 整段都是静音：没有任何可保留的语音，不裁剪。
 		trimHead, trimTail = 0, 0
@@ -212,6 +227,14 @@ func Align(sourceDurNS int64, target Target, valleys []Valley, opts Options) Res
 		res.Level = "L3"
 	}
 	return res
+}
+
+// min64 返回两个非负时长中的较小值。
+func min64(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // trimmable 返回一个首尾静音谷里可以安全裁掉的时长：
