@@ -112,6 +112,55 @@ func TestValidateProjectChecks(t *testing.T) {
 	})
 }
 
+func TestValidateProjectReportRejectsDialogueOverlapAndMissingTake(t *testing.T) {
+	p := validProject(t.TempDir())
+	p.Lines = []model.Line{
+		{ID: 1, Status: model.TakeReady, ActiveTakeID: "take-1", Takes: []model.Take{{ID: "take-1", Path: p.Assets[0].Path, Status: model.TakeReady}}},
+		{ID: 2, Status: model.TakePending},
+	}
+	p.Timeline.Tracks[1].Clips = append(p.Timeline.Tracks[1].Clips, model.Clip{
+		ID: "c2", AssetID: "a1", LineID: "2", StartNS: model.SecondsToNS(1),
+		SourceOutNS: model.SecondsToNS(2), Enabled: true,
+	})
+	p.Timeline.Tracks[1].Clips[0].LineID = "1"
+
+	report := ValidateProjectReport(p)
+	if report.Passed() {
+		t.Fatal("expected validation errors")
+	}
+	if len(report.Errors) < 2 {
+		t.Fatalf("expected missing take and overlap errors, got %+v", report.Errors)
+	}
+	var missingTake, overlap bool
+	for _, issue := range report.Errors {
+		switch issue.Code {
+		case "take_missing":
+			missingTake = true
+		case "dialogue_overlap":
+			overlap = true
+		}
+	}
+	if !missingTake || !overlap {
+		t.Fatalf("report did not contain expected issues: %+v", report.Errors)
+	}
+}
+
+func TestValidateProjectReportTreatsL3AsBlocking(t *testing.T) {
+	p := validProject(t.TempDir())
+	p.Lines = []model.Line{{ID: 1, Status: model.TakeReady, ActiveTakeID: "take-1", Takes: []model.Take{{ID: "take-1", Path: p.Assets[0].Path, Status: model.TakeReady}}}}
+	p.Timeline.Tracks[1].Clips[0].LineID = "1"
+	p.Timeline.Tracks[1].Clips[0].AlignLevel = model.AlignL3
+	p.Timeline.Tracks[1].Clips[0].OverflowNS = model.SecondsToNS(0.25)
+
+	report := ValidateProjectReport(p)
+	if report.Passed() {
+		t.Fatal("L3 overflow must block export")
+	}
+	if len(report.Errors) != 1 || report.Errors[0].Code != "dialogue_overflow" {
+		t.Fatalf("unexpected report: %+v", report.Errors)
+	}
+}
+
 type fakeMix struct {
 	called bool
 	err    error

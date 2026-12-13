@@ -11,7 +11,10 @@
 //	L1 带内变速  语速差在 ±12% 保音高变速带内 → 恰好适配台词区间
 //	L2 钳界修剪  超出变速带 → 钳到带上限，再裁掉首尾有界纯静音补差
 //	            （单边 ≤150ms、合计 ≤20% 素材、保留 30ms 安全边距）
-//	L3 完整保留  钳界+修剪仍放不下 → 回到原速、保留完整语音并报告
+//	L2F 强制适配  仍放不下 → 允许占用句间停顿（LimitNS 之内），并用更宽
+//	            但仍有硬上限（HardMaxRate，默认 1.5x）的保音高变速，把
+//	            完整语音放进可用区间。这是「不重叠也不截断」的兜底级。
+//	L3 完整保留  连强制适配都放不下 → 回到原速、保留完整语音并报告
 //	            overflow；绝不变速截断，由用户决定重写文案或重新生成
 //
 // 硬性约束：
@@ -40,6 +43,10 @@ type Options struct {
 	// TrimGuardNS 是裁剪首尾静音时保留的安全边距，默认 30ms。
 	// 静音谷的边界紧贴语音起音，直接裁到边界会切掉轻辅音。
 	TrimGuardNS int64
+	// HardMaxRate 是强制适配级（L2F）允许的保音高变速硬上限，默认 2.0，
+	// 与混音层 atempo 的实际上限一致：不重叠、不截断的优先级高于语速自然度，
+	// 超过 2x 才允许报告冲突。
+	HardMaxRate float64
 }
 
 const (
@@ -48,12 +55,17 @@ const (
 	l0ToleranceRel   = 0.03
 	l0ToleranceAbsNS = int64(80_000_000)
 
+	// minForcedWindowNS 是强制适配级（L2F）的最小台词窗口。窗口比这更短的
+	// 极短句宁可报告冲突也不大幅变速——与 L0 的 80ms 绝对容差同一保护意图。
+	minForcedWindowNS = int64(500_000_000)
+
 	maxTrimPerEdgeNS     = int64(150_000_000)
 	maxTotalTrimFraction = 0.20
 
 	defaultMaxRate     = 1.12
 	defaultMinRate     = 0.88
 	defaultTrimGuardNS = int64(30_000_000)
+	defaultHardMaxRate = 2.0
 )
 
 func (o Options) withDefaults() Options {
@@ -68,6 +80,12 @@ func (o Options) withDefaults() Options {
 	}
 	if o.TrimGuardNS <= 0 {
 		o.TrimGuardNS = defaultTrimGuardNS
+	}
+	if o.HardMaxRate <= o.MaxRate || o.HardMaxRate > 4 {
+		o.HardMaxRate = defaultHardMaxRate
+	}
+	if o.HardMaxRate < o.MaxRate {
+		o.HardMaxRate = o.MaxRate
 	}
 	return o
 }
@@ -206,7 +224,34 @@ func Align(sourceDurNS int64, target Target, valleys []Valley, opts Options) Res
 		return res
 	}
 
-	// L3：连钳界+修剪都放不下。回到原速、保留完整语音，越界如实报告，
+	// L2F：钳界+修剪仍放不下时，允许使用更宽但仍有硬上限的保音高变速，
+	// 并可占用句间停顿（LimitNS 之内，已扣除 80ms 保护间隔），
+	// 把完整语音放进可用区间。这是「不重叠也不截断」的兜底级。
+	// 可用区间以语音时长封顶：绝不为了填窗口而拖慢音频。
+	usable := window
+	if pause := target.LimitNS - target.StartNS; pause > usable {
+		usable = pause
+	}
+	trimHead := min64(availHead, trimmable(head, opts.TrimGuardNS))
+	trimTail := min64(availTail, trimmable(tail, opts.TrimGuardNS))
+	speech := sourceDurNS - trimHead - trimTail
+	if usable > speech {
+		usable = speech
+	}
+	forceRate := float64(speech) / float64(usable)
+	if window >= minForcedWindowNS && forceRate <= opts.HardMaxRate {
+		res.Level = "L2F"
+		res.Rate = forceRate
+		res.TrimInNS, res.TrimOutNS = trimHead, trimTail
+		res.SpeechDurationNS = speech
+		res.ResultDurationNS = usable
+		if usable > window {
+			res.SpillNS = usable - window
+		}
+		return res
+	}
+
+	// L3：连强制适配都放不下。回到原速、保留完整语音，越界如实报告，
 	// 由用户决定精简文案、重新生成或手动调整——绝不自动截断。
 	res.Level = "L3"
 	res.Rate = 1

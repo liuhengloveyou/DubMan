@@ -98,7 +98,7 @@ const (
 
 // AlignmentSchema 是对齐记录的算法版本。语义变更（分级、裁剪、上下限）
 // 必须递增它：旧记录不能被当作新算法结果复用，必须重算。
-const AlignmentSchema = 2
+const AlignmentSchema = 3
 
 // AlignmentRecord 是一次配音时长对齐的完整记录（方案 §7.4）。
 // 记录必须可复现（相同输入得到相同结果）且可撤销（回退到原始素材）。

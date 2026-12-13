@@ -7,38 +7,98 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
 	"DubMan/internal/model"
 )
 
-// ValidateProject 在导出前检查项目数据，返回第一个发现的阻塞问题。
-// 检查项：视频存在、素材存在、Clip 不越界、无空文件、无未完成台词、
-// 无采样率异常、非全部静音。
-func ValidateProject(p model.Project) error {
-	if p.VideoPath == "" {
-		return errors.New("项目没有视频文件")
+// ValidationSeverity 是导出前质量检查的问题级别。
+type ValidationSeverity string
+
+const (
+	ValidationError   ValidationSeverity = "error"
+	ValidationWarning ValidationSeverity = "warning"
+)
+
+// ValidationIssue 是一条可定位到台词或时间轴片段的质量问题。
+type ValidationIssue struct {
+	Code     string
+	Severity ValidationSeverity
+	LineID   int
+	ClipID   string
+	Message  string
+}
+
+// ValidationReport 汇总一次导出前检查发现的全部问题，而不是只暴露第一个错误。
+// Errors 是阻塞导出的硬错误；Warnings 供 UI 提示但不阻塞导出。
+type ValidationReport struct {
+	Errors   []ValidationIssue
+	Warnings []ValidationIssue
+}
+
+func (r ValidationReport) Passed() bool { return len(r.Errors) == 0 }
+
+func (r ValidationReport) Error() error {
+	if r.Passed() {
+		return nil
 	}
-	if st, err := os.Stat(p.VideoPath); err != nil || st.IsDir() || st.Size() == 0 {
-		return fmt.Errorf("视频文件不可用：%s", p.VideoPath)
+	parts := make([]string, 0, len(r.Errors))
+	for _, issue := range r.Errors {
+		parts = append(parts, issue.Message)
+	}
+	return errors.New(strings.Join(parts, "；"))
+}
+
+func (r *ValidationReport) add(code string, severity ValidationSeverity, lineID int, clipID, message string) {
+	issue := ValidationIssue{Code: code, Severity: severity, LineID: lineID, ClipID: clipID, Message: message}
+	if severity == ValidationWarning {
+		r.Warnings = append(r.Warnings, issue)
+	} else {
+		r.Errors = append(r.Errors, issue)
+	}
+}
+
+// ValidateProject 在导出前检查项目数据，并保留旧的 error API。
+// 需要展示完整检查结果时使用 ValidateProjectReport。
+func ValidateProject(p model.Project) error { return ValidateProjectReport(p).Error() }
+
+// ValidateProjectReport 检查视频、台词、素材和对白时间轴。
+// 关键硬约束：启用的对白不得重叠；不存在活动 Take、适配溢出或非法素材范围时
+// 不允许进入导出。片段超出视频节目时长本身不是错误，编译器会延长混音输出，
+// 由导出策略决定是否冻结最后一帧或拒绝保持视频时长。
+func ValidateProjectReport(p model.Project) ValidationReport {
+	var report ValidationReport
+	if p.VideoPath == "" {
+		report.add("missing_video", ValidationError, 0, "", "项目没有视频文件")
+	}
+	if p.VideoPath != "" {
+		if st, err := os.Stat(p.VideoPath); err != nil || st.IsDir() || st.Size() == 0 {
+			report.add("invalid_video", ValidationError, 0, "", fmt.Sprintf("视频文件不可用：%s", p.VideoPath))
+		}
 	}
 	duration := p.Timeline.DurationNS
 	if duration <= 0 {
 		duration = model.SecondsToNS(p.Duration)
 	}
 	if duration <= 0 {
-		return errors.New("项目时长无效")
+		report.add("invalid_duration", ValidationError, 0, "", "项目时长无效")
 	}
 
-	// 未完成的台词生成任务。
+	// 台词必须有可用的活动 Take；否则导出会产生缺句或静音。
 	for _, ln := range p.Lines {
 		if ln.Status == model.TakeWorking {
-			return fmt.Errorf("台词 %d 还在生成中，等完成后再导出", ln.ID)
+			report.add("take_working", ValidationError, ln.ID, "", fmt.Sprintf("台词 %d 还在生成中，等完成后再导出", ln.ID))
+			continue
+		}
+		if _, ok := ln.ActiveTake(); !ok {
+			report.add("take_missing", ValidationError, ln.ID, "", fmt.Sprintf("台词 %d 没有可用配音 Take", ln.ID))
 		}
 	}
 
 	// 时间轴存在时检查素材与 Clip 边界。
+	var dialogue []dialogueClip
 	if len(p.Timeline.Tracks) > 0 {
 		assets := make(map[string]model.Asset, len(p.Assets))
 		for _, a := range p.Assets {
@@ -55,16 +115,19 @@ func ValidateProject(p model.Project) error {
 				}
 				asset, ok := assets[cl.AssetID]
 				if !ok {
-					return fmt.Errorf("%w：%s", errors.New("素材缺失"), cl.AssetID)
+					report.add("missing_asset", ValidationError, lineIDForClip(cl), cl.ID, fmt.Sprintf("素材缺失：%s", cl.AssetID))
+					continue
 				}
 				if asset.Path == "" {
-					return fmt.Errorf("素材 %s 没有文件路径", cl.AssetID)
+					report.add("asset_path_missing", ValidationError, lineIDForClip(cl), cl.ID, fmt.Sprintf("素材 %s 没有文件路径", cl.AssetID))
+					continue
 				}
 				if st, err := os.Stat(asset.Path); err != nil || st.IsDir() || st.Size() == 0 {
-					return fmt.Errorf("音频素材不可用：%s", asset.Path)
+					report.add("asset_unreadable", ValidationError, lineIDForClip(cl), cl.ID, fmt.Sprintf("音频素材不可用：%s", asset.Path))
+					continue
 				}
 				if asset.Audio != nil && asset.Audio.SampleRate > 0 && asset.Audio.SampleRate < 8000 {
-					return fmt.Errorf("素材 %s 采样率异常：%d", cl.AssetID, asset.Audio.SampleRate)
+					report.add("sample_rate_low", ValidationError, lineIDForClip(cl), cl.ID, fmt.Sprintf("素材 %s 采样率异常：%d", cl.AssetID, asset.Audio.SampleRate))
 				}
 				// 片段越过时间轴末尾不是阻塞问题（方案 §5.9/§5.13）：
 				// 自动对齐的 L3 会保留完整音频并标记 overflow（方案 §7.4），
@@ -72,16 +135,58 @@ func ValidateProject(p model.Project) error {
 				// 呈现方式由 ExportPolicy 决定。只有素材侧的范围错误
 				//（出点早于入点）才是数据损坏。
 				if cl.SourceOutNS < cl.SourceInNS {
-					return fmt.Errorf("片段 %s 时间范围无效", cl.ID)
+					report.add("invalid_clip_range", ValidationError, lineIDForClip(cl), cl.ID, fmt.Sprintf("片段 %s 时间范围无效", cl.ID))
+				}
+				if cl.DurationNS() <= 0 {
+					report.add("empty_clip", ValidationError, lineIDForClip(cl), cl.ID, fmt.Sprintf("片段 %s 没有可播放时长", cl.ID))
+				}
+				if cl.LineID != "" && (cl.OverflowNS > 0 || cl.AlignLevel == model.AlignL3) {
+					report.add("dialogue_overflow", ValidationError, lineIDForClip(cl), cl.ID, fmt.Sprintf("台词 %d 无法在目标时间内完整放置，溢出 %s", lineIDForClip(cl), formatValidationDuration(cl.OverflowNS)))
 				}
 				anyEnabledAudio = true
+				if cl.LineID != "" {
+					dialogue = append(dialogue, dialogueClip{lineID: lineIDForClip(cl), clip: cl})
+				}
 			}
 		}
 		if !anyEnabledAudio {
-			return errors.New("没有启用的音轨，成片将没有声音")
+			report.add("no_audio", ValidationError, 0, "", "没有启用的音轨，成片将没有声音")
+		}
+		sort.SliceStable(dialogue, func(i, j int) bool {
+			if dialogue[i].clip.StartNS != dialogue[j].clip.StartNS {
+				return dialogue[i].clip.StartNS < dialogue[j].clip.StartNS
+			}
+			return dialogue[i].clip.ID < dialogue[j].clip.ID
+		})
+	}
+	for i := 1; i < len(dialogue); i++ {
+		previous, current := dialogue[i-1], dialogue[i]
+		if previous.clip.EndNS() > current.clip.StartNS {
+			report.add("dialogue_overlap", ValidationError, current.lineID, current.clip.ID, fmt.Sprintf("对白台词 %d 与台词 %d 重叠 %s", previous.lineID, current.lineID, formatValidationDuration(previous.clip.EndNS()-current.clip.StartNS)))
 		}
 	}
-	return nil
+	return report
+}
+
+type dialogueClip struct {
+	lineID int
+	clip   model.Clip
+}
+
+func lineIDForClip(cl model.Clip) int {
+	if cl.LineID == "" {
+		return 0
+	}
+	var id int
+	_, _ = fmt.Sscanf(cl.LineID, "%d", &id)
+	return id
+}
+
+func formatValidationDuration(ns int64) string {
+	if ns < 0 {
+		ns = 0
+	}
+	return fmt.Sprintf("%.3fs", float64(ns)/1_000_000_000)
 }
 
 // ValidateOutput 在导出后检查成片（方案 §5.13：不能只检查 FFmpeg 退出码）：

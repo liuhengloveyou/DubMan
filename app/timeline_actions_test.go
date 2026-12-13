@@ -380,13 +380,14 @@ func TestSyncTakesAppliesL1Rate(t *testing.T) {
 	}
 }
 
-// 方案 §7.4：L2 无法救回的严重超长 → L3 保留完整音频并标记 overflow。
+// 强制适配（L2F）：2.5s 音频 / 1s 台词槽 = 2.5x 超过硬上限 2.0 → L3。
 func TestSyncTakesAppliesL3Overflow(t *testing.T) {
 	dir := t.TempDir()
-	wav := testWAV(t, dir, "take.wav", 2.5) // 台词槽只有 1s
-	p := project{Duration: 10, Lines: []line{{
+	wav := testWAV(t, dir, "take.wav", 3.0) // 台词槽只有 1s：3x 超过硬上限
+	// Duration=2s 限制句间停顿：usable 只有 1s，3s 语音连 2x 都放不下。
+	p := project{Duration: 2, Lines: []line{{
 		ID: 1, SpeakerID: "s1", Status: takeReady,
-		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 2.5, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 1.0, End: 2.0,
+		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 3.0, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 1.0, End: 2.0,
 	}}}
 	syncTakesToTimeline(&p, alignTestAligner(), media.New())
 	clip := p.Timeline.Tracks[0].Clips[0]
@@ -396,12 +397,39 @@ func TestSyncTakesAppliesL3Overflow(t *testing.T) {
 	if clip.PlaybackRate != 1 {
 		t.Fatalf("L3 必须回到原速，rate = %v", clip.PlaybackRate)
 	}
-	if clip.OverflowNS != model.SecondsToNS(1.5) {
-		t.Fatalf("overflow = %d, want 1.5s", clip.OverflowNS)
+	if clip.OverflowNS != model.SecondsToNS(2.0) {
+		t.Fatalf("overflow = %d, want 2.0s", clip.OverflowNS)
 	}
 	// 不截断：素材范围仍是完整音频。
-	if clip.SourceInNS != 0 || clip.SourceOutNS != model.SecondsToNS(2.5) {
+	if clip.SourceInNS != 0 || clip.SourceOutNS != model.SecondsToNS(3.0) {
 		t.Fatalf("L3 被截断了：[%d, %d]", clip.SourceInNS, clip.SourceOutNS)
+	}
+}
+
+// 强制适配（L2F）：2.5s 音频 / 1s 台词槽，速率 2.5x… 超上限的上一级：
+// 优先占用句间停顿原速播放（比 2x 变速更自然），不溢出、不重叠。
+func TestSyncTakesAppliesL2ForcedFit(t *testing.T) {
+	dir := t.TempDir()
+	wav := testWAV(t, dir, "take.wav", 2.0)
+	p := project{Duration: 10, Lines: []line{{
+		ID: 1, SpeakerID: "s1", Status: takeReady,
+		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 2.0, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 1.0, End: 2.0,
+	}}}
+	syncTakesToTimeline(&p, alignTestAligner(), media.New())
+	clip := p.Timeline.Tracks[0].Clips[0]
+	if clip.AlignLevel != "L2F" {
+		t.Fatalf("level = %q, want L2F", clip.AlignLevel)
+	}
+	// 语音 2s 完整保留：原速占停顿，播放到 3.0s，仍远在 Limit 之内。
+	if clip.PlaybackRate != 1 {
+		t.Fatalf("rate = %v, want 1（占停顿优先于变速）", clip.PlaybackRate)
+	}
+	if clip.OverflowNS != 0 {
+		t.Fatalf("overflow = %d, want 0", clip.OverflowNS)
+	}
+	// 全静音 WAV 会裁掉 150ms 头部静音（150ms 安全上限），语音完整。
+	if clip.SourceOutNS != model.SecondsToNS(1.85) {
+		t.Fatalf("素材出点 = %d, want 1.85s（只裁头部静音）", clip.SourceOutNS)
 	}
 }
 

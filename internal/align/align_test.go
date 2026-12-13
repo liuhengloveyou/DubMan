@@ -151,41 +151,51 @@ func TestAlignL2RejectsInteriorValleyAsTail(t *testing.T) {
 		{InNS: 0, OutNS: 500 * ns},
 		{InNS: int64(4.4 * 1e9), OutNS: int64(5.2 * 1e9)},
 	}, opts(true))
-	if got.Level != "L3" || got.TrimOutNS != 0 {
-		t.Fatalf("中段静音不得裁剪：level=%s trimOut=%d", got.Level, got.TrimOutNS)
+	// 中段静音不得裁剪；5.8s/5s=1.16 在强制适配带内 → L2F 完整保留。
+	if got.TrimOutNS != 0 {
+		t.Fatalf("中段静音不得裁剪：trimOut=%d", got.TrimOutNS)
 	}
-	if got.OverflowNS <= 0 {
-		t.Fatal("L3 必须报告 overflow")
+	if got.Level != "L2F" {
+		t.Fatalf("level = %s, want L2F（强制适配兜底）", got.Level)
+	}
+	if got.Rate <= 1.12 || got.Rate > 2.0 {
+		t.Fatalf("L2F rate = %v, want (1.12, 2.0]", got.Rate)
+	}
+	// 头部 500ms 谷可裁（受 150ms 上限），语音主体完整：5.8s−150ms。
+	if got.SpeechDurationNS != int64(5.65*1e9) {
+		t.Fatalf("L2F 语音时长（扣头部静音）= %d, want 5.65s", got.SpeechDurationNS)
 	}
 }
 
 func TestAlignL2SinglePauseCap(t *testing.T) {
-	// 超时 1s，但尾静音只有 100ms（< 150ms 单次上限也没用），
-	// 头静音 300ms 可用（受单次 150ms 限制）。总可裁 ≈ 250ms < 1s → L3。
+	// 超时 1s，尾静音 100ms、头静音 300ms 都受限裁不完；
+	// 6s/5s=1.2 在强制适配硬上限 2.0 之内 → L2F 完整适配，不重叠。
 	got := Align(int64(6.0*1e9), target5s(), []Valley{
 		{InNS: 0, OutNS: 300 * ns},
 		{InNS: int64(5.9 * 1e9), OutNS: 6 * 1e9},
 	}, opts(true))
-	if got.Level != "L3" {
+	if got.Level != "L2F" {
 		t.Fatalf("level = %s, want L3", got.Level)
 	}
-	// L3 必须回到原速、完整音频。
-	if got.Rate != 1 || got.ResultDurationNS != int64(6.0*1e9) {
-		t.Fatalf("L3 应保留完整音频：rate=%v dur=%d", got.Rate, got.ResultDurationNS)
+	if got.Rate <= 1.12 || got.Rate > 2.0 {
+		t.Fatalf("L2F rate = %v, want (1.12, 2.0]", got.Rate)
 	}
-	if got.OverflowNS != 1*1e9 {
-		t.Fatalf("overflow = %d, want 1s", got.OverflowNS)
+	if got.ResultDurationNS != 5*1e9 || got.OverflowNS != 0 {
+		t.Fatalf("L2F 应恰好适配窗口且不溢出：dur=%d overflow=%d", got.ResultDurationNS, got.OverflowNS)
 	}
 }
 
 func TestAlignL3NeverCutsSpeech(t *testing.T) {
-	// 没有任何静音谷：无可裁，直接 L3。
-	got := Align(int64(6.0*1e9), target5s(), nil, opts(true))
+	// 12s 音频 / 5s 目标 = 2.4，超过强制适配硬上限 2.0 → L3。
+	got := Align(int64(12.0*1e9), target5s(), nil, opts(true))
 	if got.Level != "L3" {
 		t.Fatalf("level = %s, want L3", got.Level)
 	}
 	if got.TrimInNS != 0 || got.TrimOutNS != 0 {
 		t.Fatal("L3 不应产生裁剪")
+	}
+	if got.Rate != 1 || got.ResultDurationNS != int64(12.0*1e9) || got.OverflowNS != int64(7.0*1e9) {
+		t.Fatalf("L3 应原速完整保留并报告溢出：rate=%v dur=%d overflow=%d", got.Rate, got.ResultDurationNS, got.OverflowNS)
 	}
 }
 
@@ -278,12 +288,11 @@ func TestDetectValleysSampleExactConversion(t *testing.T) {
 		t.Fatalf("谷数 = %d, want 1: %+v", len(valleys), valleys)
 	}
 	wantStart := int64(0)
-	wantEnd := int64(0.4 * float64(rate)) * int64(1_000_000_000) / int64(rate)
+	wantEnd := int64(0.4*float64(rate)) * int64(1_000_000_000) / int64(rate)
 	if valleys[0].InNS != wantStart || valleys[0].OutNS != wantEnd {
 		t.Fatalf("谷位置 = [%d, %d), want [%d, %d)", valleys[0].InNS, valleys[0].OutNS, wantStart, wantEnd)
 	}
 }
-
 
 func TestAlignBoundsSilenceTrimmingToProtectSpeechTail(t *testing.T) {
 	// 尾部低能量区可能包含气声、轻辅音或收音，能量检测不能据此裁掉整段。
