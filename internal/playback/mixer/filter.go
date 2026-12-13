@@ -53,7 +53,12 @@ func clampVolume(v float64) float64 {
 //	每个 Input 经 atrim（按素材内时长）+ asetpts + volume + afade + adelay
 //	处理后得到一路；同轨多路先用 amix 合为一条轨；
 //	所有轨的音量乘上轨道音量后，最终用一个 amix 混合；
-//	apad + atrim 保证输出恰好等于项目时长。
+//	apad + atrim 保证输出恰好等于 cfg.DurationNS。
+//
+// cfg.DurationNS 是「内容结束时间」：所有启用片段的最晚结束位置
+// （方案 §3.2/§5.10），由 Timeline Compiler 计算并传入。它不是节目时长，
+// 混音器绝不按节目时长截断任何片段——片段越过视频结尾是 L3 的合法结果，
+// 如何呈现由预览/导出策略决定。
 //
 // 注意 amix 会把每路音量按输入数归一化，这里给 amix 显式
 // normalize=0，避免两路语音各自被压到一半音量。
@@ -180,6 +185,8 @@ func buildFilterPlan(cfg Config) (filterPlan, error) {
 	}
 	// 先拼接所有片段/轨道的处理链，再接最终混音。漏掉前半段会导致
 	// adelay、volume、afade 等全部失效——片段会挤在 0 时刻一起播放。
+	// apad 把较短的轨补到内容结束时间；atrim 只是兜底（正常情况下
+	// 没有任何流会超过由最长片段决定的内容结束时间）。
 	finalMix := fmt.Sprintf("%samix=inputs=%d:normalize=0:duration=longest,"+
 		"apad,atrim=end=%s,asetpts=PTS-STARTPTS,"+
 		"aresample=%d,aformat=channel_layouts=%s[out]",

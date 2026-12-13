@@ -161,6 +161,48 @@ func TestMoveTimelineClipDoesNotChangeOriginalLineTime(t *testing.T) {
 	}
 }
 
+// 方案 §5.9：片段允许移动/裁剪到视频画面时长之外，编辑层不得钳制到
+// Timeline.DurationNS；混音输出按内容结束时间覆盖越界部分。
+func TestTimelineClipEditsMayExceedVideoDuration(t *testing.T) {
+	videoDur := int64(10_000_000_000)
+	assetDur := int64(5_000_000_000)
+	newProject := func() project {
+		return project{
+			Assets:   []model.Asset{{ID: "asset", DurationNS: assetDur}},
+			Timeline: model.Timeline{DurationNS: videoDur, Tracks: []model.Track{{ID: "track", Type: model.TrackAudio, Enabled: true, Clips: []model.Clip{{ID: "clip", AssetID: "asset", LineID: "0", StartNS: 1_000_000_000, SourceInNS: 0, SourceOutNS: 2_000_000_000, Enabled: true}}}}},
+		}
+	}
+	// 移动到视频末尾之外（起点 9.5s，结束 11.5s）。
+	p := newProject()
+	if !moveTimelineClip(&p, "track", "clip", 9_500_000_000) {
+		t.Fatal("moving clip beyond video end should succeed")
+	}
+	if got := p.Timeline.Tracks[0].Clips[0].StartNS; got != 9_500_000_000 {
+		t.Fatalf("clip start clamped to video end: %d", got)
+	}
+	if end := p.Timeline.ContentEndNS(); end != 11_500_000_000 {
+		t.Fatalf("content end = %d, want 11.5s", end)
+	}
+	// 右侧裁剪越过视频末尾。
+	p = newProject()
+	if !trimTimelineClip(&p, "track", "clip", 2_500_000_000, false) {
+		t.Fatal("right trim beyond video end should succeed")
+	}
+	if cl := p.Timeline.Tracks[0].Clips[0]; cl.SourceOutNS != 4_500_000_000 {
+		t.Fatalf("right trim rejected beyond video end: %+v", cl)
+	}
+	// 绝对范围设置越过视频末尾。
+	p = newProject()
+	if !setTimelineClipRange(&p, "track", 0, 9_000_000_000, 10_500_000_000) {
+		t.Fatal("range edit beyond video end should succeed")
+	}
+	// 素材侧边界仍是硬限制：出点不能超过素材真实时长（5s）。
+	p = newProject()
+	if setTimelineClipRange(&p, "track", 0, 9_000_000_000, 15_000_000_000) {
+		t.Fatal("range edit beyond asset duration should fail")
+	}
+}
+
 func TestSetTimelineClipRange(t *testing.T) {
 	p := project{Lines: []line{{ID: 7, Start: 1.25, End: 2.5}}, Timeline: model.Timeline{Tracks: []model.Track{{ID: "track", Clips: []model.Clip{{ID: "clip", LineID: "7", StartNS: 1_000_000_000, SourceInNS: 250_000_000, SourceOutNS: 3_250_000_000}}}}}}
 	if !setTimelineClipRange(&p, "track", 7, 2_000_000_000, 4_000_000_000) {

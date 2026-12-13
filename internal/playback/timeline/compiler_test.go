@@ -108,14 +108,14 @@ func TestCompilerRejectsInvalidClipRanges(t *testing.T) {
 	}
 }
 
-// 片段越过节目末尾是允许的（对齐 L3 保留完整音频）：编译时按节目时长
-// 截断可见部分，而不是把它判成非法。
-func TestCompilerClampsClipsToTimelineEnd(t *testing.T) {
+// 片段越过节目末尾是允许的（对齐 L3 保留完整音频）：编译器按片段真实
+// 结束时间扩展输出时长，绝不缩短 SourceOutNS、绝不丢弃越界片段。
+func TestCompilerPreservesClipsBeyondProgramEnd(t *testing.T) {
 	tl := model.Timeline{DurationNS: 10_000_000_000, Tracks: []model.Track{{
 		ID: "d", Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: []model.Clip{
-			// 9s 起、素材 2s：可见只有 1s。
+			// 9s 起、素材 2s：越过节目末尾 1s，必须完整保留。
 			{ID: "tail", AssetID: "a", StartNS: 9_000_000_000, SourceOutNS: 2_000_000_000, Enabled: true},
-			// 完全落在节目之外：不可闻，跳过。
+			// 完全落在节目之外：同样可闻，不能跳过。
 			{ID: "outside", AssetID: "a", StartNS: 12_000_000_000, SourceOutNS: 1_000_000_000, Enabled: true},
 		},
 	}}}
@@ -126,17 +126,23 @@ func TestCompilerClampsClipsToTimelineEnd(t *testing.T) {
 		t.Fatalf("越界片段不应导致编译失败：%v", err)
 	}
 	inputs := fm.gotConfig.Tracks[0].Inputs
-	if len(inputs) != 1 {
-		t.Fatalf("inputs = %+v, want 仅保留节目内的 1 个片段", inputs)
+	if len(inputs) != 2 {
+		t.Fatalf("inputs = %+v, want 两个片段全部保留", inputs)
 	}
-	in := inputs[0]
-	if in.StartNS != 9_000_000_000 || in.EndNS != 10_000_000_000 || in.SourceOutNS != 1_000_000_000 {
-		t.Fatalf("越界片段没有被截断到节目末尾：%+v", in)
+	if inputs[0].StartNS != 9_000_000_000 || inputs[0].EndNS != 11_000_000_000 || inputs[0].SourceOutNS != 2_000_000_000 {
+		t.Fatalf("尾句片段被截断：%+v", inputs[0])
+	}
+	if inputs[1].StartNS != 12_000_000_000 || inputs[1].EndNS != 13_000_000_000 {
+		t.Fatalf("节目外片段被丢弃或截断：%+v", inputs[1])
+	}
+	// 输出时长必须覆盖内容结束时间（方案 §3.2）。
+	if fm.gotConfig.DurationNS != 13_000_000_000 {
+		t.Fatalf("输出时长 = %d, want 内容结束 13s", fm.gotConfig.DurationNS)
 	}
 }
 
-// 变速片段被节目末尾截断时，素材出点必须乘回播放速度。
-func TestCompilerClampKeepsPlaybackRate(t *testing.T) {
+// 变速片段越过节目末尾时保留完整素材与播放速度，输出时长按片段结束扩展。
+func TestCompilerPreservesRateBeyondProgramEnd(t *testing.T) {
 	tl := model.Timeline{DurationNS: 5_000_000_000, Tracks: []model.Track{{
 		ID: "d", Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: []model.Clip{
 			{ID: "fast", AssetID: "a", StartNS: 4_000_000_000, SourceInNS: 0,
@@ -150,9 +156,12 @@ func TestCompilerClampKeepsPlaybackRate(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := fm.gotConfig.Tracks[0].Inputs[0]
-	// 可见 1s × 2x = 素材 2s。
-	if in.EndNS != 5_000_000_000 || in.SourceOutNS != 2_000_000_000 || in.PlaybackRate != 2 {
-		t.Fatalf("变速片段截断错误：%+v", in)
+	// 4s 素材 × 2x = 播放 2s，片段结束 6s，完整保留。
+	if in.EndNS != 6_000_000_000 || in.SourceOutNS != 4_000_000_000 || in.PlaybackRate != 2 {
+		t.Fatalf("变速片段被截断：%+v", in)
+	}
+	if fm.gotConfig.DurationNS != 6_000_000_000 {
+		t.Fatalf("输出时长 = %d, want 内容结束 6s", fm.gotConfig.DurationNS)
 	}
 }
 

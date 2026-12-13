@@ -12,12 +12,43 @@ const (
 
 // Timeline 是一条项目时间轴。所有时间统一使用纳秒整数，
 // 避免 float64 秒在多次换算中累积误差。
+//
+// DurationNS 的唯一语义是「节目/视频视口时长」：时间轴 UI 的初始可视
+// 范围，通常等于视频时长（方案 §3.2）。它不是混音输出的硬上限——混音
+// 输出必须覆盖 ContentEndNS（所有启用片段的最晚结束时间），否则最后
+// 一句配音的尾音会被静默截断。
 type Timeline struct {
 	DurationNS int64
 	Tracks     []Track
 
 	// Version 在每次时间轴结构变化时递增，作为混音缓存键的一部分。
 	Version int64
+}
+
+// ContentEndNS 返回所有启用且未静音音轨中、启用且未静音片段的最晚结束
+// 位置（方案 §3.2 的 TimelineContentEndNS）。没有任何有效片段时返回 0。
+//
+// 混音输出时长 = max(DurationNS, ContentEndNS)：音频允许超出视频画面
+// 时长（L3 保留完整语音），超出部分由预览/导出策略决定如何呈现，
+// 绝不能在编译或混音阶段被裁掉。
+func (t *Timeline) ContentEndNS() int64 {
+	var end int64
+	for i := range t.Tracks {
+		tr := &t.Tracks[i]
+		if tr.Type != TrackAudio || !tr.Enabled || tr.Muted {
+			continue
+		}
+		for ci := range tr.Clips {
+			cl := &tr.Clips[ci]
+			if !cl.Enabled || cl.Muted {
+				continue
+			}
+			if e := cl.EndNS(); e > end {
+				end = e
+			}
+		}
+	}
+	return end
 }
 
 // Track 是一条轨道：视频轨或音频轨，可独立开关、静音、调音量。

@@ -14,7 +14,9 @@ import (
 
 // MixerVersion 标识混音算法/参数版本。算法变化（如 filter 结构、
 // 内部采样率）时递增它，使旧缓存自动失效。
-const MixerVersion = 2
+// v3：编译输出时长改为内容结束时间（方案 §5.10），不再按节目时长截断，
+// 旧缓存里被截断的尾音必须全部作废。
+const MixerVersion = 3
 
 // contentHashLimit 是做内容哈希的文件大小上限。超过它只组合
 // 大小 + 修改时间 + 素材 Revision：完整整轨 WAV 可能上 GB，

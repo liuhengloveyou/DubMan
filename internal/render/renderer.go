@@ -17,6 +17,28 @@ import (
 	"DubMan/internal/platform"
 )
 
+// ExportMode 决定成片的结束边界（方案 §5.13：导出长度策略必须显式化，
+// 不允许静默丢弃最后一句配音）。
+type ExportMode string
+
+const (
+	// ExportAudioFirst 音频优先（默认）：配音超出视频时，画面冻结最后一帧
+	// 延长到音频结束；音频完整保留，绝不静默截断。
+	ExportAudioFirst ExportMode = ""
+	// ExportVideoDuration 保持视频时长。启用音频超出视频时长时 Render
+	// 返回明确错误，由用户先选择其他策略或裁剪片段。
+	ExportVideoDuration ExportMode = "video"
+	// ExportCustomEnd 用户显式指定结束时间；超出该点的音频被显式裁剪
+	//（这是用户的明确选择，UI 负责提前展示裁剪后果）。
+	ExportCustomEnd ExportMode = "custom"
+)
+
+// ExportPolicy 是一次导出的结束边界策略。零值即 ExportAudioFirst。
+type ExportPolicy struct {
+	Mode        ExportMode
+	CustomEndNS int64 // Mode == ExportCustomEnd 时生效
+}
+
 // Config 是一次渲染的全部参数。
 type Config struct {
 	Project model.Project
@@ -27,7 +49,7 @@ type Config struct {
 	AudioCodec  string
 	AudioBitrate string
 
-	DurationNS int64
+	Policy ExportPolicy
 }
 
 // MixProvider 由 Timeline Compiler 实现：把项目时间轴编译成一路混音 WAV。

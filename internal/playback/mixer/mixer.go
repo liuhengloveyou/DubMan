@@ -36,6 +36,10 @@ type Track struct {
 type Config struct {
 	SampleRate int
 	Channels   int
+
+	// DurationNS 是输出总时长（内容结束时间）：所有启用片段的最晚结束
+	// 位置（方案 §3.2/§5.10）。它不是节目/视频时长，混音不会按它截断
+	// 任何片段；apad 只把较短的轨补足到该长度。
 	DurationNS int64
 
 	Tracks []Track

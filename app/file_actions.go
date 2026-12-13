@@ -66,11 +66,13 @@ func (a *app) exportProjectVideo() {
 		})
 		var muxErr error
 		if useTimeline {
-			// Render Engine 内部：验证 → Timeline Compiler 混音 → FFmpeg 封装 → 验证 → 原子替换。
+			// Render Engine 内部：验证 → Timeline Compiler 混音 → FFmpeg 封装 →
+			// 全量解码验证 → 原子替换。
+			// 策略用默认「音频优先」（方案 §5.13）：配音超出视频时长时画面
+			// 冻结最后一帧，音频完整保留；Render 拒绝任何静默截断。
 			muxErr = a.renderer.Render(ctx, render.Config{
 				Project:    exportProject,
 				OutputPath: path,
-				DurationNS: exportProject.Timeline.DurationNS,
 			}, func(ratio float64) {
 				c.Post(func() { a.exportRatio.Set(ratio) })
 			})

@@ -77,18 +77,21 @@ func TestValidateProjectChecks(t *testing.T) {
 		p := clone()
 		p.Timeline.Tracks[1].Clips[0].StartNS = model.SecondsToNS(4)
 		p.Timeline.Tracks[1].Clips[0].SourceOutNS = model.SecondsToNS(3) // end = 7s > 5s
-		// L3 保留完整音频，越界部分由 Compiler 按节目时长截断，不阻塞导出。
+		// L3 保留完整音频：混音输出按内容结束时间覆盖越界部分，
+		// 呈现方式由 ExportPolicy 决定，不阻塞导出。
 		if err := ValidateProject(p); err != nil {
 			t.Fatalf("越界片段不应阻塞导出：%v", err)
 		}
 	})
 
-	t.Run("clip starts outside timeline", func(t *testing.T) {
+	t.Run("clip fully outside timeline is allowed", func(t *testing.T) {
 		p := clone()
+		// 起点已越过节目时长：同样是合法片段（方案 §5.9），混音与导出
+		// 策略负责呈现，不再在验证层判为错误。
 		p.Timeline.Tracks[1].Clips[0].StartNS = model.SecondsToNS(9)
 		p.Timeline.Tracks[1].Clips[0].SourceOutNS = model.SecondsToNS(1)
-		if err := ValidateProject(p); err == nil || !strings.Contains(err.Error(), "起点已在时间轴之外") {
-			t.Fatalf("expected out-of-timeline error, got %v", err)
+		if err := ValidateProject(p); err != nil {
+			t.Fatalf("节目外片段不应阻塞导出：%v", err)
 		}
 	})
 
@@ -131,6 +134,9 @@ func TestRenderWithFakeFFmpeg(t *testing.T) {
 	logFile := filepath.Join(dir, "args.txt")
 	script := "#!/bin/sh\n" +
 		"echo \"$@\" >> " + strconv.Quote(logFile) + "\n" +
+		"case \"$*\" in\n" +
+		"  *\"-f null\"*) echo \"Duration: 00:00:05.00\" >&2; exit 0;;\n" +
+		"esac\n" +
 		"echo frame=1 time=00:00:02.50 >&2\n" +
 		"for a in \"$@\"; do last=$a; done\n" +
 		"dd if=/dev/zero bs=2048 count=1 2>/dev/null > \"$last\"\n"
@@ -194,5 +200,126 @@ func TestRenderBinaryMissing(t *testing.T) {
 	err := r.Render(context.Background(), Config{Project: p, OutputPath: filepath.Join(dir, "o.mp4")}, nil)
 	if !errors.Is(err, ErrMissing) {
 		t.Fatalf("err = %v, want ErrMissing", err)
+	}
+}
+
+// writeFakeFFmpeg 写一个可记录参数的假 ffmpeg：混音封装时产出假成片，
+// 媒体验证调用（-f null）时报告指定时长。
+func writeFakeFFmpeg(t *testing.T, dir, logFile, probeDuration string) string {
+	t.Helper()
+	script := "#!/bin/sh\n" +
+		"echo \"$@\" >> " + strconv.Quote(logFile) + "\n" +
+		"case \"$*\" in\n" +
+		"  *\"-f null\"*) echo \"Duration: " + probeDuration + "\" >&2; exit 0;;\n" +
+		"esac\n" +
+		"echo frame=1 time=00:00:02.50 >&2\n" +
+		"for a in \"$@\"; do last=$a; done\n" +
+		"dd if=/dev/zero bs=2048 count=1 2>/dev/null > \"$last\"\n"
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(binDir, "ffmpeg")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binDir
+}
+
+// 方案 §5.13 策略 2（默认音频优先）：配音 2s 超出视频 1s 时，画面冻结
+// 最后一帧延长到 7s，音频完整保留。
+func TestRenderAudioFirstFreezesVideoWhenDubLonger(t *testing.T) {
+	dir := t.TempDir()
+	p := validProject(dir)
+	p.Timeline.Tracks[1].Clips[0].SourceOutNS = model.SecondsToNS(7) // end = 7s > 5s
+	logFile := filepath.Join(dir, "args.txt")
+	binDir := writeFakeFFmpeg(t, filepath.Join(dir, "binroot"), logFile, "00:00:07.00")
+
+	out := filepath.Join(dir, "out.mp4")
+	r := NewFFmpeg(binDir, &fakeMix{})
+	if err := r.Render(context.Background(), Config{Project: p, OutputPath: out}, nil); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	text, _ := os.ReadFile(logFile)
+	s := string(text)
+	for _, want := range []string{"-t", "7", "apad,atrim=duration=7", "tpad=stop_mode=clone", "-c:v", "libx264"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("args missing %q: %s", want, s)
+		}
+	}
+	if strings.Contains(s, "-shortest") {
+		t.Errorf("must not use -shortest: %s", s)
+	}
+}
+
+// 方案 §5.13 策略 1：保持视频时长且配音越界 → 明确报错，绝不静默截断。
+func TestRenderVideoDurationPolicyRejectsOverflow(t *testing.T) {
+	dir := t.TempDir()
+	p := validProject(dir)
+	p.Timeline.Tracks[1].Clips[0].SourceOutNS = model.SecondsToNS(7)
+	out := filepath.Join(dir, "out.mp4")
+	r := NewFFmpeg(filepath.Join(dir, "bin"), &fakeMix{})
+	err := r.Render(context.Background(), Config{
+		Project: p, OutputPath: out,
+		Policy: ExportPolicy{Mode: ExportVideoDuration},
+	}, nil)
+	if err == nil || !strings.Contains(err.Error(), "音频优先") {
+		t.Fatalf("期望显式报错并提示策略选择，got %v", err)
+	}
+}
+
+// 方案 §5.13 策略 3：自定义结束时间按用户显式选择执行。
+func TestRenderCustomEndPolicy(t *testing.T) {
+	dir := t.TempDir()
+	p := validProject(dir)
+	p.Timeline.Tracks[1].Clips[0].SourceOutNS = model.SecondsToNS(7)
+	logFile := filepath.Join(dir, "args.txt")
+	binDir := writeFakeFFmpeg(t, filepath.Join(dir, "binroot"), logFile, "00:00:06.00")
+
+	out := filepath.Join(dir, "out.mp4")
+	r := NewFFmpeg(binDir, &fakeMix{})
+	if err := r.Render(context.Background(), Config{
+		Project: p, OutputPath: out,
+		Policy: ExportPolicy{Mode: ExportCustomEnd, CustomEndNS: model.SecondsToNS(6)},
+	}, nil); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	text, _ := os.ReadFile(logFile)
+	s := string(text)
+	for _, want := range []string{"-t", "6", "apad,atrim=duration=6", "tpad=stop_mode=clone"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("args missing %q: %s", want, s)
+		}
+	}
+}
+
+// 导出后验证：用假 ffmpeg 全量解码并校验时长。
+func TestValidateOutputChecksDuration(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "ffmpeg")
+	script := "#!/bin/sh\necho \"Duration: 00:00:04.20\" >&2\nexit 0\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out.mp4")
+	if err := os.WriteFile(out, make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateOutput(out, 4.0, fake); err != nil {
+		t.Fatalf("时长在容差内应通过：%v", err)
+	}
+	if err := ValidateOutput(out, 6.0, fake); err == nil || !strings.Contains(err.Error(), "时长不完整") {
+		t.Fatalf("时长偏差超容差应报错，got %v", err)
+	}
+	broken := filepath.Join(dir, "broken.mp4")
+	scriptFail := "#!/bin/sh\necho \"corrupt data\" >&2\nexit 1\n"
+	if err := os.WriteFile(fake, []byte(scriptFail), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateOutput(broken, 4.0, fake); err == nil || !strings.Contains(err.Error(), "解码") {
+		t.Fatalf("无法解码的成片应报错，got %v", err)
 	}
 }

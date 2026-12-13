@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 
 	"DubMan/internal/audioformat"
 	"DubMan/internal/playback/mixer"
@@ -60,14 +59,17 @@ func NewCompiler(m mixer.Mixer, resolver AssetResolver) *Compiler {
 // CompileAudio 遍历 Timeline，收集所有启用的音频轨中的启用 Clip，
 // 解析素材后调用 Mixer.Render 生成 output。
 //
-// 音频时长取 Timeline.DurationNS；片段位置由 Clip.StartNS 与时间范围决定。
+// 输出时长 = max(Timeline.DurationNS, 所有启用片段的最晚结束时间)
+// （方案 §3.2/§5.10）：片段允许越过节目末尾（对齐 L3 保留完整音频），
+// 编译器绝不缩短 SourceOutNS、绝不静默丢弃越界片段。
+// Timeline.DurationNS 只是节目/视频视口时长，不是混音硬上限。
 func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output string, progress func(float64)) error {
 	cfg := mixer.Config{
 		SampleRate: audioformat.Standard().SampleRate,
 		Channels:   audioformat.Standard().Channels,
 		DurationNS: tl.DurationNS,
 	}
-	if cfg.DurationNS <= 0 {
+	if cfg.DurationNS < 0 {
 		return errors.New("时间轴时长无效")
 	}
 
@@ -110,34 +112,20 @@ func (c *Compiler) CompileAudio(ctx context.Context, tl model.Timeline, output s
 				(asset.DurationNS > 0 && cl.SourceOutNS > asset.DurationNS) {
 				return fmt.Errorf("%w: clip=%s asset=%s", ErrInvalidClip, cl.ID, cl.AssetID)
 			}
-			// 时间轴侧边界不是错误。自动对齐的 L3 明确「保留完整音频并标记
-			// overflow」（方案 §7.4），最后一句配音几乎必然越过节目末尾；
-			// 把它判成非法会让版本合成与预览重建在最常见的数据上直接失败。
-			// 正确语义是按节目时长截断可见部分（混音器最终也只输出
-			// Timeline.DurationNS），完全落在节目之外的片段不可闻，直接跳过。
-			if cl.StartNS >= tl.DurationNS {
-				continue
-			}
+			// 时间轴侧边界不是错误。片段允许越过节目末尾：自动对齐的 L3
+			// 明确「保留完整音频并标记 overflow」（方案 §7.4），最后一句
+			// 配音几乎必然越过视频结尾；编译器按片段真实结束时间扩展输出
+			// 时长，如何呈现越界部分由预览/导出策略决定（方案 §5.13）。
 			endNS := cl.StartNS + clipDurationNS
-			sourceOutNS := cl.SourceOutNS
-			if endNS > tl.DurationNS {
-				visibleNS := tl.DurationNS - cl.StartNS
-				// 可见时长是播放时间，素材出点必须乘回播放速度。
-				trimmed := cl.SourceInNS + int64(math.Round(float64(visibleNS)*playbackRate))
-				if trimmed < sourceOutNS {
-					sourceOutNS = trimmed
-				}
-				endNS = tl.DurationNS
-			}
-			if sourceOutNS <= cl.SourceInNS {
-				continue // 截断后没有可播放内容
+			if endNS > cfg.DurationNS {
+				cfg.DurationNS = endNS
 			}
 			mt.Inputs = append(mt.Inputs, mixer.Input{
 				Path:         asset.Path,
 				StartNS:      cl.StartNS,
 				EndNS:        endNS,
 				SourceInNS:   cl.SourceInNS,
-				SourceOutNS:  sourceOutNS,
+				SourceOutNS:  cl.SourceOutNS,
 				PlaybackRate: playbackRate,
 				Volume:       cl.Volume,
 				Muted:        cl.Muted,

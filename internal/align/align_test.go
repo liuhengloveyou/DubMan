@@ -230,7 +230,7 @@ func TestDetectValleys(t *testing.T) {
 	for i := 300; i < 400; i++ {
 		samples[i] = 0.5
 	}
-	valleys := DetectValleys(samples, 0.05, 20, 1e9/int64(rate))
+	valleys := DetectValleys(samples, 0.05, 20, rate)
 	if len(valleys) != 2 {
 		t.Fatalf("谷数 = %d, want 2: %+v", len(valleys), valleys)
 	}
@@ -249,7 +249,7 @@ func TestDetectValleysShortRunsIgnored(t *testing.T) {
 	for i := 30; i < 40; i++ {
 		samples[i] = 0.9
 	}
-	v := DetectValleys(samples, 0.05, 20, ns)
+	v := DetectValleys(samples, 0.05, 20, 1000)
 	if len(v) != 2 {
 		t.Fatalf("谷数 = %d, want 2: %+v", len(v), v)
 	}
@@ -259,8 +259,28 @@ func TestDetectValleysShortRunsIgnored(t *testing.T) {
 }
 
 func TestDetectValleysEmpty(t *testing.T) {
-	if v := DetectValleys(nil, 0.05, 20, ns); v != nil {
+	if v := DetectValleys(nil, 0.05, 20, 1000); v != nil {
 		t.Fatalf("空输入应返回 nil，got %+v", v)
+	}
+}
+
+// 方案 §3.4 风险 D：谷位置必须按采样率有理换算。
+// 22050Hz 下 1e9/22050 = 45351（先除后乘截断），长音频会累积漂移；
+// 逐谷用 sampleIdx×1e9÷rate 不应产生可测偏差。
+func TestDetectValleysSampleExactConversion(t *testing.T) {
+	rate := 22050
+	samples := make([]float32, rate) // 恰好 1s：0–0.4s 静音，0.4–1s 有声
+	for i := int(float64(rate) * 0.4); i < rate; i++ {
+		samples[i] = 0.9
+	}
+	valleys := DetectValleys(samples, 0.05, 1000, rate)
+	if len(valleys) != 1 {
+		t.Fatalf("谷数 = %d, want 1: %+v", len(valleys), valleys)
+	}
+	wantStart := int64(0)
+	wantEnd := int64(0.4 * float64(rate)) * int64(1_000_000_000) / int64(rate)
+	if valleys[0].InNS != wantStart || valleys[0].OutNS != wantEnd {
+		t.Fatalf("谷位置 = [%d, %d), want [%d, %d)", valleys[0].InNS, valleys[0].OutNS, wantStart, wantEnd)
 	}
 }
 

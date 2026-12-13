@@ -1,19 +1,25 @@
-// Package align 实现逐句配音的语速跟随（方案 §7.4）。
+// Package align 实现逐句配音的语速跟随（方案 §7.4/§F4/§G5：自然度优先，
+// 不把「填满原声窗口」作为目标）。
 //
-// 克隆出来的每句配音，播放速度应当与原片该句一致。原片每句语速都不同，
+// 克隆出来的每句配音，播放速度应当与原片该句接近。原片每句语速都不同，
 // 所以速率必须逐句计算——不存在“全局语速参数”这种东西。
 //
 // 处理顺序，命中即停：
 //
-//	L0 原速      语音明显短于原片区间 → 原速放置，句尾留白（不为了填满而放慢）
-//	L1 跟随语速  保音高变速，使语音恰好填满原片该句的区间（rate 逐句计算）
-//	L2 占用停顿  区间内放不下（超出变速上限）→ 占满到下一句起点之前
-//	L3 仍然越界  连句间停顿都占满仍放不下 → 顶到变速上限、保留完整语音并标记 overflow
+//	L0 原速留白  与台词区间相差 ≤ max(区间×3%, 80ms)，或偏短超出变速下限
+//	            → 原速播放，句尾留白；绝不为了填满区间而刻意拖慢
+//	L1 带内变速  语速差在 ±12% 保音高变速带内 → 恰好适配台词区间
+//	L2 钳界修剪  超出变速带 → 钳到带上限，再裁掉首尾有界纯静音补差
+//	            （单边 ≤150ms、合计 ≤20% 素材、保留 30ms 安全边距）
+//	L3 完整保留  钳界+修剪仍放不下 → 回到原速、保留完整语音并报告
+//	            overflow；绝不变速截断，由用户决定重写文案或重新生成
 //
 // 硬性约束：
-//   - 绝不截断语音：裁剪只发生在素材首尾的纯静音上，并且保留安全边距；
-//   - 绝不与下一句重叠：可占用区间由调用方给出（下一句起点 − 保护间隔）；
-//   - 绝不用线性重采样冒充变速：变速一律由混音层的 atempo（保音高）完成。
+//   - L3 绝不变速、绝不裁剪：完整语音是最高优先级；
+//   - 裁剪只发生在素材首尾的纯静音上，且受多重上限约束，宁可留静音也不丢语音；
+//   - 变速一律由混音层的 atempo（保音高）完成，不用线性重采样冒充；
+//   - 下一句起点与视频末尾是冲突参考（Target.LimitNS），不是拟合目标，
+//     更不是裁剪边界（方案 §5.8）。
 //
 // 本包保持纯粹：不做文件 I/O、不依赖 UI。静音谷检测接受 PCM 样本，
 // 由调用方负责解码。
@@ -24,33 +30,34 @@ import "math"
 // Options 是对齐的可配置阈值；零值字段使用默认值。
 type Options struct {
 	// Enabled 为 false 时不做任何处理（“保持原始韵律”）：不裁剪、不变速，
-	// 只如实报告是否会与下一句重叠。
+	// 只如实报告是否会与台词区间冲突。
 	Enabled bool
-	// MaxRate 是保音高变速上限，默认 2.0。超过它音质劣化明显，
-	// 因此宁可占用句间停顿（L2）也不越过这个上限。
+	// MaxRate 是保音高变速带上限，默认 1.12（方案 §F4：语速变化超过
+	// ±12% 听感明显劣化，宁可留白或报告冲突也不强行适配）。
 	MaxRate float64
-	// MinRate 是变速下限，默认 0.5。
+	// MinRate 是变速带下限，默认 0.88。短于此比例的语音保持原速留白。
 	MinRate float64
-	// SlowdownFloor 决定“语音偏短时要不要放慢填满区间”：
-	// 语音时长 ≥ 区间 × SlowdownFloor 时轻微放慢填满（L1），
-	// 否则原速播放留白（L0）。默认 0.9，即最多放慢 10%。
-	SlowdownFloor float64
 	// TrimGuardNS 是裁剪首尾静音时保留的安全边距，默认 30ms。
 	// 静音谷的边界紧贴语音起音，直接裁到边界会切掉轻辅音。
 	TrimGuardNS int64
 }
 
 const (
+	// l0ToleranceRel / l0ToleranceAbs 定义 L0 的“听感无差”容差：
+	// 相对区间 3% 或绝对 80ms，取较大者。保证极短句不会被过度变速。
+	l0ToleranceRel   = 0.03
+	l0ToleranceAbsNS = int64(80_000_000)
+
 	maxTrimPerEdgeNS     = int64(150_000_000)
 	maxTotalTrimFraction = 0.20
-	defaultMaxRate       = 2.0
-	defaultMinRate       = 0.5
-	defaultSlowdownFloor = 0.9
-	defaultTrimGuardNS   = int64(30_000_000)
+
+	defaultMaxRate     = 1.12
+	defaultMinRate     = 0.88
+	defaultTrimGuardNS = int64(30_000_000)
 )
 
 func (o Options) withDefaults() Options {
-	if o.MaxRate <= 0 || o.MaxRate > 100 {
+	if o.MaxRate <= 1 || o.MaxRate > 100 {
 		o.MaxRate = defaultMaxRate
 	}
 	if o.MinRate <= 0 || o.MinRate >= 1 {
@@ -59,13 +66,7 @@ func (o Options) withDefaults() Options {
 	if o.MinRate > o.MaxRate {
 		o.MinRate = o.MaxRate
 	}
-	if o.SlowdownFloor <= 0 || o.SlowdownFloor > 1 {
-		o.SlowdownFloor = defaultSlowdownFloor
-	}
-	if o.TrimGuardNS < 0 {
-		o.TrimGuardNS = defaultTrimGuardNS
-	}
-	if o.TrimGuardNS == 0 {
+	if o.TrimGuardNS <= 0 {
 		o.TrimGuardNS = defaultTrimGuardNS
 	}
 	return o
@@ -74,23 +75,23 @@ func (o Options) withDefaults() Options {
 // Result 是一次对齐的结论；Result 同时可持久化为 model.AlignmentRecord。
 type Result struct {
 	Level            string  // L0 / L1 / L2 / L3
-	Rate             float64 // 实际播放速度；L0 为 1
-	TrimInNS         int64   // 从素材头部裁掉的静音（推进 SourceIn）
-	TrimOutNS        int64   // 从素材尾部裁掉的静音（收缩 SourceOut）
+	Rate             float64 // 实际播放速度；L0/L3 恒为 1
+	TrimInNS         int64   // 从素材头部裁掉的静音（推进 SourceIn）；仅 L2 非零
+	TrimOutNS        int64   // 从素材尾部裁掉的静音（收缩 SourceOut）；仅 L2 非零
 	SourceDurationNS int64   // 对齐前的原始音频时长
-	SpeechDurationNS int64   // 裁掉首尾静音后的语音时长（素材时间域）
+	SpeechDurationNS int64   // 参与播放的语音时长（素材时间域）
 	ResultDurationNS int64   // 对齐后 Clip 在时间轴上的播放时长
-	SpillNS          int64   // 越过原片该句区间、占用句间停顿的时长；>0 即 L2
-	OverflowNS       int64   // 越过可占用区间、会与下一句重叠的部分；>0 即 L3
+	SpillNS          int64   // 播放结束越过台词区间结束时间的部分（信息性）
+	OverflowNS       int64   // L3 冲突：完整语音越过台词区间的部分；>0 即与后文冲突
 }
 
 // Target 是原始台词的区间约束（来自 ASR 或人工确认，不可修改）。
 type Target struct {
 	StartNS int64
 	EndNS   int64 // EndNS <= StartNS 视为无效目标（无可靠台词时间）
-	// LimitNS 是本句允许占用的最晚结束时间（下一句起点 − 保护间隔，
-	// 且不超过节目末尾）。> StartNS 时它就是硬上限：片段结束时间不得越过它。
-	// 留 0 表示没有句间停顿可占用，只能待在 [StartNS, EndNS) 内。
+	// LimitNS 是冲突参考边界（下一句起点 − 保护间隔，或视频末尾），
+	// 仅作为记录与 UI 展示（方案 §5.8：布局建议，不是拟合目标，
+	// 也不是裁剪边界）。对齐算法不使用它收敛结果。
 	LimitNS int64
 }
 
@@ -107,10 +108,9 @@ func (v Valley) Duration() int64 { return v.OutNS - v.InNS }
 //
 // 返回的 Result 描述了如何摆放 Clip：
 //   - Rate 写入 Clip.PlaybackRate；
-//   - TrimInNS / TrimOutNS 分别推进 Clip.SourceInNS、收缩 Clip.SourceOutNS，
-//     Clip.StartNS 保持语音起点对齐台词起点；
-//   - SpillNS > 0 表示片段越过原片该句的结束时间，占用了句间停顿；
-//   - OverflowNS > 0 表示连句间停顿都占满仍放不下，会与下一句重叠。
+//   - TrimInNS / TrimOutNS 仅在 L2 非零，分别推进 Clip.SourceInNS、收缩
+//     Clip.SourceOutNS，Clip.StartNS 保持语音起点对齐台词起点；
+//   - L3 时 Rate 恒为 1、无裁剪，完整语音的越界部分记录在 OverflowNS。
 //
 // 目标区间无效（无台词时间）时返回 L0 原样放置。
 func Align(sourceDurNS int64, target Target, valleys []Valley, opts Options) Result {
@@ -128,104 +128,92 @@ func Align(sourceDurNS int64, target Target, valleys []Valley, opts Options) Res
 		// 没有可靠台词时间：原样放置，不做任何处理。
 		return res
 	}
-	// 可占用区间：原片该句区间，必要时可以延伸到下一句起点之前。
-	avail := window
-	if target.LimitNS > target.StartNS {
-		avail = target.LimitNS - target.StartNS
-	}
 
 	if !opts.Enabled {
-		// “保持原始韵律”：不裁剪、不变速，只如实报告是否会重叠。
-		res.ResultDurationNS = sourceDurNS
-		if sourceDurNS > avail {
+		// “保持原始韵律”：不裁剪、不变速，只如实报告是否会冲突。
+		if sourceDurNS > window {
 			res.Level = "L3"
-			res.OverflowNS = sourceDurNS - avail
+			res.OverflowNS = sourceDurNS - window
 		}
 		return res
 	}
 
-	// 1) 裁掉素材首尾的纯静音。裁剪发生在源时间域，不影响语速。
+	// L0：与台词区间的差在「听感无差」容差内（相对 3% 或绝对 80ms），
+	// 原速播放。哪怕略超出区间也保持原速——几十毫秒的差异不该用变速
+	// 去抹平（方案 §F4：自然度优先）。
+	tolerance := int64(float64(window) * l0ToleranceRel)
+	if tolerance < l0ToleranceAbsNS {
+		tolerance = l0ToleranceAbsNS
+	}
+	diff := sourceDurNS - window
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff <= tolerance {
+		res.ResultDurationNS = sourceDurNS
+		if sourceDurNS > window {
+			res.SpillNS = sourceDurNS - window
+		}
+		return res
+	}
+
+	ratio := float64(sourceDurNS) / float64(window)
+	if ratio < opts.MinRate {
+		// 偏短超出变速带：原速留白，不刻意拖慢填满区间。
+		res.ResultDurationNS = sourceDurNS
+		return res
+	}
+	if ratio <= opts.MaxRate {
+		// L1：带内保音高变速，恰好适配台词区间。
+		res.Level = "L1"
+		res.Rate = ratio
+		res.ResultDurationNS = window
+		return res
+	}
+
+	// 超出变速带：先钳到带上限看能不能放下。
+	rate := opts.MaxRate
+	played := float64(sourceDurNS) / rate
+	excess := played - float64(window)
+	// 需要从素材里裁掉的静音量（源时间域：裁剪在变速之前生效）。
+	trimNeeded := int64(math.Round(excess * rate))
 	head, tail := headTailValleys(valleys, sourceDurNS)
-	trimHead := min64(trimmable(head, opts.TrimGuardNS), maxTrimPerEdgeNS)
-	trimTail := min64(trimmable(tail, opts.TrimGuardNS), maxTrimPerEdgeNS)
-	// 能量阈值只能提供“疑似静音”证据，不能证明其中没有轻辅音、气声或尾音。
-	// 因此首尾各自最多裁 150ms，累计最多裁素材的 20%；超出的部分保留，
-	// 宁可留一点静音，也不能为了时间轴对齐破坏原始语音内容。
+	availHead := min64(trimmable(head, opts.TrimGuardNS), maxTrimPerEdgeNS)
+	availTail := min64(trimmable(tail, opts.TrimGuardNS), maxTrimPerEdgeNS)
+	// 能量阈值只能提供「疑似静音」证据，不能证明其中没有轻辅音、气声或
+	// 尾音，因此裁剪受三重约束：单边 150ms、合计 20% 素材、30ms 安全边距。
 	maxTotalTrim := int64(float64(sourceDurNS) * maxTotalTrimFraction)
-	if trimHead+trimTail > maxTotalTrim {
+	if maxTotalTrim < availHead+availTail {
 		if maxTotalTrim <= 0 {
-			trimHead, trimTail = 0, 0
+			availHead, availTail = 0, 0
 		} else {
-			headShare := int64(math.Round(float64(maxTotalTrim) * float64(trimHead) / float64(trimHead+trimTail)))
-			trimHead = headShare
-			trimTail = maxTotalTrim - headShare
+			headShare := int64(math.Round(float64(maxTotalTrim) * float64(availHead) / float64(availHead+availTail)))
+			availHead = headShare
+			availTail = maxTotalTrim - headShare
 		}
 	}
-	if trimHead+trimTail >= sourceDurNS {
-		// 整段都是静音：没有任何可保留的语音，不裁剪。
-		trimHead, trimTail = 0, 0
-	}
-	speech := sourceDurNS - trimHead - trimTail
-	res.TrimInNS, res.TrimOutNS = trimHead, trimTail
-	res.SpeechDurationNS = speech
-
-	// 2) 逐句计算语速：让语音恰好填满原片该句的区间。
-	//
-	// 拟合目标通常是原片该句区间；只有当下一句起点比本句结束还早
-	// （原片两句本身重叠）时，目标才收紧到可占用区间。
-	fitDur := window
-	if avail < fitDur {
-		fitDur = avail
-	}
-	rate := 1.0
-	level := "L0"
-	switch {
-	case speech <= fitDur:
-		// 语音偏短：只有轻微放慢才填满区间；差得多就原速播放、句尾留白，
-		// 刻意把语速拖慢到原片以下听感更差。
-		if float64(speech) >= float64(fitDur)*opts.SlowdownFloor {
-			rate = float64(speech) / float64(fitDur)
-			level = "L1"
-		}
-	case float64(speech)/float64(fitDur) <= opts.MaxRate:
-		// 语音偏长但在变速上限内：按原片该句的语速放快。
-		rate = float64(speech) / float64(fitDur)
-		level = "L1"
-	case speech <= avail:
-		// 区间内放不下，但原速就能放进句间停顿：不再变速。
-		rate = 1
-		level = "L2"
-	case float64(speech)/float64(avail) <= opts.MaxRate:
-		// 占用句间停顿后可以在变速上限内放下。
-		rate = float64(speech) / float64(avail)
-		level = "L2"
-	default:
-		// 连句间停顿都占满仍放不下：顶到变速上限，保留完整语音，
-		// 越界部分如实标记，由用户决定精简文案还是重新生成。
-		rate = opts.MaxRate
-		level = "L3"
-	}
-	if rate < opts.MinRate {
-		rate = opts.MinRate
-	}
-	if rate > opts.MaxRate {
-		rate = opts.MaxRate
+	if trimNeeded <= availHead+availTail && availHead+availTail > 0 {
+		// L2：钳界速率 + 有界静音修剪，恰好放下完整语音。
+		// 头部静音离语音更远、误切风险更低，优先使用头部配额。
+		trimHead := min64(availHead, trimNeeded)
+		trimTail := min64(availTail, trimNeeded-trimHead)
+		speech := sourceDurNS - trimHead - trimTail
+		res.Level = "L2"
+		res.Rate = rate
+		res.TrimInNS, res.TrimOutNS = trimHead, trimTail
+		res.SpeechDurationNS = speech
+		res.ResultDurationNS = int64(math.Round(float64(speech) / rate))
+		return res
 	}
 
-	played := int64(math.Round(float64(speech) / rate))
-	if played < 0 {
-		played = 0
-	}
-	res.Level = level
-	res.Rate = rate
-	res.ResultDurationNS = played
-	if played > window {
-		res.SpillNS = played - window
-	}
-	if played > avail {
-		res.OverflowNS = played - avail
-		res.Level = "L3"
-	}
+	// L3：连钳界+修剪都放不下。回到原速、保留完整语音，越界如实报告，
+	// 由用户决定精简文案、重新生成或手动调整——绝不自动截断。
+	res.Level = "L3"
+	res.Rate = 1
+	res.SpeechDurationNS = sourceDurNS
+	res.ResultDurationNS = sourceDurNS
+	res.OverflowNS = sourceDurNS - window
+	res.SpillNS = res.OverflowNS
 	return res
 }
 
@@ -271,14 +259,27 @@ func headTailValleys(valleys []Valley, sourceDurNS int64) (head, tail Valley) {
 }
 
 // DetectValleys 用能量阈值检测静音谷（方案要求来自能量/VAD 检测，
-// 不允许按固定间隔猜测）。samples 是单声道 PCM；nsPerSample 把采样索引
-// 换算成纳秒位置。
+// 不允许按固定间隔猜测）。samples 是单声道 PCM；sampleRate 是采样率。
 //
 // 判定：连续 silentFrames 个样本的绝对值都低于 threshold 视为静音。
 // 返回的谷按时间顺序排列，首尾的谷即可裁剪的候选。
-func DetectValleys(samples []float32, threshold float32, silentFrames int, nsPerSample int64) []Valley {
-	if len(samples) == 0 || silentFrames <= 0 || nsPerSample <= 0 {
+//
+// 谷位置用有理数换算（sampleIdx × 1e9 ÷ sampleRate），不做
+// 「先除后乘」的 int64(1e9/rate) 单采样纳秒近似——后者在长音频上
+// 会产生累积误差（方案 §3.4 风险 D）。
+func DetectValleys(samples []float32, threshold float32, silentFrames int, sampleRate int) []Valley {
+	if len(samples) == 0 || silentFrames <= 0 || sampleRate <= 0 {
 		return nil
+	}
+	sampleToNS := func(idx int64) int64 {
+		if idx <= 0 {
+			return 0
+		}
+		const sec = int64(1_000_000_000)
+		if idx > math.MaxInt64/sec {
+			return math.MaxInt64
+		}
+		return idx * sec / int64(sampleRate)
 	}
 	var out []Valley
 	runStart := -1
@@ -291,16 +292,16 @@ func DetectValleys(samples []float32, threshold float32, silentFrames int, nsPer
 		}
 		if runStart >= 0 && i-runStart >= silentFrames {
 			out = append(out, Valley{
-				InNS:  int64(runStart) * nsPerSample,
-				OutNS: int64(i) * nsPerSample,
+				InNS:  sampleToNS(int64(runStart)),
+				OutNS: sampleToNS(int64(i)),
 			})
 		}
 		runStart = -1
 	}
 	if runStart >= 0 && len(samples)-runStart >= silentFrames {
 		out = append(out, Valley{
-			InNS:  int64(runStart) * nsPerSample,
-			OutNS: int64(len(samples)) * nsPerSample,
+			InNS:  sampleToNS(int64(runStart)),
+			OutNS: sampleToNS(int64(len(samples))),
 		})
 	}
 	return out

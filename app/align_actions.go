@@ -8,17 +8,18 @@ import (
 	"DubMan/internal/model"
 )
 
-// 逐句配音的语速跟随（方案 §7.4）。
+// 逐句配音的语速跟随（方案 §7.4/§F4/§G5：自然度优先，完整性优先）。
 //
-// 克隆出来的每句配音，播放速度必须与原片该句一致。原片每句语速都不同，
+// 克隆出来的每句配音，播放速度应当与原片该句接近。原片每句语速都不同，
 // 所以速率逐句计算，没有全局语速参数：
 //
-//	L0 原速      语音明显短于原片区间 → 原速放置，句尾留白
-//	L1 跟随语速  保音高变速，恰好填满原片该句区间
-//	L2 占用停顿  区间内放不下 → 占满到下一句起点之前
-//	L3 仍然越界  顶到变速上限仍放不下 → 保留完整语音并标记越界
+//	L0 原速留白  与台词区间相差 ≤ max(区间×3%, 80ms) 或明显偏短 → 原速播放
+//	L1 带内变速  语速差在 ±12% 保音高变速带内 → 恰好适配台词区间
+//	L2 钳界修剪  超出变速带 → 钳到带上限，再裁掉首尾有界纯静音补差
+//	L3 完整保留  仍放不下 → 原速保留完整语音并标记 overflow 冲突
 //
 // 不修改 Line.Start/End；AlignmentRecord 保留原始时长，可回退。
+// 下一句起点与视频末尾（LimitNS）只是冲突参考，不参与拟合、不是裁剪边界。
 
 // alignGuardNS 是两句配音之间保留的最小间隔：片段最多顶到下一句起点前 80ms，
 // 避免两条人声首尾相接听起来像同一口气。
@@ -66,9 +67,8 @@ func (al *takeAligner) valleys(svc *media.Service, path string) []align.Valley {
 	if err != nil || sampleRate <= 0 || len(samples) == 0 {
 		return nil
 	}
-	nsPerSample := int64(1e9 / sampleRate)
 	minFrames := sampleRate * 120 / 1000 // 120ms
-	return align.DetectValleys(samples, 0.0056, minFrames, nsPerSample)
+	return align.DetectValleys(samples, 0.0056, minFrames, sampleRate)
 }
 
 // alignedPlacement 是对齐后的 Clip 摆放参数。
@@ -84,12 +84,13 @@ type alignedPlacement struct {
 	SourceDurationNS int64
 }
 
-// alignTargetFor 计算一句台词的目标区间与可占用上限。
+// alignTargetFor 计算一句台词的目标区间与冲突参考边界。
 //
-// 上限 = min(下一句同说话人的起点 − 保护间隔, 节目末尾)。只用“同说话人”的
+// 参考边界 = min(下一句同说话人的起点 − 保护间隔, 节目末尾)。只用“同说话人”的
 // 下一句：不同说话人在原片里本来就可以同时说话，不能互相挤占。
-// 下一句不看是否已生成——它迟早会被生成，现在就要给本句留出位置，
-// 否则后生成的句子会直接压在已经对齐好的片段上。
+// 下一句不看是否已生成——它迟早会被生成，现在就要给本句留出位置。
+// 注意：参考边界只用于冲突记录与 UI 展示（方案 §5.8），不是拟合目标，
+// 更不是裁剪边界——算法与混音层都不会按它截断语音。
 func alignTargetFor(p *project, ln *line) align.Target {
 	start := model.SecondsToNS(ln.Start)
 	end := model.SecondsToNS(ln.End)

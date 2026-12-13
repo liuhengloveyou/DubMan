@@ -191,6 +191,8 @@ func probeAudioDuration(path string) (int64, error) {
 }
 
 // moveTimelineClip 移动配音片段，不修改关联台词的原始识别时间。
+// 片段允许移动到视频画面结束之后（方案 §5.9）：越界部分会显示为
+// 超出区域，混音输出按内容结束时间覆盖，绝不在编辑层静默钳制。
 func moveTimelineClip(p *project, trackID, clipID string, startNS int64) bool {
 	if startNS < 0 {
 		startNS = 0
@@ -204,17 +206,7 @@ func moveTimelineClip(p *project, trackID, clipID string, startNS int64) bool {
 			if tr.Clips[ci].ID != clipID {
 				continue
 			}
-			cl := &tr.Clips[ci]
-			if p.Timeline.DurationNS > 0 {
-				maxStart := p.Timeline.DurationNS - cl.DurationNS()
-				if maxStart < 0 {
-					return false
-				}
-				if startNS > maxStart {
-					startNS = maxStart
-				}
-			}
-			cl.StartNS = startNS
+			tr.Clips[ci].StartNS = startNS
 			p.Timeline.Version++
 			return true
 		}
@@ -249,9 +241,8 @@ func setTimelineClipRange(p *project, trackID string, lineID int, startNS, endNS
 					return false
 				}
 			}
-			if p.Timeline.DurationNS > 0 && endNS > p.Timeline.DurationNS {
-				return false
-			}
+			// 允许片段结束位置越过视频画面时长（方案 §5.9）；
+			// 只有素材侧边界是硬限制。
 			cl.StartNS = startNS
 			cl.SourceOutNS = newOut
 			p.Timeline.Version++
@@ -291,10 +282,8 @@ func trimTimelineClip(p *project, trackID, clipID string, deltaNS int64, left bo
 				if newOut <= cl.SourceInNS {
 					return false
 				}
-				newDuration := int64(math.Round(float64(newOut-cl.SourceInNS) / rate))
-				if p.Timeline.DurationNS > 0 && cl.StartNS+newDuration > p.Timeline.DurationNS {
-					return false
-				}
+				// 允许片段越过视频画面时长（方案 §5.9）；
+				// 只有素材侧边界是硬限制。
 				for _, asset := range p.Assets {
 					if asset.ID == cl.AssetID && asset.DurationNS > 0 && newOut > asset.DurationNS {
 						return false
@@ -413,12 +402,18 @@ func mixTimelineTrackSnapshot(mix mixer.Mixer, projectID string, duration float6
 		Assets:   timeline.ResolveDerivationClosure(assets, universe),
 		Timeline: model.Timeline{DurationNS: durationNS, Version: 1, Tracks: []model.Track{track}},
 	}
+	// 期望时长 = max(节目时长, 内容结束时间)：片段允许越过视频画面结尾，
+	// 混音输出必须覆盖它（方案 §3.2/§5.10）。
+	expectedNS := durationNS
+	if contentEnd := projectSnapshot.Timeline.ContentEndNS(); contentEnd > expectedNS {
+		expectedNS = contentEnd
+	}
 	provider := &timelineMixProvider{mixer: mix, cache: nil}
 	if err := provider.Mix(context.Background(), projectSnapshot, output, nil); err != nil {
 		return err
 	}
 	// 不能只凭 FFmpeg 退出码认定整轨完整。重新用解码器读取最终 WAV，
-	// 验证它确实覆盖完整项目时长；容差最多一个输出采样点。
+	// 验证它确实覆盖完整内容时长；容差最多一个输出采样点。
 	actualNS, err := probeAudioDuration(output)
 	if err != nil {
 		_ = os.Remove(output)
@@ -429,13 +424,13 @@ func mixTimelineTrackSnapshot(mix mixer.Mixer, projectID string, duration float6
 		return fmt.Errorf("混音文件没有音频帧")
 	}
 	oneSampleNS := model.SamplesToNS(1, audioformat.Standard().SampleRate)
-	diff := actualNS - durationNS
+	diff := actualNS - expectedNS
 	if diff < 0 {
 		diff = -diff
 	}
 	if diff > oneSampleNS {
 		_ = os.Remove(output)
-		return fmt.Errorf("混音时长不完整：期望 %.6fs，实际 %.6fs", model.NStoSeconds(durationNS), model.NStoSeconds(actualNS))
+		return fmt.Errorf("混音时长不完整：期望 %.6fs，实际 %.6fs", model.NStoSeconds(expectedNS), model.NStoSeconds(actualNS))
 	}
 	return nil
 }

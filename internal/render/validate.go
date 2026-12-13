@@ -1,9 +1,14 @@
 package render
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
 
 	"DubMan/internal/model"
 )
@@ -61,15 +66,13 @@ func ValidateProject(p model.Project) error {
 				if asset.Audio != nil && asset.Audio.SampleRate > 0 && asset.Audio.SampleRate < 8000 {
 					return fmt.Errorf("素材 %s 采样率异常：%d", cl.AssetID, asset.Audio.SampleRate)
 				}
-				// 片段越过时间轴末尾不是阻塞问题：自动对齐的 L3 会保留完整
-				// 音频并标记 overflow（方案 §7.4），最后一句配音几乎必然超时。
-				// Timeline Compiler 会按节目时长截断，成片时长仍然精确。
-				// 只有素材侧的范围错误（出点早于入点）才是数据损坏。
+				// 片段越过时间轴末尾不是阻塞问题（方案 §5.9/§5.13）：
+				// 自动对齐的 L3 会保留完整音频并标记 overflow（方案 §7.4），
+				// 最后一句配音几乎必然超时；混音输出按内容结束时间覆盖，
+				// 呈现方式由 ExportPolicy 决定。只有素材侧的范围错误
+				//（出点早于入点）才是数据损坏。
 				if cl.SourceOutNS < cl.SourceInNS {
 					return fmt.Errorf("片段 %s 时间范围无效", cl.ID)
-				}
-				if cl.StartNS >= duration {
-					return fmt.Errorf("片段 %s 的起点已在时间轴之外：%.3fs", cl.ID, model.NStoSeconds(cl.StartNS))
 				}
 				anyEnabledAudio = true
 			}
@@ -81,8 +84,13 @@ func ValidateProject(p model.Project) error {
 	return nil
 }
 
-// ValidateOutput 在导出后检查成片：文件存在、大小正常、时长符合预期。
-func ValidateOutput(path string, expectedSeconds float64) error {
+// ValidateOutput 在导出后检查成片（方案 §5.13：不能只检查 FFmpeg 退出码）：
+//   - 文件存在、大小正常；
+//   - 用随包 FFmpeg 做全量解码（-f null），确保整个文件可解码、无损坏；
+//   - 从解码输出解析容器时长，与预期成片时长比对。
+//
+// ffmpegBin 是随包 FFmpeg 的可执行文件路径。
+func ValidateOutput(path string, expectedSeconds float64, ffmpegBin string) error {
 	st, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("成片文件不存在：%w", err)
@@ -90,12 +98,48 @@ func ValidateOutput(path string, expectedSeconds float64) error {
 	if st.IsDir() || st.Size() < 1024 {
 		return fmt.Errorf("成片文件异常：大小 %d 字节", st.Size())
 	}
-	// 时长校验由调用方传入的容器解析完成；这里检查文件非空且可读。
-	f, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("成片无法读取：%w", err)
+	if ffmpegBin == "" {
+		return errors.New("媒体验证工具不可用")
 	}
-	_ = f.Close()
-	_ = expectedSeconds // 预留：未来用 ffprobe 精确校验音视频时长。
+	actualSeconds, err := probeMediaSeconds(ffmpegBin, path)
+	if err != nil {
+		return err
+	}
+	const toleranceSec = 0.5 // AAC 编码器延迟等正常封装开销
+	diff := actualSeconds - expectedSeconds
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > toleranceSec {
+		return fmt.Errorf("成片时长不完整：期望约 %.3fs，实际 %.3fs", expectedSeconds, actualSeconds)
+	}
 	return nil
 }
+
+// probeMediaSeconds 用 ffmpeg -f null 全量解码媒体文件并解析容器时长。
+// 解码失败（文件损坏、流不完整）会直接返回错误。
+func probeMediaSeconds(bin, path string) (float64, error) {
+	cmd := exec.Command(bin, "-nostdin", "-hide_banner", "-i", path, "-f", "null", "-")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		summary := stderr.String()
+		if len(summary) > 2000 {
+			summary = summary[len(summary)-2000:]
+		}
+		return 0, fmt.Errorf("成片无法完整解码：%v\n%s", err, strings.TrimSpace(summary))
+	}
+	m := durationRe.FindStringSubmatch(stderr.String())
+	if m == nil {
+		return 0, errors.New("无法从成片中读取媒体时长")
+	}
+	h, _ := strconv.Atoi(m[1])
+	min, _ := strconv.Atoi(m[2])
+	sec, err := strconv.ParseFloat(m[3], 64)
+	if err != nil {
+		return 0, fmt.Errorf("成片时长解析失败：%w", err)
+	}
+	return float64(h*3600+min*60) + sec, nil
+}
+
+var durationRe = regexp.MustCompile(`Duration: (\d+):(\d{2}):(\d+(?:\.\d+)?)`)
