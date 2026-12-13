@@ -56,6 +56,12 @@ func Open(userData string) (*Store, error) {
 		{"projects", "timeline", `TEXT NOT NULL DEFAULT '{}'`},
 		{"projects", "assets", `TEXT NOT NULL DEFAULT '[]'`},
 		{"projects", "alignments", `TEXT NOT NULL DEFAULT '[]'`},
+		{"projects", "dub_versions", `TEXT NOT NULL DEFAULT '[]'`},
+		{"projects", "active_dub_version_id", `TEXT NOT NULL DEFAULT ''`},
+		{"lines", "target_start_ns", `INTEGER NOT NULL DEFAULT 0`},
+		{"lines", "target_end_ns", `INTEGER NOT NULL DEFAULT 0`},
+		{"lines", "takes", `TEXT NOT NULL DEFAULT '[]'`},
+		{"lines", "active_take_id", `TEXT NOT NULL DEFAULT ''`},
 		{"voices", "peaks", `TEXT NOT NULL DEFAULT '[]'`},
 	} {
 		if err := ensureColumn(db, column.table, column.name, column.ddl); err != nil {
@@ -63,7 +69,7 @@ func Open(userData string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s.%s: %w", column.table, column.name, err)
 		}
 	}
-	if _, err := db.Exec(`UPDATE schema_version SET version=3`); err != nil {
+	if _, err := db.Exec(`UPDATE schema_version SET version=4`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("update schema version: %w", err)
 	}
@@ -150,7 +156,7 @@ func (s *Store) loadVoices(ctx context.Context) ([]model.Voice, error) {
 }
 
 func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,video,video_path,duration,updated,exported,export_path,audio_tracks,timeline,assets,alignments FROM projects ORDER BY position`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,video,video_path,duration,updated,exported,export_path,audio_tracks,timeline,assets,alignments,dub_versions,active_dub_version_id FROM projects ORDER BY position`)
 	if err != nil {
 		return nil, err
 	}
@@ -158,8 +164,8 @@ func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
 	var out []model.Project
 	for rows.Next() {
 		var p model.Project
-		var tracks, timeline, assets, alignments string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Video, &p.VideoPath, &p.Duration, &p.Updated, &p.Exported, &p.ExportPath, &tracks, &timeline, &assets, &alignments); err != nil {
+		var tracks, timeline, assets, alignments, dubVersions string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Video, &p.VideoPath, &p.Duration, &p.Updated, &p.Exported, &p.ExportPath, &tracks, &timeline, &assets, &alignments, &dubVersions, &p.ActiveDubVersionID); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tracks), &p.AudioTracks); err != nil {
@@ -173,6 +179,9 @@ func (s *Store) loadProjects(ctx context.Context) ([]model.Project, error) {
 		}
 		if err := json.Unmarshal([]byte(alignments), &p.Alignments); err != nil {
 			return nil, fmt.Errorf("decode alignments for project %s: %w", p.ID, err)
+		}
+		if err := json.Unmarshal([]byte(dubVersions), &p.DubVersions); err != nil {
+			return nil, fmt.Errorf("decode dubbing versions for project %s: %w", p.ID, err)
 		}
 		out = append(out, p)
 	}
@@ -210,7 +219,7 @@ func (s *Store) loadSpeakers(ctx context.Context, projectID string) ([]model.Spe
 }
 
 func (s *Store) loadLines(ctx context.Context, projectID string) ([]model.Line, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,speaker_id,text,start,end,status,take_voice,take_path,take_duration,take_error FROM lines WHERE project_id=? ORDER BY id`, projectID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,speaker_id,text,start,end,status,take_voice,take_path,take_duration,take_error,target_start_ns,target_end_ns,takes,active_take_id FROM lines WHERE project_id=? ORDER BY id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -218,8 +227,12 @@ func (s *Store) loadLines(ctx context.Context, projectID string) ([]model.Line, 
 	var out []model.Line
 	for rows.Next() {
 		var v model.Line
-		if err := rows.Scan(&v.ID, &v.SpeakerID, &v.Text, &v.Start, &v.End, &v.Status, &v.TakeVoice, &v.TakePath, &v.TakeDuration, &v.TakeError); err != nil {
+		var takes string
+		if err := rows.Scan(&v.ID, &v.SpeakerID, &v.Text, &v.Start, &v.End, &v.Status, &v.TakeVoice, &v.TakePath, &v.TakeDuration, &v.TakeError, &v.TargetStartNS, &v.TargetEndNS, &takes, &v.ActiveTakeID); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal([]byte(takes), &v.Takes); err != nil {
+			return nil, fmt.Errorf("decode takes for line %d: %w", v.ID, err)
 		}
 		out = append(out, v)
 	}
@@ -265,8 +278,12 @@ func (s *Store) Save(projects []model.Project, voices []model.Voice) error {
 		if err != nil {
 			return fmt.Errorf("save alignments for %s: %w", p.ID, err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name,video,video_path,duration,updated,exported,export_path,position,audio_tracks,timeline,assets,alignments) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			p.ID, p.Name, p.Video, p.VideoPath, p.Duration, p.Updated, p.Exported, p.ExportPath, i, string(tracks), string(timeline), string(assets), string(alignments)); err != nil {
+		dubVersions, err := json.Marshal(p.DubVersions)
+		if err != nil {
+			return fmt.Errorf("save dubbing versions for %s: %w", p.ID, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name,video,video_path,duration,updated,exported,export_path,position,audio_tracks,timeline,assets,alignments,dub_versions,active_dub_version_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			p.ID, p.Name, p.Video, p.VideoPath, p.Duration, p.Updated, p.Exported, p.ExportPath, i, string(tracks), string(timeline), string(assets), string(alignments), string(dubVersions), p.ActiveDubVersionID); err != nil {
 			return fmt.Errorf("save project %s: %w", p.ID, err)
 		}
 		for _, sp := range p.Speakers {
@@ -276,8 +293,10 @@ func (s *Store) Save(projects []model.Project, voices []model.Voice) error {
 			}
 		}
 		for _, ln := range p.Lines {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO lines(project_id,id,speaker_id,text,start,end,status,take_voice,take_path,take_duration,take_error) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-				p.ID, ln.ID, ln.SpeakerID, ln.Text, ln.Start, ln.End, ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeError); err != nil {
+			takes, err := json.Marshal(ln.Takes)
+			if err != nil { return fmt.Errorf("encode takes for line %d: %w", ln.ID, err) }
+			if _, err := tx.ExecContext(ctx, `INSERT INTO lines(project_id,id,speaker_id,text,start,end,status,take_voice,take_path,take_duration,take_error,target_start_ns,target_end_ns,takes,active_take_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				p.ID, ln.ID, ln.SpeakerID, ln.Text, ln.Start, ln.End, ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeError, ln.TargetStartNS, ln.TargetEndNS, string(takes), ln.ActiveTakeID); err != nil {
 				return fmt.Errorf("save line %d: %w", ln.ID, err)
 			}
 		}

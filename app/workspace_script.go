@@ -621,6 +621,7 @@ func (a *app) scriptRow(id int, role string) {
 		Children(func() {
 			a.scriptRowActions(id)
 			a.scriptRowIndex(id)
+			a.scriptTargetTimeCell(id)
 			a.scriptTakeDurationCell(id)
 			ui.Box().
 				Style(s.Width(70), s.NoShrink(true), s.Overflow(s.Clip)).

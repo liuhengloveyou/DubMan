@@ -40,18 +40,51 @@ const (
 	TakeFailed
 )
 
+// Line 区分源对白时间与新配音目标时间。Start/End 是源视频时间（秒）。
 type Line struct {
-	ID           int
-	SpeakerID    string
-	Text         string
-	Start        float64
-	End          float64
-	Status       int
-	TakeVoice    string // 已生成那一条用的声音
-	TakePath     string
+	ID int
+	SpeakerID string
+	Text string
+	Start float64
+	End float64
+	TargetStartNS int64
+	TargetEndNS int64
+	Takes []Take
+	ActiveTakeID string
+	Status int
+	// 生成与播放链路完成切换前暂留的当前 Take 投影字段。
+	TakeVoice string
+	TakePath string
 	TakeDuration float64
-	TakeError    string
-	TakeSig      string // 生成这条音频时的输入签名（文本+声音+模型）；没变的句子可以复用
+	TakeError string
+	TakeSig string
+}
+
+// Take 是一次独立生成结果；重新生成追加记录，不覆盖历史素材。
+type Take struct {
+	ID string `json:"id"`
+	VoiceID string `json:"voiceId"`
+	ModelID string `json:"modelId"`
+	Path string `json:"path"`
+	Duration float64 `json:"duration"`
+	Signature string `json:"signature"`
+	Status int `json:"status"`
+	Error string `json:"error,omitempty"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// DubVersion 是整个项目的一次完整配音版本，可同时包含多个 Speaker。
+type DubVersion struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	CreatedAt string `json:"createdAt"`
+	Lines []DubVersionLine `json:"lines"`
+	Timeline Timeline `json:"timeline"`
+}
+
+type DubVersionLine struct {
+	LineID int `json:"lineId"`
+	TakeID string `json:"takeId"`
 }
 
 // 对齐级别（方案 §7.4）。空字符串表示未经对齐流程的旧数据。
@@ -106,6 +139,8 @@ type Project struct {
 	Updated    string
 	Speakers   []Speaker
 	Lines      []Line
+	DubVersions []DubVersion
+	ActiveDubVersionID string
 	Exported   bool
 	ExportPath string
 	// AudioTracks 是每次生成后合成的配音音轨版本；原声不算在内。
@@ -183,11 +218,32 @@ func (p Project) LineByID(id int) (Line, bool) {
 func (p Project) ReadyLines() int {
 	n := 0
 	for _, ln := range p.Lines {
-		if ln.Status == TakeReady {
+		if _, ok := ln.ActiveTake(); ok || (ln.Status == TakeReady && ln.TakePath != "") {
 			n++
 		}
 	}
 	return n
+}
+
+// ActiveTake 返回当前选中的有效候选音频。
+func (ln Line) ActiveTake() (Take, bool) {
+	for _, take := range ln.Takes {
+		if take.ID == ln.ActiveTakeID && take.Status == TakeReady && take.Path != "" {
+			return take, true
+		}
+	}
+	return Take{}, false
+}
+
+// SelectTake 只改变活动候选，不修改其他 Take。
+func (ln *Line) SelectTake(id string) bool {
+	for _, take := range ln.Takes {
+		if take.ID == id && take.Status == TakeReady && take.Path != "" {
+			ln.ActiveTakeID, ln.Status = id, TakeReady
+			return true
+		}
+	}
+	return false
 }
 
 func (p Project) VoicedSpeakers() int {
