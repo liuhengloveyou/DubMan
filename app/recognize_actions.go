@@ -10,6 +10,7 @@ import (
 	"DubMan/internal/download"
 	"DubMan/internal/engine"
 	"DubMan/internal/jobs"
+	"DubMan/internal/model"
 	"DubMan/internal/transcribe"
 
 	s "github.com/egoist/mygo/style"
@@ -195,6 +196,7 @@ func (a *app) startRecognition() {
 	job := a.recognizeJob
 	c := ui.Current()
 	projectID, videoPath, duration := cur.ID, cur.VideoPath, cur.Duration
+	audioStreamIndex, audioOffsetNS, hasAudioAsset := recognitionAudioSource(cur)
 
 	go func() {
 		tempDir, err := a.tempDir("asr")
@@ -204,9 +206,16 @@ func (a *app) startRecognition() {
 		}
 		defer os.RemoveAll(tempDir)
 		wav := filepath.Join(tempDir, "audio.wav")
-		if _, err := a.media.ExtractAudio(videoPath, wav, 16000); err != nil {
-			a.postRecognitionError(c, job, fmt.Errorf("提取音轨失败：%w", err))
-			return
+		if hasAudioAsset {
+			if _, err := media.ExtractAudioStream(ctx, resolveFFmpegPath(), videoPath, audioStreamIndex, wav, 16000); err != nil {
+				a.postRecognitionError(c, job, fmt.Errorf("提取指定原声音轨失败：%w", err))
+				return
+			}
+		} else {
+			if _, err := a.media.ExtractAudio(videoPath, wav, 16000); err != nil {
+				a.postRecognitionError(c, job, fmt.Errorf("提取音轨失败：%w", err))
+				return
+			}
 		}
 		if ctx.Err() != nil {
 			a.postRecognitionCancelled(c, job)
@@ -226,7 +235,13 @@ func (a *app) startRecognition() {
 			a.postRecognitionError(c, job, fmt.Errorf("自动识别失败：%w", err))
 			return
 		}
-		result := transcribe.Build(engineSegments(tr), engineTurns(tr), tr.Text, duration)
+		segments, turns := engineSegments(tr), engineTurns(tr)
+		if hasAudioAsset && audioOffsetNS != 0 {
+			offset := model.NStoSeconds(audioOffsetNS)
+			for i := range segments { segments[i].Start += offset; segments[i].End += offset }
+			for i := range turns { turns[i].Start += offset; turns[i].End += offset }
+		}
+		result := transcribe.Build(segments, turns, tr.Text, duration)
 		if len(result.Lines) == 0 {
 			a.postRecognitionError(c, job, errors.New("没有识别到台词；视频里可能没有人声"))
 			return
@@ -244,6 +259,24 @@ func (a *app) startRecognition() {
 			ui.Current().Toast(fmt.Sprintf("已识别 %d 句台词、%d 位说话人", len(result.Lines), len(result.Speakers)))
 		})
 	}()
+}
+
+// recognitionAudioSource selects the default imported audio stream, falling back to
+// the first stream. The returned offset maps decoded sample zero to project time zero.
+func recognitionAudioSource(p project) (streamIndex int, offsetNS int64, ok bool) {
+	var first *model.Asset
+	for _, id := range p.Timebase.AudioAssetIDs {
+		asset, found := p.AssetByID(id)
+		if !found || asset.Type != model.AssetAudio { continue }
+		if first == nil { copy := asset; first = &copy }
+		if asset.Stream.Default {
+			return asset.Stream.Index, asset.Stream.StartTimeNS - p.Timebase.OriginNS, true
+		}
+	}
+	if first != nil {
+		return first.Stream.Index, first.Stream.StartTimeNS - p.Timebase.OriginNS, true
+	}
+	return -1, 0, false
 }
 
 func engineSegments(tr engine.Transcript) []transcribe.Segment {

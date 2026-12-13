@@ -263,6 +263,19 @@ func (a *app) probeImportedProject(id, path string) {
 	}()
 }
 
+// resolveFFmpegPath 优先使用显式配置，其次使用随包 FFmpeg，最后回退 PATH。
+func resolveFFmpegPath() string {
+	if configured := strings.TrimSpace(os.Getenv("DubMan_FFMPEG_PATH")); configured != "" {
+		if info, err := os.Stat(configured); err == nil && !info.IsDir() { return configured }
+	}
+	if dir := platform.ResolveFFmpegDir(); dir != "" {
+		path := filepath.Join(dir, platform.FFmpegName())
+		if info, err := os.Stat(path); err == nil && !info.IsDir() { return path }
+	}
+	path, _ := exec.LookPath("ffmpeg")
+	return path
+}
+
 // resolveFFprobePath 优先使用显式配置，其次使用与内置 ffmpeg 同目录的 ffprobe，
 // 最后回退 PATH。ffprobe 缺失时由 Probe 返回可操作的错误，不猜测媒体参数。
 func resolveFFprobePath() string {
