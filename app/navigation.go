@@ -29,6 +29,9 @@ func (a *app) openProject(id string) {
 	}
 	// 有已生成配音时，清掉上一个项目的音轨选择并停止跟随。
 	a.audioTrackSel.Set(audioTrackOriginal)
+	// 旧版本轨可能带着上一个对齐算法留下的重叠片段（例如升级前全部 L3
+	// 溢出）；打开项目时按当前算法重排并重建受影响版本的试听音频。
+	a.healOpenProject()
 }
 
 func (a *app) closeProject() {

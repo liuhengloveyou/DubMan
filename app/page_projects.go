@@ -13,61 +13,61 @@ func (a *app) projectsPage() {
 	ui.Column().Style(fill).
 		OnFileDrop(func(paths []string) { a.importDroppedFiles(paths) }).
 		Children(func() {
-		// 顶栏
-		a.pageHeaderEl(func() {
-			ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
-				ui.Text("项目").Style(h1)
-				pill("BETA", accentInk, accentSoft)
-			})
-		}, func() {
-			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-					dot(okCol, 6)
-					ui.Text(func() string {
-						n := len(a.projects.Get())
-						return fmt.Sprintf("%d 个项目", n)
-					}).Style(s.FontSize(fsCaption), s.TextColor(ink2))
+			// 顶栏
+			a.pageHeaderEl(func() {
+				ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
+					ui.Text("视频配音").Style(h1)
+
 				})
-				primaryWithIcon("导入视频", icoUpload, a.importVideo)
+			}, func() {
+				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						dot(okCol, 6)
+						ui.Text(func() string {
+							n := len(a.projects.Get())
+							return fmt.Sprintf("%d 个项目", n)
+						}).Style(s.FontSize(fsCaption), s.TextColor(ink2))
+					})
+					primaryWithIcon("导入视频", icoUpload, a.importVideo)
+				})
 			})
-		})
 
-		ui.ScrollView().Style(s.Grow(1)).Children(func() {
-			ui.Show(func() bool { return len(a.projects.Get()) > 0 }, func() {
-				// 有项目：网格视图
-				ui.Column().
-					Style(
-						s.Padding(20, 36, 40, 36),
-						s.Gap(16),
-						s.Width(s.Fill), s.MaxWidth(1180), s.AlignSelf(s.Center),
-					).
-					Children(func() {
-						ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-							ui.Text("最近项目").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink2))
-							ui.Box().Style(s.Grow(1))
-							ui.Text("按最近更新排序").Style(s.FontSize(fsMicro), s.TextColor(ink3))
-						})
-
-						ui.Box().
-							Style(s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(18)).
-							Children(func() {
-								a.importCard()
-								ui.For(
-									func() []project { return a.projects.Get() },
-									func(p project) string { return p.ID },
-									func(p project) { a.projectCard(p) },
-								)
+			ui.ScrollView().Style(s.Grow(1)).Children(func() {
+				ui.Show(func() bool { return len(a.projects.Get()) > 0 }, func() {
+					// 有项目：网格视图
+					ui.Column().
+						Style(
+							s.Padding(20, 36, 40, 36),
+							s.Gap(16),
+							s.Width(s.Fill), s.MaxWidth(1180), s.AlignSelf(s.Center),
+						).
+						Children(func() {
+							ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+								ui.Text("最近项目").Style(s.FontSize(fsCaption), s.FontWeight(s.Semibold), s.TextColor(ink2))
+								ui.Box().Style(s.Grow(1))
+								ui.Text("按最近更新排序").Style(s.FontSize(fsMicro), s.TextColor(ink3))
 							})
 
-						ui.Box().Style(s.Height(8))
-						a.tipStrip()
-					})
-			}, func() {
-				// 没有项目：一屏居中的引导，替代「导入卡 + 空态卡 + 提示条」三块冗余。
-				a.projectsEmptyHero()
+							ui.Box().
+								Style(s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(18)).
+								Children(func() {
+									a.importCard()
+									ui.For(
+										func() []project { return a.projects.Get() },
+										func(p project) string { return p.ID },
+										func(p project) { a.projectCard(p) },
+									)
+								})
+
+							ui.Box().Style(s.Height(8))
+							a.tipStrip()
+						})
+				}, func() {
+					// 没有项目：一屏居中的引导，替代「导入卡 + 空态卡 + 提示条」三块冗余。
+					a.projectsEmptyHero()
+				})
 			})
 		})
-	})
 }
 
 // projectsEmptyHero 是项目页的空态：一个居中的引导，直接给导入入口。

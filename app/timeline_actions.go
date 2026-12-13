@@ -6,13 +6,15 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"DubMan/internal/audioformat"
 	"DubMan/internal/media"
-	"DubMan/internal/playback/mixer"
 	"DubMan/internal/model"
+	"DubMan/internal/playback/mixer"
 	"DubMan/internal/playback/timeline"
 
 	"github.com/egoist/mygo/audio"
@@ -64,7 +66,9 @@ func syncTakesToTimeline(p *project, al *takeAligner, svc *media.Service) int {
 	if p.Timeline.DurationNS <= 0 && p.Duration > 0 {
 		p.Timeline.DurationNS = model.SecondsToNS(p.Duration)
 	}
-	for i := range p.Lines { p.Lines[i].EnsureTargetRange() }
+	for i := range p.Lines {
+		p.Lines[i].EnsureTargetRange()
+	}
 
 	assetIndex := make(map[string]int, len(p.Assets))
 	for i, a := range p.Assets {
@@ -86,10 +90,14 @@ func syncTakesToTimeline(p *project, al *takeAligner, svc *media.Service) int {
 	overlaps := 0
 	for _, ln := range p.Lines {
 		take, ready := ln.ActiveTake()
-		if !ready { continue }
+		if !ready {
+			continue
+		}
 		durNS := model.SecondsToNS(take.Duration)
 		if durNS <= 0 {
-			if d, err := probeAudioDuration(take.Path); err == nil { durNS = d }
+			if d, err := probeAudioDuration(take.Path); err == nil {
+				durNS = d
+			}
 		}
 		assetID := takeAssetID(ln.ID)
 		asset := model.Asset{
@@ -129,7 +137,8 @@ func syncTakesToTimeline(p *project, al *takeAligner, svc *media.Service) int {
 			ti = len(p.Timeline.Tracks)
 			trackIndex[trackID] = ti
 			p.Timeline.Tracks = append(p.Timeline.Tracks, model.Track{
-				ID: trackID, Name: name + "·当前逐句素材（内部）", Type: model.TrackAudio,
+				// 名称保持简短：左侧标签列宽度有限，长后缀会被截断。
+				ID: trackID, Name: name + "·逐句", Type: model.TrackAudio,
 				Enabled: false, Volume: 1,
 			})
 		}
@@ -450,4 +459,77 @@ func (a *app) alignmentSetting() bool {
 	}
 	v, err := a.store.GetSetting("auto_align")
 	return err != nil || v != "off"
+}
+
+// healStaleVersionClips 用当前对齐算法重排版本轨上遗留的溢出片段。
+//
+// 配音版本轨是生成时的快照：对齐算法升级（例如新增 L2F 强制适配）后，
+// 旧项目里按旧算法摆放的 L3 片段仍会互相重叠。这里只重算仍被标记为
+// L3 / Overflow 的对白片段（它们本身就是坏的），用户手动调整过的正常
+// 片段不动。返回需要重建试听音频的版本轨 ID 列表。
+func healStaleVersionClips(p *project, al *takeAligner, svc *media.Service) []string {
+	affected := map[string]bool{}
+	for ti := range p.Timeline.Tracks {
+		tr := &p.Timeline.Tracks[ti]
+		if !strings.HasPrefix(tr.ID, "track_version_") {
+			continue
+		}
+		for ci := range tr.Clips {
+			cl := &tr.Clips[ci]
+			if cl.LineID == "" || (cl.AlignLevel != model.AlignL3 && cl.OverflowNS <= 0) {
+				continue
+			}
+			lineID, err := strconv.Atoi(cl.LineID)
+			if err != nil {
+				continue
+			}
+			src, ok := p.LineByID(lineID)
+			if !ok {
+				continue
+			}
+			durNS := cl.SourceOutNS - cl.SourceInNS
+			if asset, ok := p.AssetByID(cl.AssetID); ok && asset.DurationNS > 0 {
+				durNS = asset.DurationNS
+			}
+			if durNS <= 0 {
+				continue
+			}
+			ln := src
+			pl := al.applyTake(p, &ln, durNS, false, svc)
+			cl.StartNS = pl.StartNS
+			cl.SourceInNS = pl.SourceInNS
+			cl.SourceOutNS = pl.SourceOutNS
+			cl.PlaybackRate = pl.Rate
+			cl.AlignLevel = pl.Level
+			cl.OverflowNS = pl.OverflowNS
+			affected[tr.ID] = true
+		}
+	}
+	if len(affected) == 0 {
+		return nil
+	}
+	p.Timeline.Version++
+	ids := make([]string, 0, len(affected))
+	for id := range affected {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// healOpenProject 在打开项目时自愈旧对齐算法留下的重叠版本轨，
+// 并异步重建受影响版本的试听 WAV。
+func (a *app) healOpenProject() {
+	var healed []string
+	a.update(func(p *project) {
+		al := a.aligner
+		if al == nil {
+			al = newTakeAligner()
+			al.bind(func() bool { return a.alignmentSetting() }, func() string { return a.modelID.Peek() })
+		}
+		healed = healStaleVersionClips(p, al, a.media)
+	})
+	for _, trackID := range healed {
+		a.rebuildTimelineVersionAudio(trackID)
+	}
 }

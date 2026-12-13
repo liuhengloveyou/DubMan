@@ -433,6 +433,56 @@ func TestSyncTakesAppliesL2ForcedFit(t *testing.T) {
 	}
 }
 
+// 旧版本轨自愈：对齐算法升级后，打开项目时把版本轨上遗留的 L3 重叠片段
+// 按当前算法重排，不再互相压住。
+func TestHealStaleVersionClipsRealignsL3Snapshots(t *testing.T) {
+	dir := t.TempDir()
+	wav := testWAV(t, dir, "take.wav", 2.0)
+	al := newTakeAligner()
+	al.bind(func() bool { return true }, func() string { return "test-model" })
+	// 一句 2s 配音放在 1s 台词槽：当前算法会占停顿原速播放（usable 封顶 2s）。
+	p := project{
+		ID: "p1", Duration: 30,
+		Assets: []model.Asset{{ID: "asset_v1_1", Type: model.AssetAudio, Path: wav, DurationNS: model.SecondsToNS(2.0)}},
+		Timeline: model.Timeline{DurationNS: model.SecondsToNS(30), Version: 1, Tracks: []model.Track{
+			{ID: "track_version_v1", Name: "配音版本-1", Type: model.TrackAudio, Enabled: true, Volume: 1, Clips: []model.Clip{
+				// 旧快照：原速完整 2s 全放进去且标记 L3 溢出（算法升级前的结果）。
+				{ID: "clip_v1_1", AssetID: "asset_v1_1", LineID: "1", StartNS: model.SecondsToNS(1),
+					SourceInNS: 0, SourceOutNS: model.SecondsToNS(2.0), Volume: 1, Enabled: true,
+					AlignLevel: model.AlignL3, OverflowNS: model.SecondsToNS(1.0)},
+			}},
+		}},
+		Lines: []line{{ID: 1, SpeakerID: "s1", Status: takeReady, Start: 1.0, End: 2.0,
+			Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 2.0, Status: model.TakeReady}}, ActiveTakeID: "take-1"}},
+	}
+	healed := healStaleVersionClips(&p, al, nil)
+	if len(healed) != 1 || healed[0] != "track_version_v1" {
+		t.Fatalf("healed = %v, want [track_version_v1]", healed)
+	}
+	clip := p.Timeline.Tracks[0].Clips[0]
+	if clip.AlignLevel == model.AlignL3 || clip.OverflowNS > 0 {
+		t.Fatalf("片段未被治愈：%+v", clip)
+	}
+	if clip.StartNS != model.SecondsToNS(1.0) {
+		t.Fatalf("语音起点应保持对齐台词起点：start=%d", clip.StartNS)
+	}
+	// 正常片段（L1、无溢出）不能被动到。
+	p.Timeline.Tracks[0].Clips = append(p.Timeline.Tracks[0].Clips, model.Clip{
+		ID: "clip_v1_2", AssetID: "asset_v1_1", LineID: "2", StartNS: model.SecondsToNS(10),
+		SourceInNS: 0, SourceOutNS: model.SecondsToNS(1.0), Volume: 1, Enabled: true, AlignLevel: model.AlignL1,
+	})
+	p.Lines = append(p.Lines, line{ID: 2, SpeakerID: "s1", Status: takeReady, Start: 10.0, End: 11.0,
+		Takes: []model.Take{{ID: "take-2", Path: wav, Duration: 1.0, Status: model.TakeReady}}, ActiveTakeID: "take-2"})
+	before := p.Timeline.Tracks[0].Clips[1]
+	healed = healStaleVersionClips(&p, al, nil)
+	if len(healed) != 0 {
+		t.Fatalf("正常片段不应被重排：healed=%v", healed)
+	}
+	if p.Timeline.Tracks[0].Clips[1] != before {
+		t.Fatal("正常片段被修改")
+	}
+}
+
 // 方案 §4.1：TTS take 素材必须登记派生链（模型 + 输入签名）。
 func TestSyncTakesRecordsDerivation(t *testing.T) {
 	dir := t.TempDir()

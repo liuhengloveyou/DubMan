@@ -433,7 +433,8 @@ func (a *app) setTimelineZoom(value float64) {
 }
 
 // timelineLabelW 是每行左侧 Sticky 标签宽度，刻度与台词块据此对齐。
-const timelineLabelW = 150
+// 需要容纳「选择框 + 较长轨道名 + 删除按钮」，过窄会导致轨道名被截断。
+const timelineLabelW = 200
 
 // stickyLabel 把一段内容钉在滚动视口左缘：Position Sticky + Left 0，
 // 横向滚动/缩放时标签固定不动，各行标签天然对齐。不透明背景遮住
