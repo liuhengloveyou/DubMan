@@ -281,7 +281,7 @@ func importedMediaAssets(path string, probe media.ProbeResult) ([]model.Asset, m
 			Revision: info.ModTime().UnixNano(), CreatedAt: created,
 		}
 		if assetType == model.AssetAudio {
-			asset.Audio = &model.AudioFormat{SampleRate: stream.SampleRate, Channels: stream.Channels, Codec: stream.Codec}
+			asset.Audio = &model.AudioFormat{SampleRate: stream.SampleRate, Channels: stream.Channels, BitDepth: stream.BitDepth, Codec: stream.Codec}
 			clock.AudioAssetIDs = append(clock.AudioAssetIDs, asset.ID)
 		} else if clock.VideoAssetID == "" || stream.Default {
 			clock.VideoAssetID = asset.ID
