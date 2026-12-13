@@ -172,7 +172,7 @@ func (a *app) addImportedProject(path string) {
 		result, err := media.Probe(context.Background(), path, resolveFFprobePath())
 		ctx.Post(func() {
 			if err != nil {
-				a.update(func(current *project) {
+				a.updateProjectByID(id, func(current *project) {
 					current.MediaProbeStatus = "failed"
 					current.MediaProbeError = err.Error()
 				})
@@ -181,14 +181,14 @@ func (a *app) addImportedProject(path string) {
 			}
 			assets, clock, duration, buildErr := importedMediaAssets(path, result)
 			if buildErr != nil {
-				a.update(func(current *project) {
+				a.updateProjectByID(id, func(current *project) {
 					current.MediaProbeStatus = "failed"
 					current.MediaProbeError = buildErr.Error()
 				})
 				ctx.Toast("素材导入失败：" + buildErr.Error())
 				return
 			}
-			a.update(func(current *project) {
+			a.updateProjectByID(id, func(current *project) {
 				current.Assets = assets
 				current.Timebase = clock
 				current.Duration = duration
@@ -300,6 +300,22 @@ func importedMediaAssets(path string, probe media.ProbeResult) ([]model.Asset, m
 		}
 	}
 	return assets, clock, model.NStoSeconds(durationNS), nil
+}
+
+// updateProjectByID 在异步导入回调中按项目 ID 更新，避免用户切换项目后
+// 把迟到的探测结果写入另一个当前项目。
+func (a *app) updateProjectByID(id string, fn func(*project)) {
+	list := append([]project(nil), a.projects.Peek()...)
+	for i := range list {
+		if list[i].ID != id {
+			continue
+		}
+		fn(&list[i])
+		list[i].Updated = "刚刚"
+		a.projects.Set(list)
+		a.persist()
+		return
+	}
 }
 
 func countAssetType(assets []model.Asset, assetType model.AssetType) int {
