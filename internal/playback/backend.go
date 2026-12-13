@@ -7,18 +7,13 @@ package playback
 import (
 	"context"
 	"errors"
-	"os"
-	"sync"
-	"time"
-
-	"github.com/egoist/mygo/audio"
 )
 
 // Source describes one playback session.
 type Source struct {
 	// AudioPath is used only by the standalone sample-audition backend.
 	AudioPath string
-	// VideoPath opens the master media session; AudioTracks are attached to it.
+	// VideoPath opens the master video session; AudioTracks are attached to it.
 	VideoPath string
 	AudioTracks []AudioTrackSource
 	SelectedAudioTrack string
@@ -27,8 +22,7 @@ type Source struct {
 	DurationNS int64
 }
 
-// Backend is the lifecycle contract shared by the video player and the
-// standalone audition player.
+// Backend is the lifecycle contract shared by all libmpv media sessions.
 type Backend interface {
 	Open(ctx context.Context, source Source) error
 	Play() error
