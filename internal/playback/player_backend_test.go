@@ -90,6 +90,22 @@ func TestPlayerBackendRejectsDuplicateBusinessTrackIDs(t *testing.T) {
 	if !engine.closed { t.Fatal("engine should be closed after invalid source") }
 }
 
+func TestPlayerBackendRejectsDuplicateExternalPaths(t *testing.T) {
+	engine := &fakePlayerEngine{}
+	backend := NewPlayerBackendWithFactory(func(player.Options) (PlayerEngine, error) { return engine, nil })
+	path := filepath.Join(t.TempDir(), "shared.wav")
+	err := backend.Open(context.Background(), Source{
+		VideoPath: "movie.mp4",
+		AudioTracks: []AudioTrackSource{{ID: "voice-a", Path: path}, {ID: "voice-b", Path: path}},
+	})
+	if err == nil {
+		t.Fatal("expected duplicate external path error")
+	}
+	if !engine.closed {
+		t.Fatal("engine should be closed after invalid source")
+	}
+}
+
 func TestPlayerBackendUpdatesExternalTracksWithoutReopeningVideo(t *testing.T) {
 	engine := &fakePlayerEngine{tracks: []player.Track{{ID:1, Type:player.TrackAudio, Default:true}}}
 	backend := NewPlayerBackendWithFactory(func(player.Options) (PlayerEngine, error) { return engine, nil })
@@ -99,7 +115,10 @@ func TestPlayerBackendUpdatesExternalTracksWithoutReopeningVideo(t *testing.T) {
 	if err := backend.Open(context.Background(), Source{VideoPath:"movie.mp4", AudioTracks:[]AudioTrackSource{
 		{ID:"voice-a",Path:a,Revision:1},{ID:"voice-b",Path:b,Revision:1},
 	}}); err != nil { t.Fatal(err) }
-	if err := backend.SelectAudioTrack("voice-a"); err != nil { t.Fatal(err) }
+ 	if err := backend.SelectAudioTrack("voice-a"); err != nil { t.Fatal(err) }
+	if err := backend.UpdateAudioTracks([]AudioTrackSource{{ID: "voice-a", Path: a}, {ID: "voice-x", Path: a}}); err == nil {
+		t.Fatal("expected duplicate external path update error")
+	}
 	videoOpenCount := engine.opened
 	if err := backend.UpdateAudioTracks([]AudioTrackSource{
 		{ID:"voice-a",Path:a,Revision:2},
