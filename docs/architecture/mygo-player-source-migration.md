@@ -89,7 +89,7 @@ app/                         # 编辑器 UI 与业务交互
 - `RemoveAudioTrack(id int64) error`：通过 libmpv `audio-remove` 移除当前会话的外部音轨。
 - `AudioTracks() []Track`：统一返回内嵌和外部轨道，包含稳定的当前会话 ID、来源、文件路径、标题、语言和 Selected 状态。
 
-不能假设 mpv 的 track ID 在重新 Open 后仍稳定。DubMan 侧保存稳定的轨道业务 ID；播放器当前会话 TrackID 通过 `track-list` 和外部文件路径解析。`PlayerBackend.UpdateAudioTracks` 支持新增、删除、同路径内容 Revision 替换，并在删除当前选中配音时回退原声。打开/关闭、音轨更新和切换由同一把操作锁串行化。
+不能假设 mpv 的 track ID 在重新 Open 后仍稳定。DubMan 侧保存稳定的轨道业务 ID；播放器当前会话 TrackID 通过 `track-list` 和外部文件路径解析。由于当前映射依据外部文件路径，单个视频会话内每条配音轨必须使用唯一的绝对文件路径；重复路径会被明确拒绝，避免业务 ID 错绑到同一个 libmpv TrackID。`PlayerBackend.UpdateAudioTracks` 支持新增、删除、同路径内容 Revision 替换，并在删除当前选中配音时回退原声。打开/关闭、音轨更新和切换由同一把操作锁串行化。
 
 ## 5. DubMan 播放编排接入
 
