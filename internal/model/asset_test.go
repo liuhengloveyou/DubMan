@@ -20,7 +20,7 @@ func TestStreamTimebaseMapsPTSAndProjectTime(t *testing.T) {
 
 func TestAudioProjectTimeMapsToSampleIndex(t *testing.T) {
 	stream := StreamInfo{CodecType: "audio", SampleRate: 48_000, StartTimeNS: 200_000_000}
-	sample, ok := stream.ProjectTimeToSample(1_200_000_000, 200_000_000)
+	sample, ok := stream.ProjectTimeToSample(1_000_000_000, 200_000_000)
 	if !ok || sample != 48_000 {
 		t.Fatalf("ProjectTimeToSample = %d, %v", sample, ok)
 	}
