@@ -235,6 +235,10 @@ func (a *app) probeImportedProject(id, path string) {
 			}
 			a.updateProjectByID(id, func(current *project) {
 				current.Assets = assets
+				current.Container = model.MediaContainer{
+					FormatName: result.FormatName, StartTimeNS: result.StartTimeNS,
+					DurationNS: result.DurationNS, FileSize: result.FileSize,
+				}
 				current.Timebase = clock
 				current.Duration = duration
 				current.MediaProbeStatus = "ready"
