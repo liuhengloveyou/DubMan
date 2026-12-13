@@ -151,8 +151,13 @@ type Project struct {
 	// Timeline 是媒体播放与混音的唯一数据来源；Lines 继续承担台词业务数据，
 	// 两者通过 ID 关联，而不是互相替代。
 	Timeline Timeline
-	// Assets 是项目引用的全部媒体素材（原视频、逐句配音、整轨、BGM 等）。
+	// Assets 是项目引用的全部媒体素材（原视频、每条原始音轨、配音等）。
 	Assets []Asset
+	// Timebase 将项目纳秒时间映射到每条源媒体流的 PTS。
+	Timebase MediaTimebase
+	// MediaProbeStatus 为 probing / ready / failed；旧项目为空。
+	MediaProbeStatus string
+	MediaProbeError  string
 	// Alignments 是逐句配音的时长对齐记录（方案 §7.4），每句保留最新一次。
 	Alignments []AlignmentRecord
 }
