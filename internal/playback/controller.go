@@ -76,7 +76,8 @@ func New(factory func() Backend) *Controller {
 	return &Controller{state: StateIdle, factory: factory}
 }
 
-// SetOnChange 注册状态变化通知（供 UI 刷新）。回调在持有内部锁之外调用。
+// SetOnChange 注册播放状态与媒体时钟通知（供 UI 刷新）。
+// Player 后端会按节流频率转发 time-pos 更新；回调始终在持有内部锁之外调用。
 func (c *Controller) SetOnChange(fn func(Snapshot)) {
 	c.mu.Lock()
 	c.onChange = fn
