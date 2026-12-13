@@ -111,23 +111,14 @@ func (a *app) scriptTargetTimeCell(id int) ui.Element {
 					}
 					lineID := strconv.Itoa(id)
 					for ti := range p.Timeline.Tracks {
-						for ci := range p.Timeline.Tracks[ti].Clips {
-							clip := &p.Timeline.Tracks[ti].Clips[ci]
-							if clip.LineID == lineID {
-								clip.StartNS = newStart
-							}
+						track := &p.Timeline.Tracks[ti]
+						if !strings.HasPrefix(track.ID, "track_dub_") { continue }
+						for ci := range track.Clips {
+							clip := &track.Clips[ci]
+							if clip.LineID == lineID { clip.StartNS = newStart }
 						}
 					}
-					for vi := range p.DubVersions {
-						for ti := range p.DubVersions[vi].Timeline.Tracks {
-							for ci := range p.DubVersions[vi].Timeline.Tracks[ti].Clips {
-								clip := &p.DubVersions[vi].Timeline.Tracks[ti].Clips[ci]
-								if clip.LineID == lineID {
-									clip.StartNS = newStart
-								}
-							}
-						}
-					}
+					p.Timeline.Version++
 				})
 				ui.Current().Toast("台词目标时间已保存")
 			}).Style(style.Height(24), style.PaddingX(8), style.FontSize(fsMicro))

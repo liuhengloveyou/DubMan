@@ -23,9 +23,17 @@ func TestSQLiteRoundTrip(t *testing.T) {
 		Speakers: []model.Speaker{{ID: "s1", Name: "说话人", Color: 2, VoiceID: "v1"}},
 		Lines: []model.Line{{
 			ID: 1, SpeakerID: "s1", Text: "你好", Start: 1.25, End: 3.5,
+			TargetStartNS: 1_300_000_000, TargetEndNS: 3_700_000_000,
 			Status: model.TakeReady, TakeVoice: "v1", TakePath: filepath.Join(dir, "take.wav"),
-			TakeDuration: 2.1,
+			TakeDuration: 2.1, ActiveTakeID: "take-1",
+			Takes: []model.Take{{ID: "take-1", VoiceID: "v1", ModelID: "tts-model", Path: filepath.Join(dir, "take.wav"), Duration: 2.1, Signature: "sig", Status: model.TakeReady, CreatedAt: "2026-12-13T00:00:00Z"}},
 		}},
+		DubVersions: []model.DubVersion{{
+			ID: "version-1", Name: "配音版本-1", CreatedAt: "2026-12-13T00:00:00Z",
+			Lines: []model.DubVersionLine{{LineID: 1, TakeID: "take-1"}},
+			Timeline: model.Timeline{DurationNS: 12_500_000_000},
+		}},
+		ActiveDubVersionID: "version-1",
 	}}
 	voices := []model.Voice{{
 		ID: "v1", Name: "声音", Desc: "温和", Lang: "中文", SamplePath: "/voices/v1/ref.wav",

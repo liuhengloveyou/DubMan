@@ -70,6 +70,7 @@ type Take struct {
 	Signature string `json:"signature"`
 	Status int `json:"status"`
 	Error string `json:"error,omitempty"`
+	Stale bool `json:"stale,omitempty"`
 	CreatedAt string `json:"createdAt"`
 }
 
@@ -228,7 +229,7 @@ func (p Project) ReadyLines() int {
 // ActiveTake 返回当前选中的有效候选音频。
 func (ln Line) ActiveTake() (Take, bool) {
 	for _, take := range ln.Takes {
-		if take.ID == ln.ActiveTakeID && take.Status == TakeReady && take.Path != "" {
+		if take.ID == ln.ActiveTakeID && take.Status == TakeReady && take.Path != "" && !take.Stale {
 			return take, true
 		}
 	}
@@ -238,7 +239,7 @@ func (ln Line) ActiveTake() (Take, bool) {
 // SelectTake 只改变活动候选，不修改其他 Take。
 func (ln *Line) SelectTake(id string) bool {
 	for _, take := range ln.Takes {
-		if take.ID == id && take.Status == TakeReady && take.Path != "" {
+		if take.ID == id && take.Status == TakeReady && take.Path != "" && !take.Stale {
 			ln.ActiveTakeID, ln.Status = id, TakeReady
 			return true
 		}

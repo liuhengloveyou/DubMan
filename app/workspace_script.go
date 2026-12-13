@@ -722,6 +722,13 @@ func (a *app) scriptRowActions(id int) ui.Element {
 						a.playAudio(a.lineGet(id).TakePath, "配音")
 					})
 				}
+				for i := len(ln.Takes) - 1; i >= 0; i-- {
+					take := ln.Takes[i]
+					if take.Status != takeReady || take.Stale || take.Path == "" { continue }
+					label := fmt.Sprintf("选用 Take · %.1fs", take.Duration)
+					if take.ID == ln.ActiveTakeID { label = "当前 Take · " + fmt.Sprintf("%.1fs", take.Duration) }
+					menuItem(label, icoCheck, false, func() { a.selectLineTake(id, take.ID) })
+				}
 				if ln.Status != takePending {
 					menuItem(a.lineGenerationLabel(id), icoSpark, false, func() { a.generateLine(id) })
 				}

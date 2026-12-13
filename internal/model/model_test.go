@@ -21,3 +21,17 @@ func TestProgressUsesOnlyCompletedLines(t *testing.T) {
 		t.Fatalf("progress = %v, want 0.5", got)
 	}
 }
+
+func TestLineTakeSelectionKeepsHistory(t *testing.T) {
+	ln := Line{Takes: []Take{
+		{ID: "take-a", Path: "/tmp/a.wav", Status: TakeReady},
+		{ID: "take-b", Path: "/tmp/b.wav", Status: TakeReady},
+	}}
+	if !ln.SelectTake("take-a") { t.Fatal("failed to select first take") }
+	if !ln.SelectTake("take-b") { t.Fatal("failed to switch to second take") }
+	if len(ln.Takes) != 2 || ln.ActiveTakeID != "take-b" {
+		t.Fatalf("selection destroyed take history: %+v", ln)
+	}
+	ln.Takes[0].Stale = true
+	if ln.SelectTake("take-a") { t.Fatal("stale take should not become active") }
+}

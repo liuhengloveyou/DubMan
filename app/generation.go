@@ -5,6 +5,7 @@ import (
 	"DubMan/internal/engine"
 	"DubMan/internal/jobs"
 	"DubMan/internal/media"
+	"DubMan/internal/model"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -76,7 +77,6 @@ func (a *app) generateLine(id int) {
 				return
 			}
 			p.Lines[i].Status = takeWorking
-			p.Lines[i].TakeVoice, p.Lines[i].TakePath, p.Lines[i].TakeDuration = "", "", 0
 			p.Lines[i].TakeError = ""
 			return
 		}
@@ -111,9 +111,6 @@ func (a *app) prepareEngine() bool {
 // runGeneration 按顺序合成范围内还没生成的句子；输入没变的已生成句子
 // 直接复用现有音频，不重复烧 GPU。onlyLine / onlySpeaker 为空表示全项目。
 func (a *app) runGeneration(projectID string, onlyLine int, onlySpeaker string, force bool) {
-	// 每次点生成都重新来过：删掉本轮范围内上一轮的配音文件和临时残留，
-	// 清空句子状态。这样进度从 0 逐句推进，不会一进来就是满格。
-	a.clearTakesForGeneration(projectID, onlyLine, onlySpeaker)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.generationCancel = cancel
 	a.generating.Set(true)
@@ -173,32 +170,34 @@ func (a *app) runGeneration(projectID string, onlyLine int, onlySpeaker string, 
 				return
 			default:
 			}
+			// 先标记为 working，确保校验失败和引擎失败都能通过同一状态门禁回写；
+			// 用户若在生成途中修改文案，状态会离开 working，旧任务结果将被丢弃。
+			c.Post(func() { a.markLineWorking(projectID, ln.ID) })
 			sp, ok := p.Speaker(ln.SpeakerID)
 			if !ok {
 				firstErr = errors.New("台词绑定的说话人不存在")
-				a.postTakeResult(c, projectID, ln.ID, "", "", 0, "", firstErr)
+				a.postTakeResult(c, projectID, ln.ID, "", modelID, "", 0, "", firstErr)
 				continue
 			}
 			v, ok := findVoiceIn(voices, sp.VoiceID)
 			if !ok || v.SamplePath == "" {
 				firstErr = fmt.Errorf("说话人「%s」绑定的声音缺少有效样本", sp.Name)
-				a.postTakeResult(c, projectID, ln.ID, "", "", 0, "", firstErr)
+				a.postTakeResult(c, projectID, ln.ID, "", modelID, "", 0, "", firstErr)
 				continue
 			}
 			if !safeTakeSegment(projectID) || !safeTakeSegment(v.ID) {
 				firstErr = errors.New("项目或声音编号不安全，无法保存生成文件")
-				a.postTakeResult(c, projectID, ln.ID, "", "", 0, "", firstErr)
+				a.postTakeResult(c, projectID, ln.ID, "", modelID, "", 0, "", firstErr)
 				continue
 			}
 			// 输入（文本+声音+模型）没变、音频还在：直接复用，不重复合成。
 			// 想要同一句话的另一种读法，用单句的「重新生成这一句」（force）。
 			sig := takeSignature(ln, v, modelID)
-			if !force && ln.Status == takeReady && ln.TakeSig == sig && fileExists(ln.TakePath) {
-				continue
+			if !force {
+				if active, ok := ln.ActiveTake(); ok && active.Signature == sig && fileExists(active.Path) {
+					continue
+				}
 			}
-			// 一次只有当前这句处于生成中：时间线上是一遍扫过的进度，
-			// 而不是所有块同时标成生成中。
-			c.Post(func() { a.markLineWorking(projectID, ln.ID) })
 			data, err := a.synthesizeTask(ctx, engine.Synthesis{
 				Text: ln.Text, ReferencePath: v.SamplePath, ReferenceText: v.SampleText,
 				Language: languageCode(v.Lang), ModelFamily: modelFamily, ModelID: "DubMan",
@@ -225,7 +224,8 @@ func (a *app) runGeneration(projectID string, onlyLine int, onlySpeaker string, 
 				len([]rune(ln.Text)) >= 8 {
 				err = fmt.Errorf("生成结果只有 %.1f 秒；通常是声音样本太短、太吵或缺了样本文本——到角色标签里检查样本后重试", duration.Seconds())
 			}
-			takePath := filepath.Join(a.userData, "takes", projectID, fmt.Sprintf("%d-%s.wav", ln.ID, v.ID))
+			takeID := fmt.Sprintf("take_%d_%d", ln.ID, time.Now().UnixNano())
+			takePath := filepath.Join(a.userData, "takes", projectID, takeID+".wav")
 			if err == nil {
 				if err = os.MkdirAll(filepath.Dir(takePath), 0o700); err == nil {
 					tmp := takePath + ".partial"
@@ -245,61 +245,14 @@ func (a *app) runGeneration(projectID string, onlyLine int, onlySpeaker string, 
 				if firstErr == nil {
 					firstErr = err
 				}
-				a.postTakeResult(c, projectID, ln.ID, "", "", 0, "", err)
+				a.postTakeResult(c, projectID, ln.ID, "", modelID, "", 0, "", err)
 				continue
 			}
 			synthesized++
-			a.postTakeResult(c, projectID, ln.ID, v.ID, takePath, duration.Seconds(), sig, nil)
+			a.postTakeResult(c, projectID, ln.ID, v.ID, modelID, takePath, duration.Seconds(), sig, nil)
 		}
 		c.Post(func() { a.finishGeneration(projectID, onlyLine, onlySpeaker, synthesized, firstErr) })
 	}()
-}
-
-// clearTakesForGeneration 在每轮生成开始前调用：删除本轮范围内上一次生成的
-// 配音文件与临时残留（含中断遗留的 .partial），并清空这些句子的结果状态。
-// 这样每次点「生成」都是从零开始，进度条也随逐句合成从 0 推进到 100%。
-// onlyLine / onlySpeaker 与 runGeneration 一致：0 / 空表示整项目。
-func (a *app) clearTakesForGeneration(projectID string, onlyLine int, onlySpeaker string) {
-	list := append([]project(nil), a.projects.Peek()...)
-	changed := false
-	for i := range list {
-		if list[i].ID != projectID {
-			continue
-		}
-		dir := filepath.Join(a.userData, "takes", projectID)
-		for j := range list[i].Lines {
-			ln := &list[i].Lines[j]
-			if onlyLine != 0 && ln.ID != onlyLine {
-				continue
-			}
-			if onlySpeaker != "" && ln.SpeakerID != onlySpeaker {
-				continue
-			}
-			// 删除当前绑定声音对应的成稿与临时文件；文件名是 {lineID}-{voiceID}.wav，
-			// 声音换过会留下旧 voiceID 的文件，这里用行号前缀一并清掉，避免堆积。
-			if ln.TakePath != "" {
-				_ = os.Remove(ln.TakePath)
-				_ = os.Remove(ln.TakePath + ".partial")
-			}
-			if entries, err := os.ReadDir(dir); err == nil {
-				prefix := fmt.Sprintf("%d-", ln.ID)
-				for _, e := range entries {
-					if strings.HasPrefix(e.Name(), prefix) {
-						_ = os.Remove(filepath.Join(dir, e.Name()))
-					}
-				}
-			}
-			if ln.Status != takePending || ln.TakePath != "" || ln.TakeSig != "" || ln.TakeError != "" || ln.TakeDuration != 0 || ln.TakeVoice != "" {
-				ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takePending, "", "", 0, "", ""
-				changed = true
-			}
-		}
-	}
-	// 状态变了才写回，避免无意义地触发整棵 UI 重绘与落盘。
-	if changed {
-		a.projects.Set(list)
-		a.persist()
-	}
 }
 
 // takeSignature 是决定一句配音结果的全部输入：文本、声音（样本文件、
@@ -324,11 +277,10 @@ func (a *app) markLineWorking(projectID string, lineID int) {
 	a.update(func(p *project) {
 		for i := range p.Lines {
 			ln := &p.Lines[i]
-			if ln.ID != lineID {
+			if ln.ID != lineID || ln.Status != takeWorking {
 				continue
 			}
 			ln.Status = takeWorking
-			ln.TakeVoice, ln.TakePath, ln.TakeDuration = "", "", 0
 			ln.TakeError = ""
 			return
 		}
@@ -380,7 +332,7 @@ func findVoiceIn(voices []voice, id string) (voice, bool) {
 	return voice{}, false
 }
 
-func (a *app) postTakeResult(c *ui.Context, projectID string, lineID int, voiceID, path string, duration float64, sig string, resultErr error) {
+func (a *app) postTakeResult(c *ui.Context, projectID string, lineID int, voiceID, modelID, path string, duration float64, sig string, resultErr error) {
 	c.Post(func() {
 		list := append([]project(nil), a.projects.Peek()...)
 		for i := range list {
@@ -389,12 +341,21 @@ func (a *app) postTakeResult(c *ui.Context, projectID string, lineID int, voiceI
 			}
 			for j := range list[i].Lines {
 				ln := &list[i].Lines[j]
-				if ln.ID != lineID || ln.Status != takeWorking {
+				if ln.ID != lineID {
 					continue
 				}
+				takeID := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+				if takeID == "" { takeID = fmt.Sprintf("take_%d_%d", lineID, time.Now().UnixNano()) }
+				take := model.Take{ID: takeID, VoiceID: voiceID, ModelID: modelID, Path: path, Duration: duration, Signature: sig, CreatedAt: time.Now().Format(time.RFC3339Nano)}
 				if resultErr != nil {
-					ln.Status, ln.TakeError = takeFailed, resultErr.Error()
+					take.Status, take.Error = takeFailed, resultErr.Error()
+					ln.Takes = append(ln.Takes, take)
+					ln.TakeError = resultErr.Error()
+					if _, ok := ln.ActiveTake(); ok { ln.Status = takeReady } else { ln.Status = takeFailed }
 				} else {
+					take.Status = takeReady
+					ln.Takes = append(ln.Takes, take)
+					ln.ActiveTakeID = take.ID
 					ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takeReady, voiceID, path, duration, sig, ""
 					// 生成结果同时成为时间轴素材：创建/更新 Asset 与 Clip，
 					// 记录真实时长与对齐结果，不静默截断到台词结束位置。

@@ -574,11 +574,7 @@ func (a *app) updateSpeaker(id string, fn func(*speaker)) {
 			for i := range p.Lines {
 				ln := &p.Lines[i]
 				if ln.SpeakerID == id {
-					oldTake := ln.TakePath
-					ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takePending, "", "", 0, "", ""
-					if oldTake != "" {
-						_ = os.Remove(oldTake)
-					}
+					invalidateLineTakes(ln)
 				}
 			}
 		}
@@ -592,14 +588,10 @@ func (a *app) updateLine(id int, fn func(*line)) {
 			if ln.ID != id {
 				continue
 			}
-			oldText, oldTake := ln.Text, ln.TakePath
+			oldText := ln.Text
 			fn(ln)
 			if ln.Text != oldText {
-				ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takePending, "", "", 0, "", ""
-			}
-			// 文案变了，旧音频作废，文件也删掉（不删会无限堆积）。
-			if ln.TakePath == "" && oldTake != "" {
-				_ = os.Remove(oldTake)
+				invalidateLineTakes(ln)
 			}
 			return
 		}

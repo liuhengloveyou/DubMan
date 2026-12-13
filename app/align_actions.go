@@ -92,8 +92,11 @@ type alignedPlacement struct {
 // 注意：参考边界只用于冲突记录与 UI 展示（方案 §5.8），不是拟合目标，
 // 更不是裁剪边界——算法与混音层都不会按它截断语音。
 func alignTargetFor(p *project, ln *line) align.Target {
-	start := model.SecondsToNS(ln.Start)
-	end := model.SecondsToNS(ln.End)
+	start, end := ln.TargetStartNS, ln.TargetEndNS
+	if end <= start {
+		start = model.SecondsToNS(ln.Start)
+		end = model.SecondsToNS(ln.End)
+	}
 	limit := int64(0)
 	if p.Timeline.DurationNS > 0 {
 		limit = p.Timeline.DurationNS
@@ -108,7 +111,8 @@ func alignTargetFor(p *project, ln *line) align.Target {
 			// 空台词是占位行，不会生成配音，不占位置。
 			continue
 		}
-		s := model.SecondsToNS(other.Start)
+		s := other.TargetStartNS
+		if s <= 0 { s = model.SecondsToNS(other.Start) }
 		if s > start && (next == 0 || s < next) {
 			next = s
 		}
