@@ -231,6 +231,14 @@ func (p Project) ReadyLines() int {
 	return n
 }
 
+// EnsureTargetRange 初始化新台词的目标窗口；一旦显式设置，就不再跟随源对白时间变化。
+func (ln *Line) EnsureTargetRange() {
+	if ln.TargetEndNS <= ln.TargetStartNS {
+		ln.TargetStartNS = SecondsToNS(ln.Start)
+		ln.TargetEndNS = SecondsToNS(ln.End)
+	}
+}
+
 // ActiveTake 返回当前选中的有效候选音频。
 func (ln Line) ActiveTake() (Take, bool) {
 	for _, take := range ln.Takes {
