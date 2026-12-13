@@ -68,6 +68,7 @@ type Take struct {
 	Path string `json:"path"`
 	Duration float64 `json:"duration"`
 	Signature string `json:"signature"`
+	Text string `json:"text"`
 	Status int `json:"status"`
 	Error string `json:"error,omitempty"`
 	Stale bool `json:"stale,omitempty"`
@@ -85,6 +86,10 @@ type DubVersion struct {
 
 type DubVersionLine struct {
 	LineID int `json:"lineId"`
+	SpeakerID string `json:"speakerId"`
+	Text string `json:"text"`
+	TargetStartNS int64 `json:"targetStartNs"`
+	TargetEndNS int64 `json:"targetEndNs"`
 	TakeID string `json:"takeId"`
 }
 

@@ -35,3 +35,17 @@ func TestLineTakeSelectionKeepsHistory(t *testing.T) {
 	ln.Takes[0].Stale = true
 	if ln.SelectTake("take-a") { t.Fatal("stale take should not become active") }
 }
+
+func TestEnsureTargetRangeCopiesSourceOnlyWhenUnset(t *testing.T) {
+	ln := Line{Start: 1.25, End: 3.5}
+	ln.EnsureTargetRange()
+	if ln.TargetStartNS != 1_250_000_000 || ln.TargetEndNS != 3_500_000_000 {
+		t.Fatalf("target range = [%d,%d], want source-derived range", ln.TargetStartNS, ln.TargetEndNS)
+	}
+	ln.TargetStartNS, ln.TargetEndNS = 5_000_000_000, 7_000_000_000
+	ln.Start, ln.End = 10, 12
+	ln.EnsureTargetRange()
+	if ln.TargetStartNS != 5_000_000_000 || ln.TargetEndNS != 7_000_000_000 {
+		t.Fatalf("explicit target range was overwritten: [%d,%d]", ln.TargetStartNS, ln.TargetEndNS)
+	}
+}

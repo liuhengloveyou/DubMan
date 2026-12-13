@@ -18,7 +18,7 @@ func parseScriptClock(value string) (int64, error) {
 		return 0, fmt.Errorf("时间格式应为 HH:MM:SS.mmm")
 	}
 	hour, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil || hour < 0 {
+	if err != nil || hour < 0 || hour > (1<<63-1)/3_600_000_000_000 {
 		return 0, fmt.Errorf("小时无效")
 	}
 	minute, err := strconv.ParseInt(parts[1], 10, 64)
@@ -118,7 +118,7 @@ func (a *app) scriptTargetTimeCell(id int) ui.Element {
 							if clip.LineID == lineID { clip.StartNS = newStart }
 						}
 					}
-					p.Timeline.Version++
+					a.syncTakesToTimeline(p)
 				})
 				ui.Current().Toast("台词目标时间已保存")
 			}).Style(style.Height(24), style.PaddingX(8), style.FontSize(fsMicro))

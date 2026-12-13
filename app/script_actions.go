@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 
+	"DubMan/internal/model"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -83,7 +85,7 @@ func insertLineAfter(lines []line, id, newID int, duration float64) ([]line, lin
 	if end-start < minLineGap || !lineFits(start, end, duration) {
 		return lines, line{}, false
 	}
-	created := line{ID: newID, SpeakerID: cur.SpeakerID, Start: start, End: end, Status: takePending}
+	created := line{ID: newID, SpeakerID: cur.SpeakerID, Start: start, End: end, TargetStartNS: model.SecondsToNS(start), TargetEndNS: model.SecondsToNS(end), Status: takePending}
 	out := make([]line, 0, len(lines)+1)
 	out = append(out, lines[:idx+1]...)
 	out = append(out, created)
@@ -116,10 +118,12 @@ func splitLine(lines []line, id, newID int, at, duration float64) ([]line, line,
 	if !lineFits(cur.Start, at, duration) || !lineFits(at, cur.End, duration) {
 		return lines, line{}, false
 	}
+	targetStart, targetEnd := lineTargetRange(cur)
 	first := cur
 	first.End = at
+	first.TargetStartNS, first.TargetEndNS = targetStart, model.SecondsToNS(at)
 	resetTake(&first)
-	second := line{ID: newID, SpeakerID: cur.SpeakerID, Start: at, End: cur.End, Status: takePending}
+	second := line{ID: newID, SpeakerID: cur.SpeakerID, Start: at, End: cur.End, TargetStartNS: model.SecondsToNS(at), TargetEndNS: targetEnd, Status: takePending}
 	out := append([]line(nil), lines...)
 	out[idx] = first
 	out = append(out, line{})
@@ -174,11 +178,15 @@ func mergeWithPrev(lines []line, id, newID int) ([]line, line, bool) {
 		return lines, line{}, false
 	}
 	cur := lines[curIdx]
+		prevTargetStart, prevTargetEnd := lineTargetRange(prev)
+		_, curTargetEnd := lineTargetRange(cur)
 	merged := line{
 		ID:        newID,
 		SpeakerID: prev.SpeakerID,
 		Start:     prev.Start,
 		End:       math.Max(prev.End, cur.End),
+		TargetStartNS: prevTargetStart,
+		TargetEndNS: max(prevTargetEnd, curTargetEnd),
 		Text:      joinScript(prev.Text, cur.Text),
 		Status:    takePending,
 	}

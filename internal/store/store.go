@@ -234,6 +234,7 @@ func (s *Store) loadLines(ctx context.Context, projectID string) ([]model.Line, 
 		if err := json.Unmarshal([]byte(takes), &v.Takes); err != nil {
 			return nil, fmt.Errorf("decode takes for line %d: %w", v.ID, err)
 		}
+		v.EnsureTargetRange()
 		out = append(out, v)
 	}
 	return out, rows.Err()
