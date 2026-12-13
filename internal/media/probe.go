@@ -17,6 +17,7 @@ import (
 type ProbeResult struct {
 	FormatName  string
 	StartTimeNS int64
+	HasStartTime bool
 	DurationNS  int64
 	FileSize    int64
 	Streams     []model.StreamInfo
@@ -94,6 +95,7 @@ func Probe(ctx context.Context, path, ffprobePath string) (ProbeResult, error) {
 	result := ProbeResult{
 		FormatName:  decoded.Format.FormatName,
 		StartTimeNS: parseDecimalSecondsNS(decoded.Format.StartTime),
+		HasStartTime: strings.TrimSpace(decoded.Format.StartTime) != "",
 		DurationNS:  parseDecimalSecondsNS(decoded.Format.Duration),
 		FileSize:    parseInt64(decoded.Format.Size),
 		Streams:     make([]model.StreamInfo, 0, len(decoded.Streams)),
