@@ -77,7 +77,6 @@ func (a *app) generateLine(id int) {
 				return
 			}
 			p.Lines[i].Status = takeWorking
-			p.Lines[i].TakeError = ""
 			return
 		}
 	})
@@ -281,7 +280,6 @@ func (a *app) markLineWorking(projectID string, lineID int) {
 				continue
 			}
 			ln.Status = takeWorking
-			ln.TakeError = ""
 			return
 		}
 	})
@@ -350,13 +348,12 @@ func (a *app) postTakeResult(c *ui.Context, projectID string, lineID int, voiceI
 				if resultErr != nil {
 					take.Status, take.Error = takeFailed, resultErr.Error()
 					ln.Takes = append(ln.Takes, take)
-					ln.TakeError = resultErr.Error()
 					if _, ok := ln.ActiveTake(); ok { ln.Status = takeReady } else { ln.Status = takeFailed }
 				} else {
 					take.Status = takeReady
 					ln.Takes = append(ln.Takes, take)
 					ln.ActiveTakeID = take.ID
-					ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = takeReady, voiceID, path, duration, sig, ""
+					ln.Status = takeReady
 					// 生成结果同时成为时间轴素材：创建/更新 Asset 与 Clip，
 					// 记录真实时长与对齐结果，不静默截断到台词结束位置。
 					a.syncTakesToTimeline(&list[i])
@@ -387,9 +384,9 @@ func (a *app) resetRunning(projectID string, onlyLine int, onlySpeaker string) {
 				continue
 			}
 			if _, ok := ln.ActiveTake(); ok {
-				ln.Status, ln.TakeError = takeReady, ""
+				ln.Status = takeReady
 			} else {
-				ln.Status, ln.TakeError = takePending, ""
+				ln.Status = takePending
 			}
 		}
 	}

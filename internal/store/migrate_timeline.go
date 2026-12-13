@@ -40,12 +40,12 @@ func resolveDurationNS(path string) (int64, error) {
 	return model.SamplesToNS(frames, d.SampleRate()), nil
 }
 
-// MigrateProject 把旧项目的 Line.TakePath / AudioTracks / 视频字段迁移成
+// MigrateProject 把项目的活动 Take / AudioTracks / 视频字段编译成
 // 统一的 Assets + Timeline。它是幂等的：已有 Timeline 的项目原样返回。
 //
 // 规则：
 //   - 原视频 → 一个 video Asset + 视频轨一个从 0 开始的 Clip。
-//   - 已生成的台词（TakeReady 且 TakePath 非空）→ 一个 audio Asset +
+//   - 已选中的有效 Take→ 一个 audio Asset +
 //     对应说话人配音轨上一个 Clip，时长取文件真实时长。
 //   - 旧的每条 AudioTrack → 一个 audio Asset + 一条独立音轨，
 //     文件保留不重新生成。
@@ -92,21 +92,20 @@ func MigrateProject(p *model.Project, resolve func(string) (int64, error)) (bool
 	// 逐句台词：按说话人分到各自的配音轨。
 	bySpeaker := map[string][]model.Clip{}
 	for _, ln := range p.Lines {
-		if ln.Status != model.TakeReady || ln.TakePath == "" {
-			continue
-		}
-		dur, err := resolve(ln.TakePath)
+		take, ready := ln.ActiveTake()
+		if !ready { continue }
+		dur, err := resolve(take.Path)
 		if err != nil {
 			// 素材缺失也要迁移 Clip，只是时长退化为业务记录值；
 			// 导出前验证会明确报出失效素材，不会静默丢数据。
-			dur = model.SecondsToNS(ln.TakeDuration)
+			dur = model.SecondsToNS(take.Duration)
 		}
 		if dur <= 0 {
-			dur = model.SecondsToNS(ln.TakeDuration)
+			dur = model.SecondsToNS(take.Duration)
 		}
 		assetID := fmt.Sprintf("take_%d", ln.ID)
 		addAsset(model.Asset{ID: assetID, Type: model.AssetAudio,
-			Name: fmt.Sprintf("台词%d", ln.ID), Path: ln.TakePath, DurationNS: dur})
+			Name: fmt.Sprintf("台词%d", ln.ID), Path: take.Path, DurationNS: dur})
 		bySpeaker[ln.SpeakerID] = append(bySpeaker[ln.SpeakerID], model.Clip{
 			ID: fmt.Sprintf("clip_take_%d", ln.ID), AssetID: assetID, LineID: fmt.Sprint(ln.ID),
 			StartNS: model.SecondsToNS(ln.Start), SourceInNS: 0, SourceOutNS: dur,

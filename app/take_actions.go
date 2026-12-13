@@ -9,7 +9,6 @@ func invalidateLineTakes(ln *line) {
 	}
 	ln.ActiveTakeID = ""
 	ln.Status = takePending
-	ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError = "", "", 0, "", ""
 }
 
 // selectLineTake 切换一句台词当前使用的候选 Take，并刷新工作素材轨。
@@ -28,8 +27,6 @@ func (a *app) selectLineTake(lineID int, takeID string) {
 			if !ok {
 				return
 			}
-			ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeError =
-				take.VoiceID, take.Path, take.Duration, take.Signature, ""
 			selected = true
 			a.syncTakesToTimeline(p)
 			return

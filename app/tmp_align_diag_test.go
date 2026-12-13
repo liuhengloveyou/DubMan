@@ -24,10 +24,11 @@ func TestTmpAlignDiag(t *testing.T) {
 	// 逐句对齐
 	for i := range p.Lines {
 		ln := &p.Lines[i]
-		if ln.Status != model.TakeReady || ln.TakePath == "" {
+		take, ready := ln.ActiveTake()
+		if ln.Status != model.TakeReady || !ready {
 			continue
 		}
-		dur, err := probeAudioDuration(ln.TakePath)
+		dur, err := probeAudioDuration(take.Path)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,6 +1,9 @@
 package app
 
-import "testing"
+import (
+	"testing"
+	"DubMan/internal/model"
+)
 
 func TestLineFits(t *testing.T) {
 	cases := []struct {
@@ -57,7 +60,7 @@ func TestInsertLineAfterRefusesTightGap(t *testing.T) {
 
 func TestSplitLineAtPlayhead(t *testing.T) {
 	lines := []line{
-		{ID: 1, SpeakerID: "s1", Start: 0, End: 3, Text: "一句话", Status: takeReady, TakePath: "/tmp/a.wav"},
+		{ID: 1, SpeakerID: "s1", Start: 0, End: 3, Text: "一句话", Status: takeReady, Takes: []model.Take{{ID: "take-1", Path: "/tmp/a.wav", Status: model.TakeReady}}, ActiveTakeID: "take-1"},
 	}
 	got, created, ok := splitLine(lines, 1, 2, 1.5, 10)
 	if !ok {
@@ -88,8 +91,8 @@ func TestSplitLineRejectsEdgeAndOutOfRange(t *testing.T) {
 
 func TestMergeWithPrevJoinsSameSpeaker(t *testing.T) {
 	lines := []line{
-		{ID: 1, SpeakerID: "s1", Start: 0, End: 2, Text: "你好", Status: takeReady, TakePath: "/tmp/a.wav"},
-		{ID: 2, SpeakerID: "s1", Start: 2, End: 4, Text: "世界", Status: takeReady, TakePath: "/tmp/b.wav"},
+		{ID: 1, SpeakerID: "s1", Start: 0, End: 2, Text: "你好", Status: takeReady, Takes: []model.Take{{ID: "take-1", Path: "/tmp/a.wav", Status: model.TakeReady}}, ActiveTakeID: "take-1"},
+		{ID: 2, SpeakerID: "s1", Start: 2, End: 4, Text: "世界", Status: takeReady, Takes: []model.Take{{ID: "take-2", Path: "/tmp/b.wav", Status: model.TakeReady}}, ActiveTakeID: "take-2"},
 		{ID: 3, SpeakerID: "s1", Start: 5, End: 6, Text: "后面"},
 	}
 	got, merged, ok := mergeWithPrev(lines, 2, 4)
@@ -102,7 +105,7 @@ func TestMergeWithPrevJoinsSameSpeaker(t *testing.T) {
 	if merged.ID != 4 || merged.Start != 0 || merged.End != 4 || merged.Text != "你好世界" {
 		t.Fatalf("merged line wrong: %#v", merged)
 	}
-	if merged.Status != takePending || merged.TakePath != "" {
+	if merged.Status != takePending || len(merged.Takes) != 0 || merged.ActiveTakeID != "" {
 		t.Fatalf("merged line kept stale generation: %#v", merged)
 	}
 	for _, ln := range got {

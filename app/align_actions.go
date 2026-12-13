@@ -154,7 +154,7 @@ func (al *takeAligner) applyTake(p *project, ln *line, durNS int64, reuse bool, 
 	// 头部/尾部空白），所以只要启用对齐就检测静音谷。
 	var valleys []align.Valley
 	if al.options().Enabled {
-		valleys = al.valleys(svc, ln.TakePath)
+		if take, ok := ln.ActiveTake(); ok { valleys = al.valleys(svc, take.Path) }
 	}
 	res := align.Align(durNS, target, valleys, al.options())
 	p.SetAlignment(model.AlignmentRecord{

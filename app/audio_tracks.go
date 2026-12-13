@@ -204,8 +204,6 @@ func (a *app) buildTrackFromTakes(projectID, _ string) {
 			continue
 		}
 		ln := source
-		// 对齐器与素材探测统一从当前活动 Take 读取，不能再依赖单 Take 字段。
-		ln.TakePath, ln.TakeDuration, ln.TakeSig, ln.TakeVoice = take.Path, take.Duration, take.Signature, take.VoiceID
 		versionLines = append(versionLines, ln)
 		selections = append(selections, model.DubVersionLine{
 			LineID: ln.ID, SpeakerID: ln.SpeakerID, Text: ln.Text,

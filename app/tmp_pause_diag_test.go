@@ -23,11 +23,12 @@ func TestTmpPauseDiag(t *testing.T) {
 	svc := media.New()
 	for i := range p.Lines {
 		ln := &p.Lines[i]
-		if ln.Status != model.TakeReady || ln.TakePath == "" {
+		take, ready := ln.ActiveTake()
+		if ln.Status != model.TakeReady || !ready {
 			continue
 		}
-		dur, _ := probeAudioDuration(ln.TakePath)
-		vs := (&takeAligner{}).valleys(svc, ln.TakePath)
+		dur, _ := probeAudioDuration(take.Path)
+		vs := (&takeAligner{}).valleys(svc, take.Path)
 		head, tail := alignHeadTail(vs, dur)
 		inner := int64(0)
 		count := 0

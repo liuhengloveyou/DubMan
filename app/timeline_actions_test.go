@@ -51,7 +51,7 @@ func TestSyncTakesCreatesAssetsAndClips(t *testing.T) {
 		Duration: 10,
 		Lines: []line{{
 			ID: 1, SpeakerID: "s1", Status: takeReady,
-			TakePath: wav, TakeDuration: 2.5, Start: 3.0, End: 6.0,
+			Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 2.5, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 3.0, End: 6.0,
 		}},
 	}
 	overlaps := syncTakesToTimeline(&p, nil, nil)
@@ -88,7 +88,7 @@ func TestSyncTakesDetectsOverlap(t *testing.T) {
 		Duration: 10,
 		Lines: []line{{
 			ID: 1, SpeakerID: "s1", Status: takeReady,
-			TakePath: wav, TakeDuration: 3.0, Start: 2.0, End: 3.0,
+			Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 3.0, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 2.0, End: 3.0,
 		}},
 	}
 	if overlaps := syncTakesToTimeline(&p, nil, nil); overlaps != 1 {
@@ -106,7 +106,7 @@ func TestSyncTakesIsIdempotent(t *testing.T) {
 	makeProject := func() project {
 		return project{Duration: 10, Lines: []line{{
 			ID: 1, SpeakerID: "s1", Status: takeReady,
-			TakePath: wav, TakeDuration: 1.0, Start: 1.0, End: 2.0,
+			Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 1.0, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 1.0, End: 2.0,
 		}}}
 	}
 	p := makeProject()
@@ -125,14 +125,14 @@ func TestSyncTakesUpdatesOnRegenerate(t *testing.T) {
 	wav2 := testWAV(t, dir, "take2.wav", 2.0)
 	p := project{Duration: 10, Lines: []line{{
 		ID: 1, SpeakerID: "s1", Status: takeReady,
-		TakePath: wav1, TakeDuration: 1.0, Start: 1.0, End: 2.0,
+		Takes: []model.Take{{ID: "take-1", Path: wav1, Duration: 1.0, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 1.0, End: 2.0,
 	}}}
 	syncTakesToTimeline(&p, nil, nil)
 	// 用户先把片段移到新位置，再重新生成。
 	moveTimelineClip(&p, dubTrackID("s1"), takeClipID(1), 4_000_000_000)
-	// 重新生成：换路径和时长，但不能覆盖用户调整的位置。
-	p.Lines[0].TakePath = wav2
-	p.Lines[0].TakeDuration = 2.0
+	// 重新生成：追加新 Take，但不能覆盖用户调整的位置。
+	p.Lines[0].Takes = append(p.Lines[0].Takes, model.Take{ID: "take-2", Path: wav2, Duration: 2.0, Status: model.TakeReady})
+	p.Lines[0].ActiveTakeID = "take-2"
 	syncTakesToTimeline(&p, nil, nil)
 	if len(p.Assets) != 1 || p.Assets[0].Path != wav2 {
 		t.Fatalf("asset not updated: %+v", p.Assets)
@@ -358,7 +358,7 @@ func TestSyncTakesAppliesL1Rate(t *testing.T) {
 	wav := testWAV(t, dir, "take.wav", 2.2)
 	p := project{Duration: 10, Lines: []line{{
 		ID: 1, SpeakerID: "s1", Status: takeReady,
-		TakePath: wav, TakeDuration: 2.2, Start: 1.0, End: 3.0,
+		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 2.2, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 1.0, End: 3.0,
 	}}}
 	syncTakesToTimeline(&p, alignTestAligner(), media.New())
 	clip := p.Timeline.Tracks[0].Clips[0]
@@ -386,7 +386,7 @@ func TestSyncTakesAppliesL3Overflow(t *testing.T) {
 	wav := testWAV(t, dir, "take.wav", 2.5) // 台词槽只有 1s
 	p := project{Duration: 10, Lines: []line{{
 		ID: 1, SpeakerID: "s1", Status: takeReady,
-		TakePath: wav, TakeDuration: 2.5, Start: 1.0, End: 2.0,
+		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 2.5, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 1.0, End: 2.0,
 	}}}
 	syncTakesToTimeline(&p, alignTestAligner(), media.New())
 	clip := p.Timeline.Tracks[0].Clips[0]
@@ -410,8 +410,8 @@ func TestSyncTakesRecordsDerivation(t *testing.T) {
 	dir := t.TempDir()
 	wav := testWAV(t, dir, "take.wav", 1.0)
 	p := project{Duration: 10, Lines: []line{{
-		ID: 1, SpeakerID: "s1", Status: takeReady, TakeSig: "sig-abc",
-		TakePath: wav, TakeDuration: 1.0, Start: 1.0, End: 2.0,
+		ID: 1, SpeakerID: "s1", Status: takeReady, Start: 1.0, End: 2.0,
+		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 1.0, Signature: "sig-abc", Status: model.TakeReady}}, ActiveTakeID: "take-1",
 	}}}
 	syncTakesToTimeline(&p, alignTestAligner(), media.New())
 	d := p.Assets[0].DerivedFrom
@@ -432,7 +432,7 @@ func TestSyncTakesRespectsDisabledAlignment(t *testing.T) {
 	wav := testWAV(t, dir, "take.wav", 2.5)
 	p := project{Duration: 10, Lines: []line{{
 		ID: 1, SpeakerID: "s1", Status: takeReady,
-		TakePath: wav, TakeDuration: 2.5, Start: 1.0, End: 2.0,
+		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 2.5, Status: model.TakeReady}}, ActiveTakeID: "take-1", Start: 1.0, End: 2.0,
 	}}}
 	al := newTakeAligner()
 	al.bind(func() bool { return false }, func() string { return "test-model" })

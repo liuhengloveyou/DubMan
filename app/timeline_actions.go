@@ -84,25 +84,22 @@ func syncTakesToTimeline(p *project, al *takeAligner, svc *media.Service) int {
 
 	overlaps := 0
 	for _, ln := range p.Lines {
-		if ln.Status != model.TakeReady || ln.TakePath == "" {
-			continue
-		}
-		durNS := model.SecondsToNS(ln.TakeDuration)
+		take, ready := ln.ActiveTake()
+		if !ready { continue }
+		durNS := model.SecondsToNS(take.Duration)
 		if durNS <= 0 {
-			if d, err := probeAudioDuration(ln.TakePath); err == nil {
-				durNS = d
-			}
+			if d, err := probeAudioDuration(take.Path); err == nil { durNS = d }
 		}
 		assetID := takeAssetID(ln.ID)
 		asset := model.Asset{
 			ID: assetID, Type: model.AssetAudio,
-			Name: fmt.Sprintf("台词%d", ln.ID), Path: ln.TakePath,
-			DurationNS: durNS, Audio: audioFormatOf(ln.TakePath),
+			Name: fmt.Sprintf("台词%d", ln.ID), Path: take.Path,
+			DurationNS: durNS, Audio: audioFormatOf(take.Path),
 		}
 		// 派生链（方案 §4.1）：TTS take 由模型按输入签名生成；
 		// 它没有源素材（文本合成），只记录模型与参数。
 		if al != nil {
-			asset.DerivedFrom = &model.Derivation{Model: al.model(), Params: ln.TakeSig}
+			asset.DerivedFrom = &model.Derivation{Model: take.ModelID, Params: take.Signature}
 		}
 		if idx, ok := assetIndex[assetID]; ok {
 			p.Assets[idx] = asset

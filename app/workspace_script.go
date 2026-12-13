@@ -717,9 +717,9 @@ func (a *app) scriptRowActions(id int) ui.Element {
 						})
 				}
 				ln := a.lineGet(id)
-				if ln.Status == takeReady && ln.TakePath != "" {
+				if _, ok := ln.ActiveTake(); ok {
 					menuItem("试听这一句", icoPlay, false, func() {
-						a.playAudio(a.lineGet(id).TakePath, "配音")
+						if take, ok := a.lineGet(id).ActiveTake(); ok { a.playAudio(take.Path, "配音") }
 					})
 				}
 				for i := len(ln.Takes) - 1; i >= 0; i-- {
@@ -770,7 +770,7 @@ func (a *app) scriptTakeDurationCell(id int) ui.Element {
 				hover := ui.NewSignal(false)
 				ui.Button("").
 					Label("重试生成").
-					Tooltip(func() string { return a.lineGet(id).TakeError }).
+					Tooltip(func() string { return a.lineGet(id).LatestTakeError() }).
 					Disabled(func() bool { return a.generating.Get() }).
 					OnClick(func() { a.generateLine(id) }).
 					OnHover(func(in bool) { hover.Set(in) }).
@@ -792,7 +792,8 @@ func (a *app) scriptTakeDurationCell(id int) ui.Element {
 			}, func() {
 				ready := func() bool {
 					ln := a.lineGet(id)
-					return ln.Status == takeReady && ln.TakePath != ""
+					_, ok := ln.ActiveTake()
+					return ln.Status == takeReady && ok
 				}
 				ui.Button("").
 					Label("试听这一句").
@@ -804,7 +805,7 @@ func (a *app) scriptTakeDurationCell(id int) ui.Element {
 					}).
 					OnClick(func() {
 						if ready() {
-							a.playAudio(a.lineGet(id).TakePath, "配音")
+							if take, ok := a.lineGet(id).ActiveTake(); ok { a.playAudio(take.Path, "配音") }
 						}
 					}).
 					Style(
@@ -821,7 +822,9 @@ func (a *app) scriptTakeDurationCell(id int) ui.Element {
 					Children(func() {
 						ui.Text(func() string {
 							ln := a.lineGet(id)
-							return fmt.Sprintf("%.1fs", max(ln.TakeDuration, 0))
+							take, ok := ln.ActiveTake()
+							if !ok { return "—" }
+							return fmt.Sprintf("%.1fs", max(take.Duration, 0))
 						}).Style(
 							s.FontSize(fsMicro), s.NoWrap(true),
 							s.Dynamic(func() s.Attr {

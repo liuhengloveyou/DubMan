@@ -40,9 +40,9 @@ func TestMigrateProjectCreatesAllTracks(t *testing.T) {
 		ID: "p1", Duration: 12.5, Video: "v.mp4", VideoPath: "/videos/v.mp4",
 		Speakers: []model.Speaker{{ID: "s1", Name: "甲"}},
 		Lines: []model.Line{
-			{ID: 1, SpeakerID: "s1", Status: model.TakeReady, TakePath: "/takes/1-short.wav", TakeDuration: 1.3, Start: 1.0},
-			{ID: 2, SpeakerID: "s1", Status: model.TakeReady, TakePath: "/takes/2-long.wav", TakeDuration: 4, Start: 5.0},
-			{ID: 3, SpeakerID: "s1", Status: model.TakePending, TakePath: ""},
+			{ID: 1, SpeakerID: "s1", Status: model.TakeReady, Start: 1.0, Takes: []model.Take{{ID: "take1", Path: "/takes/1-short.wav", Duration: 1.3, Status: model.TakeReady}}, ActiveTakeID: "take1"},
+			{ID: 2, SpeakerID: "s1", Status: model.TakeReady, Start: 5.0, Takes: []model.Take{{ID: "take2", Path: "/takes/2-long.wav", Duration: 4, Status: model.TakeReady}}, ActiveTakeID: "take2"},
+			{ID: 3, SpeakerID: "s1", Status: model.TakePending},
 		},
 		AudioTracks: []model.AudioTrack{{ID: "t1", Name: "整轨1", File: "/tracks/t1.wav"}},
 	}
@@ -113,7 +113,7 @@ func TestMigrateFallsBackOnMissingAsset(t *testing.T) {
 	p := model.Project{
 		Duration: 10,
 		Lines: []model.Line{{
-			ID: 9, Status: model.TakeReady, TakePath: "/takes/missing.wav", TakeDuration: 2.7,
+			ID: 9, Status: model.TakeReady, Takes: []model.Take{{ID: "missing", Path: "/takes/missing.wav", Duration: 2.7, Status: model.TakeReady}}, ActiveTakeID: "missing",
 		}},
 	}
 	if _, err := MigrateProject(&p, fakeResolve); err != nil {
@@ -145,7 +145,7 @@ func TestMigratedTimelineSurvivesStoreRoundTrip(t *testing.T) {
 	}
 	p := model.Project{
 		ID: "p1", Name: "旧项目", Duration: 8, Video: "v.mp4", VideoPath: "/videos/v.mp4",
-		Lines:       []model.Line{{ID: 1, Status: model.TakeReady, TakePath: "/takes/1.wav", TakeDuration: 2, Start: 1}},
+		Lines:       []model.Line{{ID: 1, Status: model.TakeReady, Start: 1, Takes: []model.Take{{ID: "take1", Path: "/takes/1.wav", Duration: 2, Status: model.TakeReady}}, ActiveTakeID: "take1"}},
 		AudioTracks: []model.AudioTrack{{ID: "t1", Name: "整轨", File: "/tracks/t1.wav"}},
 	}
 	if _, err := MigrateProject(&p, fakeResolve); err != nil {

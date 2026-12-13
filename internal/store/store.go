@@ -37,7 +37,7 @@ func Open(userData string) (*Store, error) {
 		`CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, video TEXT NOT NULL DEFAULT '', video_path TEXT NOT NULL DEFAULT '', duration REAL NOT NULL DEFAULT 0, updated TEXT NOT NULL DEFAULT '', exported INTEGER NOT NULL DEFAULT 0, export_path TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS voices (id TEXT PRIMARY KEY, name TEXT NOT NULL, descr TEXT NOT NULL DEFAULT '', lang TEXT NOT NULL DEFAULT '', color INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT '', sample_path TEXT NOT NULL DEFAULT '', sample_text TEXT NOT NULL DEFAULT '', peaks TEXT NOT NULL DEFAULT '[]')`,
 		`CREATE TABLE IF NOT EXISTS speakers (project_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, color INTEGER NOT NULL DEFAULT 0, voice_id TEXT NOT NULL DEFAULT '', PRIMARY KEY(project_id,id), FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE)`,
-		`CREATE TABLE IF NOT EXISTS lines (project_id TEXT NOT NULL, id INTEGER NOT NULL, speaker_id TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', start REAL NOT NULL DEFAULT 0, end REAL NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, take_voice TEXT NOT NULL DEFAULT '', take_path TEXT NOT NULL DEFAULT '', take_duration REAL NOT NULL DEFAULT 0, take_error TEXT NOT NULL DEFAULT '', PRIMARY KEY(project_id,id), FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE)`,
+		`CREATE TABLE IF NOT EXISTS lines (project_id TEXT NOT NULL, id INTEGER NOT NULL, speaker_id TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', start REAL NOT NULL DEFAULT 0, end REAL NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, target_start_ns INTEGER NOT NULL DEFAULT 0, target_end_ns INTEGER NOT NULL DEFAULT 0, takes TEXT NOT NULL DEFAULT '[]', active_take_id TEXT NOT NULL DEFAULT '', PRIMARY KEY(project_id,id), FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE)`,
 		`CREATE TABLE IF NOT EXISTS dubs (id TEXT PRIMARY KEY, video TEXT NOT NULL DEFAULT '', video_path TEXT NOT NULL DEFAULT '', duration REAL NOT NULL DEFAULT 0, voice_id TEXT NOT NULL DEFAULT '', model_id TEXT NOT NULL DEFAULT '', updated TEXT NOT NULL DEFAULT '', track_path TEXT NOT NULL DEFAULT '', exported INTEGER NOT NULL DEFAULT 0, export_path TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE IF NOT EXISTS dub_segments (dub_id TEXT NOT NULL, id INTEGER NOT NULL, start REAL NOT NULL DEFAULT 0, end REAL NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, take_path TEXT NOT NULL DEFAULT '', take_duration REAL NOT NULL DEFAULT 0, take_error TEXT NOT NULL DEFAULT '', PRIMARY KEY(dub_id,id), FOREIGN KEY(dub_id) REFERENCES dubs(id) ON DELETE CASCADE)`,
 	} {
@@ -219,7 +219,7 @@ func (s *Store) loadSpeakers(ctx context.Context, projectID string) ([]model.Spe
 }
 
 func (s *Store) loadLines(ctx context.Context, projectID string) ([]model.Line, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,speaker_id,text,start,end,status,take_voice,take_path,take_duration,take_error,target_start_ns,target_end_ns,takes,active_take_id FROM lines WHERE project_id=? ORDER BY id`, projectID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,speaker_id,text,start,end,status,target_start_ns,target_end_ns,takes,active_take_id FROM lines WHERE project_id=? ORDER BY id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +228,7 @@ func (s *Store) loadLines(ctx context.Context, projectID string) ([]model.Line, 
 	for rows.Next() {
 		var v model.Line
 		var takes string
-		if err := rows.Scan(&v.ID, &v.SpeakerID, &v.Text, &v.Start, &v.End, &v.Status, &v.TakeVoice, &v.TakePath, &v.TakeDuration, &v.TakeError, &v.TargetStartNS, &v.TargetEndNS, &takes, &v.ActiveTakeID); err != nil {
+		if err := rows.Scan(&v.ID, &v.SpeakerID, &v.Text, &v.Start, &v.End, &v.Status, &v.TargetStartNS, &v.TargetEndNS, &takes, &v.ActiveTakeID); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(takes), &v.Takes); err != nil {
@@ -296,8 +296,8 @@ func (s *Store) Save(projects []model.Project, voices []model.Voice) error {
 		for _, ln := range p.Lines {
 			takes, err := json.Marshal(ln.Takes)
 			if err != nil { return fmt.Errorf("encode takes for line %d: %w", ln.ID, err) }
-			if _, err := tx.ExecContext(ctx, `INSERT INTO lines(project_id,id,speaker_id,text,start,end,status,take_voice,take_path,take_duration,take_error,target_start_ns,target_end_ns,takes,active_take_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				p.ID, ln.ID, ln.SpeakerID, ln.Text, ln.Start, ln.End, ln.Status, ln.TakeVoice, ln.TakePath, ln.TakeDuration, ln.TakeError, ln.TargetStartNS, ln.TargetEndNS, string(takes), ln.ActiveTakeID); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO lines(project_id,id,speaker_id,text,start,end,status,target_start_ns,target_end_ns,takes,active_take_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+				p.ID, ln.ID, ln.SpeakerID, ln.Text, ln.Start, ln.End, ln.Status, ln.TargetStartNS, ln.TargetEndNS, string(takes), ln.ActiveTakeID); err != nil {
 				return fmt.Errorf("save line %d: %w", ln.ID, err)
 			}
 		}

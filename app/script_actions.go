@@ -60,7 +60,6 @@ func resetTake(ln *line) {
 // removeLineTakeFiles 清理被删除台词的全部历史 Take 文件。
 func removeLineTakeFiles(ln line) {
 	paths := make(map[string]struct{})
-	if ln.TakePath != "" { paths[ln.TakePath] = struct{}{} }
 	for _, take := range ln.Takes {
 		if take.Path != "" { paths[take.Path] = struct{}{} }
 	}

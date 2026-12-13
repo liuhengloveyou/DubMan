@@ -9,6 +9,7 @@ import (
 
 	"DubMan/internal/engine"
 	"DubMan/internal/media"
+	"DubMan/internal/model"
 	"DubMan/internal/store"
 
 	"github.com/egoist/mygo/audio"
@@ -69,10 +70,8 @@ func TestRegenerationKeepsOldTakeAndAddsNewTake(t *testing.T) {
 	}
 	p.Speakers[0].VoiceID = "v1"
 	p.Lines[0].Status = takeReady
-	p.Lines[0].TakeVoice = "v1"
-	p.Lines[0].TakePath = oldTake
-	p.Lines[0].TakeSig = "old-sig"
-	p.Lines[0].TakeDuration = 1
+	p.Lines[0].Takes = []model.Take{{ID: "take-old", VoiceID: "v1", ModelID: "test-model", Path: oldTake, Signature: "old-sig", Text: p.Lines[0].Text, Duration: 1, Status: model.TakeReady}}
+	p.Lines[0].ActiveTakeID = "take-old"
 	a.projects.Set([]project{p})
 	a.openID.Set(p.ID)
 	a.page.Set(pageProjects)
@@ -117,10 +116,11 @@ func TestRegenerationKeepsOldTakeAndAddsNewTake(t *testing.T) {
 	for i := 0; i < 2000; i++ {
 		tt.Frame()
 		ln, _ := a.currentPeek().LineByID(1)
-		if ln.Status == takeReady && ln.TakeSig != "old-sig" {
+		active, hasActive := ln.ActiveTake()
+		if ln.Status == takeReady && hasActive && active.Signature != "old-sig" {
 			if _, err := os.Stat(oldTake); err != nil { t.Fatalf("previous take file was removed: %v", err) }
-			if len(ln.Takes) != 1 || ln.ActiveTakeID == "" { t.Fatalf("new take was not recorded: %+v", ln) }
-			data, err := os.ReadFile(ln.TakePath)
+			if len(ln.Takes) != 2 || ln.ActiveTakeID == "take-old" { t.Fatalf("new take was not recorded: %+v", ln) }
+			data, err := os.ReadFile(active.Path)
 			if err != nil {
 				t.Fatal(err)
 			}

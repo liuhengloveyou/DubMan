@@ -52,12 +52,6 @@ type Line struct {
 	Takes []Take
 	ActiveTakeID string
 	Status int
-	// 生成与播放链路完成切换前暂留的当前 Take 投影字段。
-	TakeVoice string
-	TakePath string
-	TakeDuration float64
-	TakeError string
-	TakeSig string
 }
 
 // Take 是一次独立生成结果；重新生成追加记录，不覆盖历史素材。
@@ -247,6 +241,14 @@ func (ln Line) ActiveTake() (Take, bool) {
 		}
 	}
 	return Take{}, false
+}
+
+// LatestTakeError 返回最近一次生成失败的原因。
+func (ln Line) LatestTakeError() string {
+	for i := len(ln.Takes)-1; i >= 0; i-- {
+		if ln.Takes[i].Status == TakeFailed && ln.Takes[i].Error != "" { return ln.Takes[i].Error }
+	}
+	return ""
 }
 
 // SelectTake 只改变活动候选，不修改其他 Take。

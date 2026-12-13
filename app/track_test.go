@@ -104,7 +104,8 @@ func TestGenerationAppendsAndDeletesAudioTrack(t *testing.T) {
 	}
 	// 生成完成后，后台合成出一条新音轨。
 	ln, _ := a.currentPeek().LineByID(1)
-	t.Logf("line status=%d takePath=%q", ln.Status, ln.TakePath)
+	active, _ := ln.ActiveTake()
+	t.Logf("line status=%d activeTake=%q", ln.Status, active.Path)
 	waitTrack(t, a, tt, 1)
 	track := a.currentPeek().AudioTracks[0]
 	if track.Name != "配音版本-1" {
