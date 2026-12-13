@@ -64,7 +64,7 @@ func lineTargetRange(ln line) (int64, int64) {
 // scriptTargetTimeCell 是右侧台词行的目标时间编辑器。
 // 它只更新 Line 目标时间及其关联 Clip 的项目位置，不改变源对白时间，也不改 Timeline UI。
 func (a *app) scriptTargetTimeCell(id int) ui.Element {
-	ln := a.lineGet(id)
+	ln, _ := a.currentPeek().LineByID(id)
 	startNS, endNS := lineTargetRange(ln)
 	start := ui.NewSignal(formatScriptClock(startNS))
 	end := ui.NewSignal(formatScriptClock(endNS))

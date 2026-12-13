@@ -224,7 +224,7 @@ func (p Project) LineByID(id int) (Line, bool) {
 func (p Project) ReadyLines() int {
 	n := 0
 	for _, ln := range p.Lines {
-		if _, ok := ln.ActiveTake(); ok || (ln.Status == TakeReady && ln.TakePath != "") {
+		if _, ok := ln.ActiveTake(); ok {
 			n++
 		}
 	}

@@ -57,6 +57,16 @@ func resetTake(ln *line) {
 	invalidateLineTakes(ln)
 }
 
+// removeLineTakeFiles 清理被删除台词的全部历史 Take 文件。
+func removeLineTakeFiles(ln line) {
+	paths := make(map[string]struct{})
+	if ln.TakePath != "" { paths[ln.TakePath] = struct{}{} }
+	for _, take := range ln.Takes {
+		if take.Path != "" { paths[take.Path] = struct{}{} }
+	}
+	for path := range paths { _ = os.Remove(path) }
+}
+
 // insertLineAfter 在 id 这句之后插入一句同角色的空白台词，
 // 时间放在它与下一句之间的空隙里；没有空隙时返回 false。
 func insertLineAfter(lines []line, id, newID int, duration float64) ([]line, line, bool) {
@@ -302,12 +312,8 @@ func (a *app) mergeLineWithPrev(id int) {
 	if !ok {
 		return
 	}
-	if prev.TakePath != "" {
-		_ = os.Remove(prev.TakePath)
-	}
-	if cur.TakePath != "" {
-		_ = os.Remove(cur.TakePath)
-	}
+	removeLineTakeFiles(prev)
+	removeLineTakeFiles(cur)
 	a.update(func(p *project) { p.Lines = lines })
 	a.selLine.Set(merged.ID)
 	a.selSpeaker.Set(merged.SpeakerID)
@@ -332,9 +338,7 @@ func (a *app) deleteLine(id int) {
 	if !ok {
 		return
 	}
-	if removed.TakePath != "" {
-		_ = os.Remove(removed.TakePath)
-	}
+	removeLineTakeFiles(removed)
 	a.update(func(p *project) { p.Lines = lines })
 	if a.selLine.Peek() == id {
 		// 在当前标签页里就近选下一句，不擅自切到别的角色。

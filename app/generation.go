@@ -386,7 +386,11 @@ func (a *app) resetRunning(projectID string, onlyLine int, onlySpeaker string) {
 			if onlySpeaker != "" && ln.SpeakerID != onlySpeaker {
 				continue
 			}
-			ln.Status, ln.TakeError = takePending, ""
+			if _, ok := ln.ActiveTake(); ok {
+				ln.Status, ln.TakeError = takeReady, ""
+			} else {
+				ln.Status, ln.TakeError = takePending, ""
+			}
 		}
 	}
 	a.projects.Set(list)
