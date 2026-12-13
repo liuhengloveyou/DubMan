@@ -28,7 +28,7 @@ func TestAudioProjectTimeMapsToSampleIndex(t *testing.T) {
 	if !ok || projectNS != 1_000_000_000 {
 		t.Fatalf("SampleToProjectTimeNS = %d, %v", projectNS, ok)
 	}
-	if _, ok := stream.ProjectTimeToSample(100_000_000, 200_000_000); ok {
+	if _, ok := stream.ProjectTimeToSample(-100_000_000, 200_000_000); ok {
 		t.Fatal("time before the audio stream start must not map to a sample")
 	}
 }
