@@ -411,7 +411,7 @@ func TestSyncTakesRecordsDerivation(t *testing.T) {
 	wav := testWAV(t, dir, "take.wav", 1.0)
 	p := project{Duration: 10, Lines: []line{{
 		ID: 1, SpeakerID: "s1", Status: takeReady, Start: 1.0, End: 2.0,
-		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 1.0, Signature: "sig-abc", Status: model.TakeReady}}, ActiveTakeID: "take-1",
+		Takes: []model.Take{{ID: "take-1", Path: wav, Duration: 1.0, Signature: "sig-abc", ModelID: "test-model", Status: model.TakeReady}}, ActiveTakeID: "take-1",
 	}}}
 	syncTakesToTimeline(&p, alignTestAligner(), media.New())
 	d := p.Assets[0].DerivedFrom
