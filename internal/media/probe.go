@@ -45,7 +45,6 @@ type ffprobeOutput struct {
 		Height        int    `json:"height"`
 		PixelFormat   string `json:"pix_fmt"`
 		SampleRate    string `json:"sample_rate"`
-		BitsPerSample int    `json:"bits_per_sample"`
 		Channels      int    `json:"channels"`
 		ChannelLayout string `json:"channel_layout"`
 		BitRate       string `json:"bit_rate"`
