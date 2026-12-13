@@ -89,8 +89,15 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if source.VideoPath == "" {
-		return errors.New("播放源缺少视频路径")
+	mediaPath := source.VideoPath
+	if mediaPath == "" {
+		mediaPath = source.AudioPath
+	}
+	if mediaPath == "" {
+		return errors.New("播放源缺少媒体路径")
+	}
+	if source.VideoPath == "" && len(source.AudioTracks) > 0 {
+		return errors.New("纯音频播放不能挂载外部视频音轨")
 	}
 
 	b.mu.Lock()
@@ -137,7 +144,7 @@ func (b *PlayerBackend) Open(ctx context.Context, source Source) error {
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
-	if err := engine.Open(source.VideoPath, player.OpenOptions{Paused: true}); err != nil {
+	if err := engine.Open(mediaPath, player.OpenOptions{Paused: true}); err != nil {
 		return closeOnError(fmt.Errorf("打开视频失败：%w", err))
 	}
 
