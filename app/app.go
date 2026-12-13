@@ -76,6 +76,10 @@ type app struct {
 	recognizing            *ui.Signal[bool]
 	recognizeStage         *ui.Signal[string]
 	recognizeError         *ui.Signal[string]
+	audioAnalysisWorking   *ui.Signal[bool]
+	audioAnalysisStage     *ui.Signal[string]
+	audioAnalysisCancel    context.CancelFunc
+	audioAnalysisJob       int
 	recognizeAfterDownload bool
 	recognizeCancel        context.CancelFunc
 	recognizeJob           int
@@ -334,6 +338,8 @@ func newApp() *app {
 		recognizing:        ui.NewSignal(false),
 		recognizeStage:     ui.NewSignal(""),
 		recognizeError:     ui.NewSignal(""),
+		audioAnalysisWorking: ui.NewSignal(false),
+		audioAnalysisStage: ui.NewSignal(""),
 		samplePath:         ui.NewSignal(""),
 		sampleInfo:         ui.NewSignal(""),
 		samplePeaks:        ui.NewSignalFunc([]media.Peak(nil), nil),
@@ -478,6 +484,7 @@ func (a *app) View() { a.view() }
 func (a *app) Close() error {
 	a.cancelGeneration()
 	a.cancelRecognition()
+	if a.audioAnalysisCancel != nil { a.audioAnalysisCancel() }
 	a.closeClone()
 	a.cancelTTS()
 	a.stopTTSSample()
